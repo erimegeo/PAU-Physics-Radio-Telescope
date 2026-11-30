@@ -1,0 +1,214 @@
+# Builds, signs and publishes the app when a version tag is pushed.
+#
+#   pnpm release 0.2.0, commit, git tag -a v0.2.0 -m "Release 0.2.0", git push origin HEAD v0.2.0
+#
+# A draft release is created first, the four platforms are built into it, and it is published
+# only when latest.json lists every platform. Users see nothing before that, because
+# /releases/latest ignores drafts.
+#
+# Required repository variable: TAURI_UPDATER_PUBKEY
+# Required repository secrets:  TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+# Optional repository variables: VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+# Read-only by default; only the jobs that create, fill and publish the release may write.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check release configuration
+        env:
+          PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          missing=0
+          if [ -z "$PUBKEY" ]; then
+            echo "::error::Repository variable TAURI_UPDATER_PUBKEY is not set. Run 'pnpm updater:keys' and see the README section on releases."
+            missing=1
+          fi
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::error::Repository secret TAURI_SIGNING_PRIVATE_KEY is not set. Run 'pnpm updater:keys' and see the README section on releases."
+            missing=1
+          fi
+          pkg=$(node -p "require('./package.json').version")
+          cargo=$(node -e 'const m=/\[workspace\.package\][^\[]*?\nversion\s*=\s*"([^"]*)"/.exec(require("fs").readFileSync("Cargo.toml","utf8"));console.log(m?m[1]:"")')
+          if [ "${GITHUB_REF_NAME#v}" != "$pkg" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the version $pkg in package.json. Run 'pnpm release <version>' and commit before tagging."
+            missing=1
+          fi
+          if [ "$cargo" != "$pkg" ]; then
+            echo "::error::The Cargo workspace version ($cargo) differs from package.json ($pkg). Run 'pnpm release <version>'."
+            missing=1
+          fi
+          exit $missing
+
+      - name: Check the changelog section of this tag
+        run: node scripts/changelog-body.mjs "$GITHUB_REF_NAME" "$RUNNER_TEMP/release-notes.md"
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - run: pnpm install --frozen-lockfile
+      - run: cargo test --workspace
+      - run: pnpm test
+      - run: pnpm exec tsc --noEmit -p tsconfig.json
+
+  create-release:
+    needs: test
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.create.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: create
+        name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/changelog-body.mjs "$GITHUB_REF_NAME" "$RUNNER_TEMP/release-notes.md"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$GITHUB_REF_NAME" \
+            -f name="PAU Radio Telescope $GITHUB_REF_NAME" \
+            -F body=@"$RUNNER_TEMP/release-notes.md" \
+            -F draft=true \
+            --jq .id)
+          echo "release_id=$id" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      # The platforms update the same latest.json in the draft (read, merge, upload); running
+      # them one at a time avoids lost updates.
+      max-parallel: 1
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.platform }}
+    permissions:
+      contents: write
+    env:
+      VITE_UPDATE_REPO: ${{ github.repository }}
+      TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - run: pnpm install --frozen-lockfile
+
+      # The overlay script enables update packages only when the signing key is present.
+      - name: Write the build configuration overlay
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: node scripts/tauri-env-config.mjs production
+
+      # tauri-action copies releaseBody, not the body of the draft, into the notes of latest.json.
+      # The step runs in bash on every runner (Windows defaults to PowerShell). The heredoc
+      # delimiter is random, so no line of the notes can end the value early.
+      - id: notes
+        name: Read the release notes for latest.json
+        shell: bash
+        run: |
+          node scripts/changelog-body.mjs "$GITHUB_REF_NAME" "$RUNNER_TEMP/notes.md"
+          delimiter="NOTES_$(node -e 'process.stdout.write(require("crypto").randomBytes(16).toString("hex"))')"
+          if grep -qF "$delimiter" "$RUNNER_TEMP/notes.md"; then
+            echo "::error::The release notes contain the output delimiter."
+            exit 1
+          fi
+          {
+            echo "body<<$delimiter"
+            cat "$RUNNER_TEMP/notes.md"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
+      # Pinned to an exact release. tagName makes the latest.json URLs point to
+      # /download/<tag>/ instead of /latest/download/, so each manifest names its own files.
+      - uses: tauri-apps/tauri-action@v0.6.2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tauriScript: pnpm tauri
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          tagName: ${{ github.ref_name }}
+          releaseBody: ${{ steps.notes.outputs.body }}
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: --target ${{ matrix.target }} --config src-tauri/tauri.env.json
+
+  publish:
+    needs: [create-release, build]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify latest.json and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+        run: |
+          url=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq '.assets[] | select(.name == "latest.json") | .url')
+          if [ -z "$url" ]; then
+            echo "::error::The draft release has no latest.json; it was not published."
+            exit 1
+          fi
+          gh api -H "Accept: application/octet-stream" "$url" > "$RUNNER_TEMP/latest.json"
+          if ! node scripts/check-updater-json.mjs "$RUNNER_TEMP/latest.json"; then
+            echo "::error::latest.json does not list every platform; the draft release was not published."
+            exit 1
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false -f make_latest=true

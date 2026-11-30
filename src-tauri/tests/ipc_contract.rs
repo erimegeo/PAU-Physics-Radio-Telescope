@@ -69,6 +69,29 @@ impl Harness {
         )
     }
 
+    /// Request with a raw byte body and headers, as sent by `invoke(command, bytes, { headers })`.
+    fn raw_body(&self, command: &str, body: Vec<u8>, headers: &[(&str, &str)]) -> Result<InvokeResponseBody, Value> {
+        let mut map = tauri::http::HeaderMap::new();
+        for (name, value) in headers {
+            map.insert(
+                tauri::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                tauri::http::HeaderValue::from_str(value).unwrap(),
+            );
+        }
+        get_ipc_response(
+            &self.webview,
+            InvokeRequest {
+                cmd: command.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: LOCAL_ORIGIN.parse().unwrap(),
+                body: InvokeBody::Raw(body),
+                headers: map,
+                invoke_key: INVOKE_KEY.to_string(),
+            },
+        )
+    }
+
     fn call(&self, command: &str, body: Value) -> Result<Value, Value> {
         self.raw(command, body).map(|response| response.deserialize::<Value>().unwrap())
     }
@@ -187,7 +210,13 @@ fn second_start_is_refused_and_stop_ends_the_first() {
 #[test]
 fn invalid_id_is_refused() {
     let harness = Harness::new();
-    for command in ["observe_read_spectra", "observe_delete_local", "observe_mark_uploaded", "observe_clear_uploaded"] {
+    for command in [
+        "observe_read_spectra",
+        "observe_delete_local",
+        "observe_mark_uploaded",
+        "observe_clear_uploaded",
+        "observe_update_text",
+    ] {
         let error = harness.raw(command, harness.body_for(command, "../x")).err().unwrap();
         assert_eq!(error, "Invalid observation ID.", "{command}");
         let error = harness.raw(command, harness.body(command)).err().unwrap();
@@ -228,8 +257,107 @@ fn starting_an_observation_remembers_site_and_hardware() {
 }
 
 #[test]
+fn app_platform_reports_the_updater_key() {
+    let harness = Harness::new();
+    let key = harness.ok("app_platform");
+    let key = key.as_str().expect("the platform key is a string");
+    assert!(key.ends_with(&format!("-{}", std::env::consts::ARCH)), "unexpected key {key}");
+    assert!(!key.starts_with("macos"));
+}
+
+#[test]
 fn synthetic_defaults_match_the_core() {
     let harness = Harness::new();
     let defaults = harness.ok("observe_synthetic_defaults");
     assert_eq!(defaults, serde_json::to_value(rt_core::synthetic::SyntheticParams::default()).unwrap());
+}
+
+/// SHA-256 of 1 MiB of zero bytes.
+const ZEROS_1_MIB_SHA256: &str = "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58";
+const ONE_MIB: usize = 1024 * 1024;
+
+/// Metadata of a recorded observation, adapted to describe 1 MiB of zeros under a new ID.
+fn one_mib_meta(harness: &Harness, finished: &mpsc::Receiver<Value>) -> Value {
+    harness.ok("observe_start");
+    let outcome = finished.recv_timeout(Duration::from_secs(10)).expect("recording did not finish");
+    let mut meta = outcome["meta"].clone();
+    meta["id"] = json!("22222222-2222-4222-8222-222222222222");
+    meta["spectrumCount"] = json!(ONE_MIB / (2048 * 4));
+    meta["spectraSha256"] = json!(ZEROS_1_MIB_SHA256);
+    meta
+}
+
+fn import_header(meta: &Value, sync: &Value) -> String {
+    let json = json!({ "meta": meta, "sync": sync }).to_string();
+    // Same encoding as `encodeURIComponent`: everything outside the unreserved set is escaped.
+    json.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+#[test]
+fn observe_import_accepts_raw_body_and_rejects_json() {
+    let harness = Harness::new();
+    let finished = harness.finished_events();
+    let meta = one_mib_meta(&harness, &finished);
+    let sync = json!({
+        "uploadedAt": "2026-11-27T20:00:00.000Z",
+        "ownerId": "11111111-1111-4111-8111-111111111111",
+        "invalidation": { "at": "2026-11-28T08:00:00.000Z", "by": "11111111-1111-4111-8111-111111111111", "reason": "bad pointing" },
+        "server": "https://rt-api.example.org"
+    });
+    let header = import_header(&meta, &sync);
+
+    let imported = harness
+        .raw_body("observe_import", vec![0; ONE_MIB], &[("x-import", &header)])
+        .map(|response| response.deserialize::<Value>().unwrap())
+        .unwrap();
+    assert_eq!(imported["meta"]["id"], meta["id"]);
+    assert_eq!(imported["sizeBytes"], ONE_MIB);
+    assert_eq!(imported["sync"], sync);
+
+    // A second import of the same ID is refused.
+    let again = harness.raw_body("observe_import", vec![0; ONE_MIB], &[("x-import", &header)]).err().unwrap();
+    assert_eq!(again, "Observation already exists on this computer.");
+
+    // A JSON body is refused, with or without the header.
+    let error = harness.raw("observe_import", json!({ "meta": meta, "sync": sync })).err().unwrap();
+    assert!(error.as_str().unwrap().contains("raw"), "{error}");
+
+    // Missing and undecodable headers are reported.
+    let error = harness.raw_body("observe_import", vec![0; 16], &[]).err().unwrap();
+    assert!(error.as_str().unwrap().contains("x-import"), "{error}");
+    let error = harness.raw_body("observe_import", vec![0; 16], &[("x-import", "%FF%FE")]).err().unwrap();
+    assert!(error.as_str().unwrap().contains("percent-encoded UTF-8"), "{error}");
+    // A decodable header that is not an import record carries the parser's message.
+    let error = harness.raw_body("observe_import", vec![0; 16], &[("x-import", "%7Bnot-json")]).err().unwrap();
+    let message = error.as_str().unwrap();
+    assert!(message.contains("x-import") && message.contains("valid import record: key must be a string"), "{error}");
+}
+
+#[test]
+fn update_text_changes_only_name_and_notes() {
+    let harness = Harness::new();
+    let finished = harness.finished_events();
+    harness.ok("observe_start");
+    let outcome = finished.recv_timeout(Duration::from_secs(10)).expect("recording did not finish");
+    let id = outcome["meta"]["id"].as_str().unwrap().to_string();
+
+    let meta = harness.call("observe_update_text", harness.body_for("observe_update_text", &id)).unwrap();
+    assert_eq!(meta["targetName"], "Cygnus X");
+    assert_eq!(meta["notes"], "edited in the cloud");
+    let mut expected = outcome["meta"].clone();
+    expected["targetName"] = json!("Cygnus X");
+    expected["notes"] = json!("edited in the cloud");
+    assert_eq!(meta, expected);
+
+    let mut body = harness.body_for("observe_update_text", &id);
+    body["targetName"] = json!("x".repeat(500));
+    let error = harness.call("observe_update_text", body).unwrap_err();
+    assert!(error.as_str().unwrap().contains("Target name"), "{error}");
 }

@@ -54,14 +54,14 @@ export function AccountPage() {
       <header className="tool-head">
         <h1>{auth.status === "signedIn" ? auth.fullName : "Team account"}</h1>
         <p className="lead">
-          Signed in, you can upload your observations to the team's shared records and browse everyone's uploads. The
+          Signed in, you can upload your observations to the server and browse the team's observations. The
           antenna tools and local observation work without signing in.
         </p>
       </header>
 
       {auth.status === "unconfigured" && (
         <p className="banner" role="status">
-          This build has no remote database. To enable sign-in and shared records, fill in <code>.env</code> in the
+          This build has no remote database. To enable sign-in and the team's observations, fill in <code>.env</code> in the
           project folder and rebuild the app.
         </p>
       )}

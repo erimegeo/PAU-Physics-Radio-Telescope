@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fromRow, MAX_UPLOAD_BYTES, spectraBytes, spectraPath, summaryFromMeta, toRow } from "./observation";
+import { fromRow, MAX_UPLOAD_BYTES, metaFromRow, spectraBytes, spectraPath, summaryFromMeta, toRow } from "./observation";
 import { sampleMeta } from "./observation.fixture";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -79,6 +79,20 @@ describe("fromRow", () => {
   it("turns missing hardware fields into empty strings", () => {
     const row = { ...toRow(sampleMeta(), USER), hardware: { dish: "3 m", extra: 5 } as unknown as never };
     expect(fromRow(row).hardware).toEqual({ dish: "3 m", feed: "", lna: "", sdr: "", gain: "" });
+  });
+});
+
+describe("metaFromRow", () => {
+  it("is the inverse of toRow", () => {
+    for (const meta of [
+      sampleMeta(),
+      sampleMeta({ source: "sdr", synthetic: null, interrupted: true }),
+      sampleMeta({
+        pointing: { mode: "tracking", azimuthDeg: 10, elevationDeg: 60, target: { frame: "galactic", lonDeg: 80, latDeg: -1.5 } },
+      }),
+    ]) {
+      expect(metaFromRow(toRow(meta, USER))).toEqual(meta);
+    }
   });
 });
 

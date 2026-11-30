@@ -4,8 +4,9 @@
 //   pnpm test:integration                                  local Supabase (supabase start)
 //   RT_ENV=a.env,b.env pnpm test:integration               another Supabase project
 //
-// The env files supply SUPABASE_URL, SUPABASE_ANON_KEY and the access codes of two regular test
-// accounts (RT_TEST_A_CODE, RT_TEST_B_CODE).
+// The env files supply SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY and the access
+// codes of two regular test accounts (RT_TEST_A_CODE, RT_TEST_B_CODE). The service_role key is
+// required because members cannot delete anything; test rows and files are removed with it.
 
 // @ts-expect-error @types/node is not installed
 import process from "node:process";

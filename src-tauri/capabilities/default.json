@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions of the main window. File and window work happens on the Rust side; the web view gets no extra permissions.",
+  "description": "Permissions of the main window. File and window work happens on the Rust side; the web view may only check for and install updates and restart the app.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "updater:default", "process:allow-restart"]
 }

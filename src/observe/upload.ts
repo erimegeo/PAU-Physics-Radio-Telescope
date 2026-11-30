@@ -27,6 +27,8 @@ export type UploadDeps = {
   /** `conflict` is set if a row with the same id already exists. */
   insertRow(row: ObservationRow): Promise<{ conflict: boolean }>;
   markUploaded(id: string, sync: SyncState): Promise<void>;
+  /** Origin of the server, recorded in the upload mark. */
+  server: string | null;
 };
 
 export type SendResult = { ok: true; already: boolean } | { ok: false; message: string };
@@ -66,7 +68,7 @@ export async function sendObservation(
     const existing = await deps.fetchRow(meta.id);
     if (existing) {
       if (existing.sha256 !== meta.spectraSha256) return { ok: false, message: DIFFERENT_ON_SERVER };
-      await deps.markUploaded(meta.id, { uploadedAt: now.toISOString(), ownerId: existing.createdBy });
+      await deps.markUploaded(meta.id, { uploadedAt: now.toISOString(), ownerId: existing.createdBy, server: deps.server });
       return { ok: true, already: true };
     }
 
@@ -95,7 +97,7 @@ export async function sendObservation(
       already = true;
     }
 
-    await deps.markUploaded(meta.id, { uploadedAt: now.toISOString(), ownerId: userId });
+    await deps.markUploaded(meta.id, { uploadedAt: now.toISOString(), ownerId: userId, server: deps.server });
     return { ok: true, already };
   } catch (error) {
     return { ok: false, message: describeError(error) };
@@ -103,9 +105,14 @@ export async function sendObservation(
 }
 
 /** Production dependencies: local files through the Tauri commands, the server through the Supabase client. */
-export function uploadDeps(client: SupabaseClient, local: Pick<UploadDeps, "readSpectra" | "markUploaded">): UploadDeps {
+export function uploadDeps(
+  client: SupabaseClient,
+  local: Pick<UploadDeps, "readSpectra" | "markUploaded">,
+  server: string | null,
+): UploadDeps {
   return {
     ...local,
+    server,
     async fetchRow(id) {
       const { data, error } = await client.from("observations").select("created_by, spectra_sha256").eq("id", id).maybeSingle();
       if (error) throw error;
@@ -126,7 +133,7 @@ export function uploadDeps(client: SupabaseClient, local: Pick<UploadDeps, "read
   };
 }
 
-/** Dependencies wired to the app's Tauri commands. */
-export function appUploadDeps(client: SupabaseClient): UploadDeps {
-  return uploadDeps(client, { readSpectra: observeReadSpectra, markUploaded: observeMarkUploaded });
+/** Dependencies wired to the app's Tauri commands; `server` is the configured server origin. */
+export function appUploadDeps(client: SupabaseClient, server: string | null): UploadDeps {
+  return uploadDeps(client, { readSpectra: observeReadSpectra, markUploaded: observeMarkUploaded }, server);
 }

@@ -3,8 +3,9 @@
 //! ```text
 //! <root>/<uuid>/meta.json        metadata (rt_core::observation::ObservationMeta)
 //! <root>/<uuid>/spectra.f32le    float32 little-endian, row-major [spectrum][channel], no header
-//! <root>/<uuid>/sync.json        upload record (time, owner); present only after upload
+//! <root>/<uuid>/sync.json        upload record (time, owner, optional invalidation); present only after upload
 //! <root>/<uuid>.partial/         recording in progress or interrupted
+//! <root>/<uuid>.import/          download being verified; renamed to `<uuid>/` or removed
 //! ```
 //!
 //! Spectra are appended as they arrive. A recording interrupted by an exit keeps the `.partial`
@@ -19,7 +20,7 @@ use std::fs::{self, File, TryLockError};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
-use rt_core::observation::{ObservationMeta, ObservationSetup, SCHEMA_VERSION};
+use rt_core::observation::{MAX_NOTES, MAX_TARGET_NAME, ObservationMeta, ObservationSetup, SCHEMA_VERSION};
 use rt_core::spectrum::{MAX_PREVIEW_POINTS, RunningMean, SourceKind, SpectrumFormat, preview};
 use rt_core::synthetic::SyntheticParams;
 use serde::{Deserialize, Serialize};
@@ -33,12 +34,17 @@ pub const SPECTRA_FILE: &str = "spectra.f32le";
 pub const SYNC_FILE: &str = "sync.json";
 
 const PARTIAL_SUFFIX: &str = ".partial";
+const IMPORT_SUFFIX: &str = ".import";
 
 #[derive(Debug)]
 pub enum StoreError {
     /// ID is not a hyphenated UUID; checked before any ID is used in a file path.
     InvalidId,
     NotFound,
+    /// An observation with this ID is already stored.
+    Exists,
+    /// Name or notes exceed their character limit.
+    InvalidText(String),
     /// Finish requested with no spectrum written.
     Empty,
     /// Spectrum rejected: wrong length or non-finite value.
@@ -53,6 +59,8 @@ impl fmt::Display for StoreError {
         match self {
             Self::InvalidId => write!(f, "Invalid observation ID."),
             Self::NotFound => write!(f, "Observation not found on this device."),
+            Self::Exists => write!(f, "Observation already exists on this computer."),
+            Self::InvalidText(reason) => write!(f, "{reason}"),
             Self::Empty => write!(f, "No spectra were collected; the observation was not saved."),
             Self::BadSpectrum(reason) => write!(f, "The source returned an invalid spectrum: {reason}"),
             Self::Corrupt(reason) => write!(f, "Observation file is corrupt: {reason}"),
@@ -106,6 +114,24 @@ impl Draft {
 pub struct SyncState {
     pub uploaded_at: String,
     pub owner_id: String,
+    /// Set when the observation was invalidated in the cloud; the data stay in place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invalidation: Option<Invalidation>,
+    /// Origin of the server holding the upload (e.g. `https://rt-api.example.org`). Absent in files
+    /// written before the field existed; such a mark refers to the configured server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+}
+
+/// Invalidation record of an uploaded observation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Invalidation {
+    /// ISO 8601 timestamp as returned by the cloud.
+    pub at: String,
+    /// UUID of the invalidating user.
+    pub by: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -170,9 +196,22 @@ fn write_meta(dir: &Path, meta: &ObservationMeta) -> Result<(), StoreError> {
     Ok(())
 }
 
+fn write_sync(dir: &Path, sync: &SyncState) -> Result<(), StoreError> {
+    let json = serde_json::to_vec_pretty(sync).map_err(|e| StoreError::Corrupt(e.to_string()))?;
+    write_atomic(&dir.join(SYNC_FILE), &json)?;
+    Ok(())
+}
+
 fn read_meta(dir: &Path) -> Result<ObservationMeta, StoreError> {
     let bytes = fs::read(dir.join(META_FILE))?;
     serde_json::from_slice(&bytes).map_err(|e| StoreError::Corrupt(format!("could not read metadata ({e})")))
+}
+
+/// Size of the spectrum file implied by the metadata [bytes]; `Corrupt` if it exceeds `u64`.
+fn expected_bytes(meta: &ObservationMeta) -> Result<u64, StoreError> {
+    meta.spectrum_count
+        .checked_mul(meta.format.bytes_per_spectrum())
+        .ok_or_else(|| StoreError::Corrupt("spectrum count in the metadata is out of range".into()))
 }
 
 fn lock_error(error: TryLockError) -> StoreError {
@@ -302,7 +341,7 @@ impl Store {
         let meta = read_meta(&dir)?;
         let bytes = fs::read(dir.join(SPECTRA_FILE))?;
 
-        let expected = meta.spectrum_count * meta.format.bytes_per_spectrum();
+        let expected = expected_bytes(&meta)?;
         if bytes.len() as u64 != expected {
             return Err(StoreError::Corrupt(format!(
                 "file is {} bytes, metadata says it should be {expected} bytes",
@@ -315,6 +354,73 @@ impl Store {
         Ok(bytes)
     }
 
+    /// Stores a downloaded observation. The spectra are checked against the size and SHA-256 digest in
+    /// `meta` and staged in `<id>.import/`, so a failed import leaves no `<id>/` folder.
+    /// `sync` is written as given, including any invalidation.
+    pub fn import(
+        &self,
+        meta: &ObservationMeta,
+        bytes: &[u8],
+        sync: &SyncState,
+    ) -> Result<LocalObservation, StoreError> {
+        let final_dir = self.dir(&meta.id)?;
+        if final_dir.exists() {
+            return Err(StoreError::Exists);
+        }
+        let expected = expected_bytes(meta)?;
+        if bytes.len() as u64 != expected {
+            return Err(StoreError::Corrupt(format!(
+                "download is {} bytes, metadata says it should be {expected} bytes",
+                bytes.len()
+            )));
+        }
+        if hex(&Sha256::digest(bytes)) != meta.spectra_sha256 {
+            return Err(StoreError::Corrupt("download hash does not match the hash in the metadata".into()));
+        }
+
+        let staging = self.root.join(format!("{}{IMPORT_SUFFIX}", meta.id));
+        // A staging folder left by an interrupted import is replaced.
+        if staging.exists() {
+            fs::remove_dir_all(&staging)?;
+        }
+        let result = Self::stage(&staging, meta, bytes, sync).and_then(|()| {
+            fs::rename(&staging, &final_dir)?;
+            self.load(&final_dir)
+        });
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&staging);
+        }
+        result
+    }
+
+    fn stage(dir: &Path, meta: &ObservationMeta, bytes: &[u8], sync: &SyncState) -> Result<(), StoreError> {
+        fs::create_dir(dir)?;
+        write_meta(dir, meta)?;
+        let file = File::create(dir.join(SPECTRA_FILE))?;
+        (&file).write_all(bytes)?;
+        file.sync_all()?;
+        // Closed before the rename; Windows cannot move a directory containing an open file.
+        drop(file);
+        write_sync(dir, sync)
+    }
+
+    /// Replaces the target name and notes in `meta.json`; every other field is kept. The limits
+    /// are those of `ObservationSetup`, counted in characters.
+    pub fn update_text(&self, id: &str, target_name: &str, notes: &str) -> Result<ObservationMeta, StoreError> {
+        if target_name.chars().count() > MAX_TARGET_NAME {
+            return Err(StoreError::InvalidText(format!("Target name can be at most {MAX_TARGET_NAME} characters.")));
+        }
+        if notes.chars().count() > MAX_NOTES {
+            return Err(StoreError::InvalidText(format!("Notes can be at most {MAX_NOTES} characters.")));
+        }
+        let dir = self.existing_dir(id)?;
+        let mut meta = read_meta(&dir)?;
+        meta.target_name = target_name.to_string();
+        meta.notes = notes.to_string();
+        write_meta(&dir, &meta)?;
+        Ok(meta)
+    }
+
     pub fn delete(&self, id: &str) -> Result<(), StoreError> {
         let dir = self.existing_dir(id)?;
         fs::remove_dir_all(dir)?;
@@ -322,10 +428,7 @@ impl Store {
     }
 
     pub fn mark_uploaded(&self, id: &str, sync: &SyncState) -> Result<(), StoreError> {
-        let dir = self.existing_dir(id)?;
-        let json = serde_json::to_vec_pretty(sync).map_err(|e| StoreError::Corrupt(e.to_string()))?;
-        write_atomic(&dir.join(SYNC_FILE), &json)?;
-        Ok(())
+        write_sync(&self.existing_dir(id)?, sync)
     }
 
     /// Removes `sync.json`; a missing file is not an error.
@@ -343,6 +446,7 @@ impl Store {
     /// A `.partial` folder with at least one complete spectrum becomes a finished observation
     /// flagged `interrupted`; one without a complete spectrum is deleted. Folders with unreadable
     /// metadata, or whose spectrum file is locked by a running recording, are left as they are.
+    /// `.import` folders left by an interrupted download are removed.
     pub fn recover_partials(&self) -> Vec<String> {
         let mut recovered = Vec::new();
         let Ok(entries) = fs::read_dir(&self.root) else {
@@ -350,6 +454,12 @@ impl Store {
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(id) = name.strip_suffix(IMPORT_SUFFIX) {
+                if is_uuid(id) && entry.path().is_dir() {
+                    let _ = fs::remove_dir_all(entry.path());
+                }
+                continue;
+            }
             let Some(id) = name.strip_suffix(PARTIAL_SUFFIX) else {
                 continue;
             };

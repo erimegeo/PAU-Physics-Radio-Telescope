@@ -66,7 +66,7 @@ describe("formatInput", () => {
   });
 });
 
-import { formatBytes, formatDateTime, formatDuration, secondsBetween } from "./format";
+import { formatBytes, formatDate, formatDateTime, formatDuration, secondsBetween } from "./format";
 
 describe("formatDuration", () => {
   it("writes seconds, minutes and hours", () => {
@@ -104,6 +104,14 @@ describe("formatDateTime", () => {
 
   it("ends in HH:MM so the time can be cut off the end", () => {
     expect(formatDateTime("2026-11-27T19:05:00Z", "UTC").slice(-5)).toBe("19:05");
+  });
+});
+
+describe("formatDate", () => {
+  it("writes the calendar date without the time", () => {
+    expect(formatDate("2026-12-03T10:00:00Z", "UTC")).toBe("3 Dec 2026");
+    expect(formatDate("2026-11-27T22:30:00Z", "Europe/Istanbul")).toBe("28 Nov 2026");
+    expect(formatDate("invalid")).toBe("");
   });
 });
 

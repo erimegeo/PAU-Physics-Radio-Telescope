@@ -18,10 +18,13 @@ tauri-build = { version = "2", features = [] }
 rt-core = { path = "../crates/rt-core" }
 rt-observe = { path = "../crates/rt-observe" }
 gethostname = "1"
+percent-encoding = "2"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-process = "2.4.0"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

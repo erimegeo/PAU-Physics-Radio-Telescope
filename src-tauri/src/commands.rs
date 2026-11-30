@@ -41,3 +41,35 @@ pub async fn dish_export_csv<R: Runtime>(app: AppHandle<R>, input: DishInput) ->
 
     Ok(Some(path.display().to_string()))
 }
+
+/// Platform key in the form used by the updater manifest (`darwin-aarch64`, `windows-x86_64`,
+/// `linux-x86_64`): operating system and CPU architecture, with `macos` named `darwin`.
+fn platform_key(os: &str, arch: &str) -> String {
+    let os = if os == "macos" { "darwin" } else { os };
+    format!("{os}-{arch}")
+}
+
+#[tauri::command]
+pub fn app_platform() -> String {
+    platform_key(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn platform_key_uses_the_updater_naming() {
+        assert_eq!(platform_key("macos", "aarch64"), "darwin-aarch64");
+        assert_eq!(platform_key("macos", "x86_64"), "darwin-x86_64");
+        assert_eq!(platform_key("windows", "x86_64"), "windows-x86_64");
+        assert_eq!(platform_key("linux", "x86_64"), "linux-x86_64");
+    }
+
+    #[test]
+    fn app_platform_matches_the_build_target() {
+        let key = app_platform();
+        assert!(key.ends_with(std::env::consts::ARCH));
+        assert!(!key.starts_with("macos"));
+    }
+}

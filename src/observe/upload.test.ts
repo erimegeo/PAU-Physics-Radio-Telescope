@@ -7,6 +7,7 @@ import { sendObservation, type UploadDeps } from "./upload";
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
 const NOW = new Date("2026-11-27T20:00:00.000Z");
+const SERVER = "https://rt-api.example.org";
 
 function fileBytes(seed = 1): ArrayBuffer {
   return new Float32Array(Array.from({ length: 12 }, (_, index) => 150 + index * seed)).buffer;
@@ -47,6 +48,7 @@ function fakes(bytes: ArrayBuffer, server: Server = { rows: new Map(), files: ne
       calls.push("mark");
       marked.push({ id, sync });
     },
+    server: SERVER,
   };
   return { deps, calls, marked, inserted, server };
 }
@@ -62,7 +64,7 @@ describe("sendObservation", () => {
     expect(inserted[0].created_by).toBe(USER);
     expect(inserted[0].spectra_bytes).toBe(48);
     expect(server.files.get(`${USER}/${meta.id}/spectra.f32le`)).toBe(bytes);
-    expect(marked).toEqual([{ id: meta.id, sync: { uploadedAt: "2026-11-27T20:00:00.000Z", ownerId: USER } }]);
+    expect(marked).toEqual([{ id: meta.id, sync: { uploadedAt: "2026-11-27T20:00:00.000Z", ownerId: USER, server: SERVER } }]);
   });
 
   it("counts as uploaded without uploading the file if the server has the same digest", async () => {
@@ -76,6 +78,7 @@ describe("sendObservation", () => {
     expect(calls).toEqual(["fetch", "mark"]);
     expect(server.files.size).toBe(0);
     expect(marked[0].sync.ownerId).toBe(OTHER);
+    expect(marked[0].sync.server).toBe(SERVER);
   });
 
   it("fails and changes nothing if the same id has a different digest", async () => {

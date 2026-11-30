@@ -154,8 +154,8 @@ function OutcomeBanner({ outcome }: { outcome: Outcome }) {
       <p>{text}</p>
       <div className="actions">
         {saved && (
-          <button type="button" className="btn" onClick={() => nav("local")}>
-            Open saved observations
+          <button type="button" className="btn" onClick={() => nav("dashboard")}>
+            Open the dashboard
           </button>
         )}
         <button type="button" className="btn" onClick={dismissOutcome}>

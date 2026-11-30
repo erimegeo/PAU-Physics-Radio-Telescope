@@ -63,8 +63,20 @@ export type ObservationMeta = {
   interrupted: boolean;
 };
 
-/** Local upload mark (`sync.json`). */
-export type SyncState = { uploadedAt: string; ownerId: string };
+/** Invalidation of an uploaded observation; the data stay in place. `at` is ISO 8601, `by` a user UUID. */
+export type Invalidation = { at: string; by: string; reason: string };
+
+/**
+ * Local upload mark (`sync.json`): upload record plus the cloud invalidation, if any. `server` is the
+ * origin of the server holding the upload; a mark without it refers to the configured server.
+ */
+export type SyncState = { uploadedAt: string; ownerId: string; invalidation?: Invalidation | null; server?: string | null };
+
+/** A mark written for another server than `server` (the configured origin) does not describe this server. */
+export function markForServer(sync: SyncState | null, server: string | null): SyncState | null {
+  if (sync === null) return null;
+  return sync.server == null || sync.server === server ? sync : null;
+}
 
 /** Row inserted into the `observations` table. `created_at` is set by the server. */
 export type ObservationRow = {
@@ -121,6 +133,9 @@ export type ObservationSummary = {
   bytes: number;
   preview: number[];
 };
+
+/** `schemaVersion` of `meta.json` written by this build (`rt-core::observation::SCHEMA_VERSION`). */
+export const META_SCHEMA_VERSION = 1;
 
 export const SPECTRA_FILE = "spectra.f32le";
 export const SPECTRA_BUCKET = "spectra";
@@ -246,5 +261,31 @@ export function fromRow(row: ObservationRow): ObservationSummary {
     sha256: row.spectra_sha256,
     bytes: Number(row.spectra_bytes),
     preview: cleanPreview(row.preview),
+  };
+}
+
+/** Full metadata of a server row, as the local `meta.json` would hold it. Inverse of `toRow`. */
+export function metaFromRow(row: ObservationRow): ObservationMeta {
+  const summary = fromRow(row);
+  return {
+    schemaVersion: META_SCHEMA_VERSION,
+    id: summary.id,
+    startedAt: summary.startedAt,
+    endedAt: summary.endedAt,
+    targetName: summary.targetName,
+    notes: summary.notes,
+    site: summary.site,
+    pointing: summary.pointing,
+    format: summary.format,
+    spectrumCount: summary.spectrumCount,
+    source: summary.source,
+    synthetic: row.source_params ?? null,
+    hardware: summary.hardware,
+    deviceName: summary.deviceName,
+    appVersion: summary.appVersion,
+    spectraFile: SPECTRA_FILE,
+    spectraSha256: summary.sha256,
+    preview: summary.preview,
+    interrupted: summary.interrupted,
   };
 }

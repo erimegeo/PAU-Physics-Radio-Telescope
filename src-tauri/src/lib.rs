@@ -11,6 +11,7 @@ pub fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         commands::dish_defaults,
         commands::dish_compute,
         commands::dish_export_csv,
+        commands::app_platform,
         observe::observe_settings_get,
         observe::observe_settings_set,
         observe::observe_synthetic_defaults,
@@ -22,6 +23,8 @@ pub fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         observe::observe_delete_local,
         observe::observe_mark_uploaded,
         observe::observe_clear_uploaded,
+        observe::observe_import,
+        observe::observe_update_text,
     ])
 }
 
@@ -37,7 +40,16 @@ fn device_name() -> String {
 pub fn run() {
     with_commands(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            // The updater is configured by the build overlay (scripts/lib/tauri-overlay.mjs); without
+            // it the plugin is not registered and the app never contacts an update server.
+            if app.config().plugins.0.contains_key("updater") {
+                // A failure here must not prevent startup; the interface reports the failed check.
+                if let Err(error) = app.handle().plugin(tauri_plugin_updater::Builder::new().build()) {
+                    eprintln!("The updater could not be started: {error}");
+                }
+            }
             let observations = app.path().app_data_dir()?.join("observations");
             let settings = app.path().app_config_dir()?.join("settings.json");
             app.manage(observe::ObserveState::open(observations, settings, &device_name())?);

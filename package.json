@@ -11,12 +11,16 @@
     "tauri": "tauri",
     "app:dev": "node scripts/tauri-env-config.mjs development && tauri dev --config src-tauri/tauri.env.json",
     "app:build": "node scripts/tauri-env-config.mjs production && tauri build --config src-tauri/tauri.env.json",
+    "release": "node scripts/release.mjs",
+    "updater:keys": "node scripts/updater-keys.mjs",
     "test:integration": "vitest run -c vitest.integration.config.ts",
     "test:rls": "node --env-file=supabase/scripts/dev.local.env --env-file=supabase/scripts/dev-test.local.env --test supabase/tests/rls.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
     "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

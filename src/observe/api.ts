@@ -117,6 +117,21 @@ export function observeMarkUploaded(id: string, sync: SyncState): Promise<void> 
   return invoke<void>("observe_mark_uploaded", { id, sync });
 }
 
+/**
+ * Stores a downloaded observation. The spectra travel as the raw request body; `meta` and `sync`
+ * go in the `x-import` header, percent-encoded because header values are limited to ASCII.
+ */
+export function observeImport(meta: ObservationMeta, sync: SyncState, bytes: ArrayBuffer): Promise<LocalObservation> {
+  return invoke<LocalObservation>("observe_import", bytes, {
+    headers: { "x-import": encodeURIComponent(JSON.stringify({ meta, sync })) },
+  });
+}
+
+/** Replaces the target name and notes of a local observation; returns the updated metadata. */
+export function observeUpdateText(id: string, targetName: string, notes: string): Promise<ObservationMeta> {
+  return invoke<ObservationMeta>("observe_update_text", { id, targetName, notes });
+}
+
 export function observeClearUploaded(id: string): Promise<void> {
   return invoke<void>("observe_clear_uploaded", { id });
 }

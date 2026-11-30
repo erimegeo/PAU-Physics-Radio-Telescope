@@ -1,4 +1,4 @@
-// Integration test of observation upload and the shared records against a real Supabase instance.
+// Integration test of observation upload and the team's observations against a real Supabase instance.
 // Observations are produced by the Rust crate rt-observe and uploaded with the front-end modules;
 // the only departure from the app is that spectrum files are read from disk rather than through a
 // Tauri command.
@@ -17,9 +17,7 @@ import { decodeSpectra, meanSpectrum } from "../../src/lib/spectra";
 import { sendObservation, uploadDeps } from "../../src/observe/upload";
 import {
   cursorOf,
-  deleteObservation,
   downloadSpectra,
-  existingIds,
   listObservations,
   updateText,
   type RemoteObservation,
@@ -29,6 +27,16 @@ function env(name: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`Missing environment variable: ${name}`);
   return value;
+}
+
+/** Members cannot delete; test data is removed with the service_role key, which the env files supply. */
+const service = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
+
+async function purge(ownerId: string, id: string): Promise<void> {
+  await service.storage.from(SPECTRA_BUCKET).remove([spectraPath(ownerId, id)]);
+  await service.from("observations").delete().eq("id", id);
 }
 
 function newClient(url = env("SUPABASE_URL")): SupabaseClient {
@@ -58,12 +66,30 @@ function readBytes(id: string): ArrayBuffer {
 
 /** Upload dependencies of the app, except that the spectrum file is read from disk and the upload mark is kept in memory. */
 function deps(client: SupabaseClient) {
-  return uploadDeps(client, {
-    readSpectra: async (id) => readBytes(id),
-    markUploaded: async (id, sync) => {
-      marks.set(id, sync);
+  return uploadDeps(
+    client,
+    {
+      readSpectra: async (id) => readBytes(id),
+      markUploaded: async (id, sync) => {
+        marks.set(id, sync);
+      },
     },
-  });
+    new URL(env("SUPABASE_URL")).origin,
+  );
+}
+
+/** Subset of the given ids visible to the client, in chunks of 100 ids per request. */
+async function existingIds(client: SupabaseClient, ids: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let start = 0; start < ids.length; start += 100) {
+    const { data, error } = await client
+      .from("observations")
+      .select("id")
+      .in("id", ids.slice(start, start + 100));
+    if (error) throw error;
+    for (const row of data) found.add(row.id as string);
+  }
+  return found;
 }
 
 async function find(client: SupabaseClient, id: string): Promise<RemoteObservation | undefined> {
@@ -103,17 +129,17 @@ beforeAll(async () => {
 afterAll(async () => {
   // Removes what failed tests left behind.
   for (const meta of metas ?? []) {
-    await a.client.storage.from(SPECTRA_BUCKET).remove([spectraPath(a.id, meta.id)]);
-    await a.client.from("observations").delete().eq("id", meta.id);
+    await purge(a.id, meta.id);
   }
   if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
-describe("upload and shared records flow", () => {
-  it("B sees the observation A sent in the list, opens it and cannot delete it", async () => {
+describe("upload and team observations flow", () => {
+  it("B sees the observation A sent in the list, opens it and cannot change or delete it", async () => {
     const meta = metas[0];
     expect(await sendObservation(deps(a.client), meta, a.id, new Date())).toEqual({ ok: true, already: false });
     expect(marks.get(meta.id)?.ownerId).toBe(a.id);
+    expect(marks.get(meta.id)?.server).toBe(new URL(env("SUPABASE_URL")).origin);
 
     const seen = await find(b.client, meta.id);
     expect(seen).toBeDefined();
@@ -132,7 +158,8 @@ describe("upload and shared records flow", () => {
     const local = meanSpectrum(decodeSpectra(readBytes(meta.id), meta.format.channels));
     expect(Array.from(downloaded)).toEqual(Array.from(local));
 
-    await expect(deleteObservation(b.client, seen!)).rejects.toThrow();
+    const deleted = await b.client.from("observations").delete().eq("id", meta.id).select("id");
+    expect(deleted.data ?? []).toEqual([]);
     await expect(updateText(b.client, meta.id, { targetName: "written by B", notes: "" })).rejects.toThrow();
     const still = await find(a.client, meta.id);
     expect(still?.summary.targetName).toBe(meta.targetName);
@@ -186,7 +213,6 @@ describe("upload and shared records flow", () => {
     expect(await sendObservation(deps(a.client), meta, a.id, new Date())).toEqual({ ok: true, already: false });
     const { data } = await b.client.from("observations").select("created_by").eq("id", meta.id);
     expect(data).toEqual([{ created_by: a.id }]);
-    await deleteObservation(a.client, (await find(a.client, meta.id))!);
   });
 
   it("a signed-out request cannot read observations", async () => {
@@ -197,7 +223,7 @@ describe("upload and shared records flow", () => {
   });
 
   it("the list is paged from newest to oldest without skipping or repeating rows", async () => {
-    expect(await sendObservation(deps(a.client), metas[2], a.id, new Date())).toEqual({ ok: true, already: false });
+    expect(await sendObservation(deps(a.client), metas[2], a.id, new Date())).toEqual({ ok: true, already: true });
     const ours = new Set(metas.map((meta) => meta.id));
     const seen: string[] = [];
     let page = await listObservations(b.client, { limit: 2 });
@@ -211,7 +237,7 @@ describe("upload and shared records flow", () => {
     expect(await existingIds(b.client, [...ours, "00000000-0000-4000-8000-000000000000"])).toEqual(ours);
   });
 
-  it("the owner edits the target name and the notes, then deletes the observation with its file", async () => {
+  it("the owner edits the target name and the notes, then invalidates the observation with a reason; the row and file stay", async () => {
     const meta = metas[0];
     await updateText(a.client, meta.id, { targetName: "Cygnus, l = 80°", notes: "corrected" });
     const edited = await find(b.client, meta.id);
@@ -219,12 +245,14 @@ describe("upload and shared records flow", () => {
     expect(edited?.summary.notes).toBe("corrected");
     expect(edited?.summary.sha256).toBe(meta.spectraSha256);
 
-    for (const observation of metas) {
-      const remote = await find(a.client, observation.id);
-      await deleteObservation(a.client, remote!);
-      expect(await filesIn(a.client, `${a.id}/${observation.id}`)).toEqual([]);
-    }
-    expect(await existingIds(b.client, metas.map((item) => item.id))).toEqual(new Set());
-    await expect(deleteObservation(a.client, edited!)).rejects.toThrow();
+    const { error } = await a.client.rpc("invalidate_observation", { observation_id: meta.id, reason: "calibration error" });
+    expect(error).toBeNull();
+    const { data } = await b.client.from("observations").select("invalid_reason, invalidated_by").eq("id", meta.id).single();
+    expect(data).toEqual({ invalid_reason: "calibration error", invalidated_by: a.id });
+    expect(await existingIds(b.client, [meta.id])).toEqual(new Set([meta.id]));
+    expect(await filesIn(b.client, `${a.id}/${meta.id}`)).toEqual(["spectra.f32le"]);
+
+    const again = await a.client.rpc("invalidate_observation", { observation_id: meta.id, reason: "twice" });
+    expect(again.error).not.toBeNull();
   });
 });

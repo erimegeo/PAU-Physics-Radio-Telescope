@@ -38,6 +38,7 @@ or dish.
 - [Status](#status)
 - [Getting started](#getting-started)
 - [Remote database (optional)](#remote-database-optional)
+- [Releases and automatic updates](#releases-and-automatic-updates)
 - [Tests](#tests)
 - [Data format](#data-format)
 - [How to cite](#how-to-cite)
@@ -150,7 +151,7 @@ flowchart LR
 - **`rt-observe`** (Rust): recording sessions on a separate thread, the on-disk store, recovery of
   interrupted recordings.
 - **Tauri shell** (Rust): exposes both crates to the interface as commands and events.
-- **Interface** (React, TypeScript): dish tool, live plot, saved observations, shared records.
+- **Interface** (React, TypeScript): dashboard of local and team observations, live plot, dish tool, update dialog.
 - **Shared archive** (optional, Supabase): observation metadata in Postgres with row-level
   security, spectrum files in object storage.
 
@@ -244,6 +245,118 @@ Add `--ask` to enter the code without echo or `--code=<code>` to pass it. Codes 
 8 characters (`MIN_CODE_LENGTH`); without a user name the code is the only credential, so choose
 its length for the data you keep. Accounts that own observations cannot be deleted until their
 observations are removed.
+
+## Releases and automatic updates
+
+The app can update itself from the GitHub Releases of the repository it was built for. A tagged
+release is built for macOS (Apple Silicon and Intel), Windows 10 and 11 (x64) and Linux (x64) by
+`.github/workflows/release.yml`; installed apps compare their version with
+`https://github.com/<owner>/<repo>/releases/latest/download/latest.json` on start, every five
+minutes and on "Check for updates". Every update package is signed, and the app installs nothing
+whose signature does not verify against the public key compiled into it. This feature is off
+unless both update values below are set (by the workflow for CI builds, in `.env` for local builds).
+
+### One-time setup
+
+1. Generate the key pair:
+
+   ```bash
+   pnpm updater:keys
+   ```
+
+   The CLI asks for a password. The private key is written to `~/.tauri/<repository>.key` and is
+   never printed; the script prints the public key and where each value goes. Keep the private key
+   and its password: an app can only verify updates signed with the key it was built with.
+2. In the GitHub repository, under Settings, Secrets and variables, Actions, add the secrets
+   `TAURI_SIGNING_PRIVATE_KEY` (the content of the key file) and
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and the variable `TAURI_UPDATER_PUBKEY` (the public
+   key). The variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are optional and enable the
+   shared archive in released builds. CI sets `VITE_UPDATE_REPO` from the repository itself.
+3. For builds on your own computer, add the same two update values to your local `.env`:
+
+   ```bash
+   VITE_UPDATE_REPO=owner/repository
+   TAURI_UPDATER_PUBKEY=
+   ```
+
+   The committed `.env` must keep empty values. After filling it in locally, run
+   `git update-index --skip-worktree .env` so that the values are never committed. Local builds use
+   the values in the local `.env`; CI builds never read `.env` and take the repository from the
+   workflow (`github.repository`) and the public key from the repository variable. Local builds do
+   not need the private key; without it no update packages are produced, which is enough for
+   development. With only one of the two values set, the build stops with an error. Development
+   builds (`pnpm app:dev`) never update themselves, whatever `.env` says.
+
+### Each release
+
+1. Add a section for the new version to `CHANGELOG.md`, above the previous one:
+
+   ```markdown
+   ## [0.2.0] - 2026-12-01
+
+   ### Added
+   - ...
+
+   ### Recorded data
+   No change to recorded data.
+   ```
+
+   The subsections are `Added`, `Changed` and `Fixed` as needed. `Recorded data` is mandatory: it
+   states any change to the recording format, units, calibration or processing, because users
+   compare observations across versions. The section is the release text and the notes in the
+   update dialog.
+2. Set the version and check the notes:
+
+   ```bash
+   pnpm release 0.2.0
+   ```
+
+   The script requires a version greater than the current one and a valid changelog section. It
+   writes the version to `package.json` (the single source, read by `tauri.conf.json`), to the
+   Cargo workspace and to `Cargo.lock`, then prints the git commands below without running them.
+   `--dry-run` shows the planned edits only.
+3. Commit, tag and push:
+
+   ```bash
+   git add package.json Cargo.toml Cargo.lock CHANGELOG.md
+   git commit -m "Release 0.2.0"
+   git tag -a v0.2.0 -m "Release 0.2.0"
+   git push origin HEAD v0.2.0
+   ```
+
+   The tag must be annotated (`-a`) and pushed by name, and it must equal the version in
+   `package.json`; the workflow stops otherwise.
+
+The workflow first checks the configuration, the tag against the version and the changelog
+section, and runs the Rust and interface tests. It then builds and signs the four platforms into
+a draft release and publishes it only when `latest.json` lists every platform, so users never see
+a partial release. A missing variable or secret fails the run at the start with a message naming
+it. In a fork, enable workflows once in the repository's Actions tab, or no tag will trigger them.
+If a release run fails, use "Re-run failed jobs", not "Re-run all jobs": the latter creates a
+second draft release.
+
+### What users see
+
+An installed app shows an "Update available" mark in the sidebar and a dialog with the new version,
+its size and the notes of every version it skips, newest first; changes to recorded data are
+highlighted. The user chooses "Download and install" or "Later" and restarts the app to finish. The
+update cannot be installed while an observation is recording.
+
+### First installation and forks
+
+The installers are not notarized (macOS) or code-signed (Windows); without an Apple certificate the
+macOS app carries an ad-hoc signature (`"signingIdentity": "-"` in `src-tauri/tauri.conf.json`). On
+first installation macOS Gatekeeper and Windows SmartScreen warn about an unidentified publisher.
+On current macOS, open the app once, close the warning, then choose "Open Anyway" under System
+Settings, Privacy & Security and confirm; the route through the Finder context menu (right-click,
+Open) works only on older macOS versions. On Windows choose "More info" and then "Run anyway".
+These first-installation steps are to be confirmed with the first release. The update signature
+described above is separate and protects every later update. On Linux, only the AppImage is known
+to update itself; check the first release's `latest.json` for deb support.
+
+A fork builds with its own key pair and repository, so the CI builds of a fork update from the
+fork's releases only, and the original project's releases never reach them. A local build updates
+from whatever repository its `.env` names.
 
 ## Tests
 

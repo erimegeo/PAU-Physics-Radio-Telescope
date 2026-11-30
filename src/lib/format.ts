@@ -58,13 +58,11 @@ export function formatBytes(bytes: number): string {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/**
- * Date and time as "27 Nov 2026, 22:05" (24-hour clock, always ending in "HH:MM"), in the local
- * time zone unless one is given.
- */
-export function formatDateTime(iso: string, timeZone?: string): string {
+type DateParts = (type: Intl.DateTimeFormatPartTypes) => string;
+
+function dateParts(iso: string, timeZone?: string): DateParts | null {
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
+  if (Number.isNaN(date.getTime())) return null;
   const parts = new Intl.DateTimeFormat("en-US", {
     day: "numeric",
     month: "numeric",
@@ -74,8 +72,24 @@ export function formatDateTime(iso: string, timeZone?: string): string {
     hourCycle: "h23",
     timeZone,
   }).formatToParts(date);
-  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? "";
+  return (type) => parts.find((item) => item.type === type)?.value ?? "";
+}
+
+/**
+ * Date and time as "27 Nov 2026, 22:05" (24-hour clock, always ending in "HH:MM"), in the local
+ * time zone unless one is given.
+ */
+export function formatDateTime(iso: string, timeZone?: string): string {
+  const part = dateParts(iso, timeZone);
+  if (!part) return "";
   return `${part("day")} ${MONTHS[Number(part("month")) - 1]} ${part("year")}, ${part("hour")}:${part("minute")}`;
+}
+
+/** Calendar date as "27 Nov 2026", in the local time zone unless one is given. */
+export function formatDate(iso: string, timeZone?: string): string {
+  const part = dateParts(iso, timeZone);
+  if (!part) return "";
+  return `${part("day")} ${MONTHS[Number(part("month")) - 1]} ${part("year")}`;
 }
 
 /** Interval between two instants [s]. */

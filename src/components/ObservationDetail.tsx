@@ -1,4 +1,4 @@
-/** Detail view of one observation (plot, metadata, page actions), used by both the local and the shared list. */
+/** Detail view of one observation (plot, metadata, page actions), shown beside the Dashboard list. */
 
 import type { ReactNode } from "react";
 import { formatBytes, formatDateTime, formatDuration, formatNumber } from "../lib/format";
@@ -24,6 +24,8 @@ type Props = {
   badges?: ReactNode;
   /** Page-specific metadata rows (uploader, upload time). */
   facts?: Fact[];
+  /** Shows a close button in the header. */
+  onClose?: () => void;
   children?: ReactNode;
 };
 
@@ -86,7 +88,7 @@ function buildFacts(summary: ObservationSummary): Fact[] {
   return facts;
 }
 
-export function ObservationDetail({ summary, spectra, onLoad, badges, facts = [], children }: Props) {
+export function ObservationDetail({ summary, spectra, onLoad, badges, facts = [], onClose, children }: Props) {
   const full = spectra.status === "ready";
   const values = full ? spectra.mean : summary.preview;
   const axis = {
@@ -100,6 +102,11 @@ export function ObservationDetail({ summary, spectra, onLoad, badges, facts = []
       <div className="detail-head">
         <h2 id="detail-title">{displayName(summary)}</h2>
         {badges}
+        {onClose && (
+          <button type="button" className="btn close" onClick={onClose}>
+            Close
+          </button>
+        )}
       </div>
 
       <SpectrumPlot

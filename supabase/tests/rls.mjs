@@ -1,11 +1,12 @@
-// Tests of the row-level security and storage policies, run as two regular accounts without the
-// service_role key.
+// Tests of the row-level security and storage policies. The requests under test are made as two
+// regular accounts; the service_role key only checks stored rows and removes test data.
 //
-//   node --env-file=<URL and anon key> --env-file=<test accounts> --test supabase/tests/rls.mjs
+//   node --env-file=<URL and keys> --env-file=<test accounts> --test supabase/tests/rls.mjs
 //
-// Requires SUPABASE_URL, SUPABASE_ANON_KEY and the access codes of two test accounts
-// (RT_TEST_A_CODE, RT_TEST_B_CODE); the admin test runs only if RT_TEST_ADMIN_CODE is set.
-// Rows and files created by the tests are deleted afterwards.
+// Requires SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY and the access codes of two
+// test accounts (RT_TEST_A_CODE, RT_TEST_B_CODE); the admin tests run only if RT_TEST_ADMIN_CODE is
+// set. The service_role key is required because members cannot delete anything, so rows and files
+// created by the tests are removed with it afterwards.
 
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -22,6 +23,7 @@ function env(name) {
 
 const URL = env("SUPABASE_URL");
 const ANON_KEY = env("SUPABASE_ANON_KEY");
+const SERVICE_KEY = env("SUPABASE_SERVICE_ROLE_KEY");
 const HAS_ADMIN = Boolean(process.env.RT_TEST_ADMIN_CODE);
 const BUCKET = "spectra";
 const CHANNELS = 16;
@@ -96,6 +98,14 @@ function upload(client, path, bytes) {
   return client.storage.from(BUCKET).upload(path, bytes, { contentType: "application/octet-stream", upsert: true });
 }
 
+const service = createClient(URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+
+/** Removes a test observation and its file; only service_role may delete. */
+async function purge(ownerId, id) {
+  await service.storage.from(BUCKET).remove([pathOf(ownerId, id)]);
+  await service.from("observations").delete().eq("id", id);
+}
+
 let a;
 let b;
 const observationId = randomUUID();
@@ -110,10 +120,7 @@ before(async () => {
 
 after(async () => {
   // Removes what failed tests left behind; everything in `created` belongs to A.
-  for (const id of created) {
-    await a.client.storage.from(BUCKET).remove([pathOf(a.id, id)]);
-    await a.client.from("observations").delete().eq("id", id);
-  }
+  for (const id of created) await purge(a.id, id);
 });
 
 test("1. a signed-out request cannot read anything", async () => {
@@ -150,7 +157,7 @@ test("3. A adds an observation in their own name and uploads its file", async ()
 test("4. B sees the observation and downloads the file", async () => {
   const { data, error } = await b.client
     .from("observations")
-    .select("id, target_name, spectra_path, spectra_sha256, preview, owner:profiles(full_name)")
+    .select("id, target_name, spectra_path, spectra_sha256, preview, owner:profiles!observations_created_by_fkey(full_name)")
     .eq("id", observationId);
   assert.equal(error, null, error?.message);
   assert.equal(data.length, 1);
@@ -164,14 +171,18 @@ test("4. B sees the observation and downloads the file", async () => {
   assert.equal(createHash("sha256").update(received).digest("hex"), data[0].spectra_sha256);
 });
 
-test("5. B cannot change or delete A's observation or file", async () => {
+test("5. B cannot change, invalidate or delete A's observation or file", async () => {
   const updated = await b.client.from("observations").update({ notes: "written by B" }).eq("id", observationId).select("id");
   assert.equal(updated.error, null);
   assert.deepEqual(updated.data, [], "B was able to update");
 
   const deleted = await b.client.from("observations").delete().eq("id", observationId).select("id");
-  assert.equal(deleted.error, null);
-  assert.deepEqual(deleted.data, [], "B was able to delete");
+  // The delete privilege is revoked, so the request is refused outright.
+  assert.equal(deleted.error?.code, "42501", JSON.stringify(deleted.error));
+  assert.deepEqual(deleted.data ?? [], [], "B was able to delete");
+
+  const invalidated = await b.client.rpc("invalidate_observation", { observation_id: observationId, reason: "x" });
+  assert.notEqual(invalidated.error, null, "B was able to invalidate");
 
   const removed = await b.client.storage.from(BUCKET).remove([pathOf(a.id, observationId)]);
   assert.deepEqual(removed.data ?? [], [], "B was able to delete the file");
@@ -182,8 +193,9 @@ test("5. B cannot change or delete A's observation or file", async () => {
   const planted = await upload(b.client, pathOf(a.id, randomUUID()), spectraBytes(2));
   assert.notEqual(planted.error, null, "B was able to put a file in A's folder");
 
-  const { data } = await a.client.from("observations").select("notes").eq("id", observationId).single();
+  const { data } = await a.client.from("observations").select("notes, invalidated_at").eq("id", observationId).single();
   assert.equal(data.notes, "");
+  assert.equal(data.invalidated_at, null);
   const stillThere = await a.client.storage.from(BUCKET).download(pathOf(a.id, observationId));
   assert.equal(Buffer.from(await stillThere.data.arrayBuffer()).equals(bytes), true);
 });
@@ -247,7 +259,7 @@ test("9. an inconsistent row is refused", async () => {
   }
   const { data } = await a.client.from("observations").select("id").eq("id", id);
   assert.deepEqual(data, []);
-  await a.client.storage.from(BUCKET).remove([pathOf(a.id, id)]);
+  await purge(a.id, id);
   created.delete(id);
 });
 
@@ -261,7 +273,7 @@ test("10. nobody can change their own role or profile", async () => {
   assert.equal(promoted.error?.code, "42501", JSON.stringify(promoted.error));
 });
 
-test("11. an admin edits and deletes someone else's observation", { skip: !HAS_ADMIN && "no admin account given" }, async () => {
+test("11. an admin edits someone else's observation and cannot delete it", { skip: !HAS_ADMIN && "no admin account given" }, async () => {
   const admin = await signIn("ADMIN");
   const id = randomUUID();
   const fileBytes = spectraBytes(3);
@@ -273,10 +285,9 @@ test("11. an admin edits and deletes someone else's observation", { skip: !HAS_A
   assert.deepEqual(edited.data, [{ notes: "admin note" }]);
 
   const removed = await admin.client.storage.from(BUCKET).remove([pathOf(a.id, id)]);
-  assert.equal(removed.data?.length, 1, JSON.stringify(removed.error));
+  assert.deepEqual(removed.data ?? [], [], "the admin was able to delete the file");
   const deleted = await admin.client.from("observations").delete().eq("id", id).select("id");
-  assert.deepEqual(deleted.data, [{ id }]);
-  created.delete(id);
+  assert.deepEqual(deleted.data ?? [], [], "the admin was able to delete the row");
 });
 
 test("13. an observation row cannot be inserted before its file is uploaded", async () => {
@@ -301,8 +312,7 @@ test("14. another member cannot claim the id of an observation whose file is upl
   const { data } = await b.client.from("observations").select("created_by").eq("id", id);
   assert.deepEqual(data, [{ created_by: a.id }]);
 
-  await a.client.storage.from(BUCKET).remove([pathOf(a.id, id)]);
-  await a.client.from("observations").delete().eq("id", id);
+  await purge(a.id, id);
   created.delete(id);
 });
 
@@ -321,8 +331,7 @@ test("15. a file linked to a record cannot be overwritten; before the record exi
   const still = await a.client.storage.from(BUCKET).download(pathOf(a.id, id));
   assert.equal(Buffer.from(await still.data.arrayBuffer()).equals(file), true);
 
-  await a.client.storage.from(BUCKET).remove([pathOf(a.id, id)]);
-  await a.client.from("observations").delete().eq("id", id);
+  await purge(a.id, id);
   created.delete(id);
 });
 
@@ -345,18 +354,121 @@ test("17. sign-in uses the code alone: a different spelling opens the same accou
   assert.equal(wrong.error?.code, "invalid_credentials", JSON.stringify(wrong.error));
 });
 
-test("12. the owner deletes their own observation and file", async () => {
-  const removed = await a.client.storage.from(BUCKET).remove([pathOf(a.id, observationId)]);
-  assert.equal(removed.error, null, removed.error?.message);
-  assert.equal(removed.data.length, 1);
+test("12. the owner invalidates their own observation; the row and file stay and cannot be deleted", async () => {
+  const invalidated = await a.client.rpc("invalidate_observation", { observation_id: observationId, reason: "  calibration error " });
+  assert.equal(invalidated.error, null, invalidated.error?.message);
+
+  const { data, error } = await b.client
+    .from("observations")
+    .select("invalid_reason, invalidated_by, invalidated_at")
+    .eq("id", observationId)
+    .single();
+  assert.equal(error, null, error?.message);
+  assert.equal(data.invalid_reason, "calibration error");
+  assert.equal(data.invalidated_by, a.id);
+  assert.ok(Math.abs(Date.now() - Date.parse(data.invalidated_at)) < 60_000, "invalidated_at must be the server time");
 
   const deleted = await a.client.from("observations").delete().eq("id", observationId).select("id");
-  assert.equal(deleted.error, null, deleted.error?.message);
-  assert.deepEqual(deleted.data, [{ id: observationId }]);
-  created.delete(observationId);
+  assert.deepEqual(deleted.data ?? [], [], "the owner was able to delete the row");
+  const removed = await a.client.storage.from(BUCKET).remove([pathOf(a.id, observationId)]);
+  assert.deepEqual(removed.data ?? [], [], "the owner was able to delete the file");
+  const still = await b.client.storage.from(BUCKET).download(pathOf(a.id, observationId));
+  assert.equal(still.error, null, still.error?.message);
 
-  const { data } = await b.client.from("observations").select("id").eq("id", observationId);
+  const again = await a.client.rpc("invalidate_observation", { observation_id: observationId, reason: "twice" });
+  assert.notEqual(again.error, null, "an invalid observation was invalidated again");
+});
+
+test("18. an empty or over-long reason is refused", async () => {
+  const id = randomUUID();
+  const file = spectraBytes(8);
+  created.add(id);
+  assert.equal((await upload(a.client, pathOf(a.id, id), file)).error, null);
+  assert.equal((await a.client.from("observations").insert(rowFor(a.id, id, file))).error, null);
+
+  for (const reason of ["  ", "", "\n\t ", "\f\v\r\n", "x".repeat(501)]) {
+    const { error } = await a.client.rpc("invalidate_observation", { observation_id: id, reason });
+    assert.notEqual(error, null, `reason ${JSON.stringify(reason.slice(0, 8))} of ${reason.length} characters was accepted`);
+  }
+  const { data } = await a.client.from("observations").select("invalidated_at").eq("id", id).single();
+  assert.equal(data.invalidated_at, null);
+
+  const longest = await a.client.rpc("invalidate_observation", { observation_id: id, reason: "x".repeat(500) });
+  assert.equal(longest.error, null, longest.error?.message);
+});
+
+test("19. only an admin restores an invalid observation", { skip: !HAS_ADMIN && "no admin account given" }, async () => {
+  const admin = await signIn("ADMIN");
+  const refused = await a.client.rpc("restore_observation", { observation_id: observationId });
+  assert.notEqual(refused.error, null, "the owner was able to restore");
+  const before = await a.client.from("observations").select("invalid_reason").eq("id", observationId).single();
+  assert.equal(before.data.invalid_reason, "calibration error");
+
+  const restored = await admin.client.rpc("restore_observation", { observation_id: observationId });
+  assert.equal(restored.error, null, restored.error?.message);
+  const { data } = await a.client
+    .from("observations")
+    .select("invalidated_at, invalidated_by, invalid_reason")
+    .eq("id", observationId)
+    .single();
+  assert.deepEqual(data, { invalidated_at: null, invalidated_by: null, invalid_reason: null });
+});
+
+test("20. the id of an invalid observation cannot be inserted again", async () => {
+  const id = randomUUID();
+  const file = spectraBytes(9);
+  created.add(id);
+  assert.equal((await upload(a.client, pathOf(a.id, id), file)).error, null);
+  assert.equal((await a.client.from("observations").insert(rowFor(a.id, id, file))).error, null);
+  assert.equal((await a.client.rpc("invalidate_observation", { observation_id: id, reason: "bad" })).error, null);
+
+  const { error } = await a.client.from("observations").insert(rowFor(a.id, id, file));
+  assert.equal(error?.code, "23505", JSON.stringify(error));
+});
+
+/** A's own observation with an uploaded file. */
+async function ownObservation(seed) {
+  const id = randomUUID();
+  const file = spectraBytes(seed);
+  created.add(id);
+  assert.equal((await upload(a.client, pathOf(a.id, id), file)).error, null);
+  return { id, file };
+}
+
+test("21. the owner cannot clear an invalidation with a plain update", async () => {
+  const { id, file } = await ownObservation(10);
+  assert.equal((await a.client.from("observations").insert(rowFor(a.id, id, file))).error, null);
+  assert.equal((await a.client.rpc("invalidate_observation", { observation_id: id, reason: "bad" })).error, null);
+
+  const cleared = await a.client
+    .from("observations")
+    .update({ invalidated_at: null, invalidated_by: null, invalid_reason: null })
+    .eq("id", id)
+    .select("id");
+  assert.ok(cleared.error?.code === "42501" || (cleared.error === null && cleared.data.length === 0), JSON.stringify(cleared));
+
+  const { data, error } = await service.from("observations").select("invalidated_at, invalid_reason").eq("id", id).single();
+  assert.equal(error, null, error?.message);
+  assert.notEqual(data.invalidated_at, null, "the invalidation was cleared");
+  assert.equal(data.invalid_reason, "bad");
+});
+
+test("22. a member cannot insert an observation that is already invalidated", async () => {
+  const { id, file } = await ownObservation(11);
+  const preset = { invalidated_at: new Date().toISOString(), invalidated_by: a.id, invalid_reason: "preset" };
+  const { error } = await a.client.from("observations").insert(rowFor(a.id, id, file, preset));
+  assert.notEqual(error, null, "a row with a preset invalidation was inserted");
+
+  const { data } = await service.from("observations").select("id").eq("id", id);
   assert.deepEqual(data, []);
-  const gone = await b.client.storage.from(BUCKET).download(pathOf(a.id, observationId));
-  assert.notEqual(gone.error, null);
+});
+
+test("23. the reason is trimmed of whitespace other than spaces, and letters are kept", async () => {
+  const { id, file } = await ownObservation(12);
+  assert.equal((await a.client.from("observations").insert(rowFor(a.id, id, file))).error, null);
+  const { error } = await a.client.rpc("invalidate_observation", { observation_id: id, reason: "\n\tvery noisy v\r\n\f\v " });
+  assert.equal(error, null, error?.message);
+
+  const { data } = await service.from("observations").select("invalid_reason").eq("id", id).single();
+  assert.equal(data.invalid_reason, "very noisy v");
 });

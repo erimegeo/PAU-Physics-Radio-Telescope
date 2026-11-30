@@ -1,7 +1,6 @@
 import type { ComponentType } from "react";
+import { DashboardPage } from "../dashboard/DashboardPage";
 import { LivePage } from "../observe/LivePage";
-import { LocalPage } from "../observe/LocalPage";
-import { RecordsPage } from "../records/RecordsPage";
 import { DishTool } from "./dish/DishTool";
 
 export type ToolEntry = {
@@ -17,6 +16,24 @@ export type ToolGroup = { title: string; tools: ToolEntry[] };
 /** Menu groups and tools; the side menu is generated from this list. */
 export const TOOL_GROUPS: ToolGroup[] = [
   {
+    title: "Overview",
+    tools: [
+      {
+        id: "dashboard",
+        title: "Dashboard",
+        summary: "Observations on this computer and on the server, and the team",
+        component: DashboardPage,
+      },
+    ],
+  },
+  {
+    title: "Observation",
+    tools: [
+      { id: "observe", title: "Live observation", summary: "Spectrum capture and live plot", component: LivePage },
+      { id: "processing", title: "Data processing", summary: "Calibration and analysis of recorded observations" },
+    ],
+  },
+  {
     title: "Antenna design",
     tools: [
       {
@@ -29,27 +46,9 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: "noise", title: "Noise budget", summary: "Contribution of the LNA, cable and SDR to the system noise" },
     ],
   },
-  {
-    title: "Observation",
-    tools: [
-      { id: "observe", title: "Live observation", summary: "Spectrum capture and live plot", component: LivePage },
-      { id: "local", title: "Saved observations", summary: "Local recordings and upload to the server", component: LocalPage },
-    ],
-  },
-  {
-    title: "Records",
-    tools: [
-      {
-        id: "records",
-        title: "Shared records",
-        summary: "Observations uploaded by the team",
-        component: RecordsPage,
-      },
-    ],
-  },
 ];
 
-export const DEFAULT_TOOL_ID = "dish";
+export const DEFAULT_TOOL_ID = "dashboard";
 
 /** Account page. Not part of the menu groups; opened from the account button at the bottom left. */
 export const ACCOUNT_ID = "account";

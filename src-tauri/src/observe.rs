@@ -8,13 +8,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use rt_core::observation::ObservationSetup;
+use rt_core::observation::{ObservationMeta, ObservationSetup};
 use rt_core::spectrum::{SourceKind, SpectrumFormat, SpectrumSource};
 use rt_core::synthetic::{SyntheticParams, SyntheticSource};
 use rt_core::validation::FieldError;
 use rt_observe::{
-    Draft, Event, Limits, LocalList, MAX_UPLOAD_BYTES, Outcome, Session, Settings, Store, StoreError, SyncState,
-    Update, settings,
+    Draft, Event, Limits, LocalList, LocalObservation, MAX_UPLOAD_BYTES, Outcome, Session, Settings, Store, StoreError,
+    SyncState, Update, settings,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Runtime, State};
@@ -325,4 +325,50 @@ pub fn observe_mark_uploaded(state: State<'_, ObserveState>, id: String, sync: S
 #[tauri::command]
 pub fn observe_clear_uploaded(state: State<'_, ObserveState>, id: String) -> Result<(), CommandError> {
     Ok(state.store.clear_uploaded(&id)?)
+}
+
+/// Header carrying the percent-encoded JSON `{ meta, sync }` of an import.
+const IMPORT_HEADER: &str = "x-import";
+
+#[derive(Deserialize)]
+struct ImportHeader {
+    meta: ObservationMeta,
+    sync: SyncState,
+}
+
+fn import_header(request: &tauri::ipc::Request<'_>) -> Result<ImportHeader, CommandError> {
+    let value = request
+        .headers()
+        .get(IMPORT_HEADER)
+        .ok_or_else(|| CommandError::Message(format!("Import request is missing the {IMPORT_HEADER} header.")))?;
+    let decoded = percent_encoding::percent_decode(value.as_bytes()).decode_utf8().map_err(|_| {
+        CommandError::Message(format!("The {IMPORT_HEADER} header is not valid percent-encoded UTF-8."))
+    })?;
+    serde_json::from_str(&decoded).map_err(|error| {
+        CommandError::Message(format!("The {IMPORT_HEADER} header does not hold a valid import record: {error}"))
+    })
+}
+
+/// Stores a downloaded observation. The body is the spectrum file as raw bytes; the metadata and
+/// sync record are in the `x-import` header, since a raw body leaves no room for arguments.
+#[tauri::command]
+pub fn observe_import(
+    state: State<'_, ObserveState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<LocalObservation, CommandError> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(CommandError::Message("Import expects the spectra as a raw request body.".into()));
+    };
+    let ImportHeader { meta, sync } = import_header(&request)?;
+    Ok(state.store.import(&meta, bytes, &sync)?)
+}
+
+#[tauri::command]
+pub fn observe_update_text(
+    state: State<'_, ObserveState>,
+    id: String,
+    target_name: String,
+    notes: String,
+) -> Result<ObservationMeta, CommandError> {
+    Ok(state.store.update_text(&id, &target_name, &notes)?)
 }

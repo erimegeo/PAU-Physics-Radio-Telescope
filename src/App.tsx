@@ -6,15 +6,11 @@ import { supabase } from "./lib/supabase";
 import { NavContext } from "./nav";
 import { initRecorder, useRecorder } from "./observe/recorder";
 import { ACCOUNT_ID, DEFAULT_TOOL_ID, LIVE_TOOL_ID, TOOL_GROUPS } from "./tools/registry";
+import { UpdateModal } from "./update/UpdateModal";
+import { useUpdater, useUpdaterSource, type Updater } from "./update/useUpdater";
+import { sidebarView } from "./update/view";
 
-/** Pages that require the shared database; hidden in a local-only build. */
-const REMOTE_ONLY_TOOLS = new Set(["records"]);
 const remote = supabase !== null;
-
-const groups = TOOL_GROUPS.map((group) => ({
-  ...group,
-  tools: group.tools.filter((tool) => remote || !REMOTE_ONLY_TOOLS.has(tool.id)),
-})).filter((group) => group.tools.length > 0);
 
 function AccountButton({ auth, active, onOpen }: { auth: AuthState; active: boolean; onOpen: () => void }) {
   let name: string;
@@ -24,13 +20,13 @@ function AccountButton({ auth, active, onOpen }: { auth: AuthState; active: bool
     sub = `${auth.role === "admin" ? "Admin" : "Member"} · account`;
   } else if (auth.status === "signedOut") {
     name = "Sign in";
-    sub = "To upload and see shared records";
+    sub = "To upload and see the team's observations";
   } else if (auth.status === "loading") {
     name = "Checking session…";
     sub = "";
   } else {
     name = "Server not configured";
-    sub = "Sign-in and shared records are off";
+    sub = "Sign-in and the team's observations are off";
   }
   return (
     <button type="button" className="account" aria-current={active ? "page" : undefined} onClick={onOpen}>
@@ -49,11 +45,35 @@ function LocalStorageNote() {
   );
 }
 
+/** Quiet line above the account entry: running version, manual check, and the update pill. */
+function UpdateEntry({ updater }: { updater: Updater }) {
+  const view = sidebarView(updater.state, updater.upToDate);
+  return (
+    <div className="updater">
+      <div className="updater-row">
+        {updater.currentVersion && <span className="updater-version">Version {updater.currentVersion}</span>}
+        {view.pill && (
+          <button type="button" className="update-pill" onClick={updater.open}>
+            {view.pill}
+          </button>
+        )}
+      </div>
+      <button type="button" className="updater-check" disabled={!view.canCheck} onClick={updater.checkNow}>
+        {view.checking ? "Checking for updates…" : "Check for updates"}
+      </button>
+      <p className="updater-status" role="status">
+        {view.status}
+      </p>
+    </div>
+  );
+}
+
 export function App() {
   const [activeId, setActiveId] = useState(DEFAULT_TOOL_ID);
   const auth = useAuth();
   const recorder = useRecorder();
-  const active = groups.flatMap((group) => group.tools).find((tool) => tool.id === activeId);
+  const updater = useUpdater(useUpdaterSource());
+  const active = TOOL_GROUPS.flatMap((group) => group.tools).find((tool) => tool.id === activeId);
   const ActiveTool = remote && activeId === ACCOUNT_ID ? AccountPage : active?.component;
 
   // Recording state is tracked independently of the open page.
@@ -71,7 +91,7 @@ export function App() {
           </div>
 
           <nav aria-label="Tools">
-            {groups.map((group) => (
+            {TOOL_GROUPS.map((group) => (
               <div className="nav-group" key={group.title}>
                 <p className="nav-title">{group.title}</p>
                 <ul>
@@ -101,6 +121,8 @@ export function App() {
             ))}
           </nav>
 
+          {updater.enabled && <UpdateEntry updater={updater} />}
+
           {remote ? (
             <AccountButton auth={auth} active={activeId === ACCOUNT_ID} onOpen={() => setActiveId(ACCOUNT_ID)} />
           ) : (
@@ -110,6 +132,7 @@ export function App() {
 
         <main className="main">{ActiveTool ? <ActiveTool /> : null}</main>
       </div>
+      {updater.enabled && <UpdateModal updater={updater} />}
     </NavContext.Provider>
   );
 }
