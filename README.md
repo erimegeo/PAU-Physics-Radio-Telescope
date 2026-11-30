@@ -167,8 +167,11 @@ available and never substitutes for a measurement.
 | Synthetic spectrum source | Implemented |
 | Recording, averaging, local storage, crash recovery | Implemented |
 | Live and saved spectrum plots | Implemented |
-| Shared archive with access-code sign-in | Implemented (optional) |
-| SDR input (RTL-SDR) | Planned |
+| Dashboard: one list of local and team observations, upload, download | Implemented |
+| Shared archive with access-code sign-in, invalidation instead of deletion | Implemented (optional) |
+| Automatic updates from GitHub Releases | Implemented (optional) |
+| Data processing view (2D waterfall, 3D surface) | Planned |
+| SDR input (Airspy Mini) | Planned |
 | Calibration with a noise source (Y-factor) | Planned |
 | Velocity axis and LSR correction | Planned |
 | Tangent-velocity extraction and rotation curve | Planned |
@@ -194,7 +197,8 @@ pnpm app:build
 ```
 
 With the committed `.env` (empty values) the build is local-only: every tool works, observations
-are stored on this computer, and there is no sign-in or upload.
+are stored on this computer, and there is no sign-in, upload, download, team panel or update
+check.
 
 ## Remote database (optional)
 
@@ -218,6 +222,19 @@ After filling in `.env`, keep it out of commits with `git update-index --skip-wo
    run the files in order in the SQL editor.
 3. Disable public sign-ups; accounts are created by the team admin.
 4. Fill in `.env` and rebuild.
+
+Apply new files in `supabase/migrations/` before handing out a build that needs them; a build that
+meets an older schema shows the server's error and keeps working on local observations.
+
+### Observations on the server
+
+Uploads are made in the name of the signed-in member. The app never deletes an observation from
+the server: the owner or an admin marks a faulty one invalid with a written reason (1 to 500
+characters), the record and its spectrum file stay, and only an admin restores it. Invalid
+observations are not counted in the team panel and cannot be uploaded again. For observations
+that exist both on a computer and on the server, the server copy is authoritative for the name,
+the notes and the invalidation; the app synchronises them every 60 s while signed in and when its
+window gains focus.
 
 ### Team accounts
 
@@ -243,8 +260,8 @@ node --env-file=supabase/scripts/admin.local.env supabase/scripts/reset-code.mjs
 
 Add `--ask` to enter the code without echo or `--code=<code>` to pass it. Codes are at least
 8 characters (`MIN_CODE_LENGTH`); without a user name the code is the only credential, so choose
-its length for the data you keep. Accounts that own observations cannot be deleted until their
-observations are removed.
+its length for the data you keep. Accounts that own or invalidated observations cannot be deleted
+until those rows are removed or reassigned with the `service_role` key.
 
 ## Releases and automatic updates
 
@@ -363,8 +380,8 @@ from whatever repository its `.env` names.
 | Command | Scope |
 |---|---|
 | `cargo test --workspace` | Physics and geometry (`rt-core`), store and recording session (`rt-observe`), the command contract between interface and Rust (`src-tauri`) |
-| `pnpm test` | Interface logic, the upload flow against a fake server, the TypeScript side of the command contract, access-code derivation, team-list parsing |
-| `pnpm test:rls` | Row-level security with two ordinary accounts |
+| `pnpm test` | Interface logic, merging of local and server observations, synchronisation, the upload flow against a fake server, the update check and release notes, the TypeScript side of the command contract, access-code derivation, team-list parsing, the build and release scripts |
+| `pnpm test:rls` | Row-level security with two ordinary accounts and, if its code is given, an admin: reading, writing, invalidation and restoration |
 | `pnpm test:integration` | End-to-end upload of an observation produced by the Rust code |
 
 The last two need a running Supabase. A local stack for them uses ports 55321 (API) and 55322
@@ -387,8 +404,9 @@ Each observation is a folder in the operating system's app data directory under 
 ```
 <uuid>/meta.json        metadata: time, site, pointing, hardware, spectral format, source
 <uuid>/spectra.f32le    float32 little-endian, row-major [spectrum][channel], no header
-<uuid>/sync.json        upload record; present only after upload
+<uuid>/sync.json        server record after upload or download: server, uploader, invalidation
 <uuid>.partial/         recording in progress or interrupted (recovered at the next start)
+<uuid>.import/          download in progress (removed at the next start if interrupted)
 ```
 
 Reading the spectra in Python:
