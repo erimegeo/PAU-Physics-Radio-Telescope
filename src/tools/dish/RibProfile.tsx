@@ -4,7 +4,7 @@ import { formatNumber } from "../../lib/format";
 type Props = { input: DishInput; output: DishOutput };
 
 const WIDTH = 720;
-const MARGIN_X = 70;
+const MARGIN_X = 84;
 const MARGIN_TOP = 34;
 const MARGIN_BOTTOM = 46;
 const SAMPLES = 48;

@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata below."
+type: software
+title: "PAU Radio Telescope: observation and design software for a small 21 cm neutral-hydrogen radio telescope"
+version: 0.1.0
+authors:
+  - name: "PAU Physics Radio Telescope Team"
+repository-code: "https://github.com/erimegeo/PAU-Physics-Radio-Telescope"
+license: PolyForm-Noncommercial-1.0.0
+keywords:
+  - radio astronomy
+  - 21 cm line
+  - neutral hydrogen
+  - Galactic rotation curve
+  - software-defined radio
+  - Tauri
+abstract: >-
+  Desktop software for a small radio telescope that observes the 21 cm hyperfine line of
+  neutral hydrogen to measure the rotation curve of the inner Milky Way with the tangent-point
+  method. It provides a parabolic dish design tool, a recording pipeline that stores averaged
+  spectra on disk, and an optional shared archive for a team.
