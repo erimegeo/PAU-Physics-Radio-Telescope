@@ -1,0 +1,148 @@
+/** Detail of the selected observation: plot, metadata and the page's actions. Shared by the local and shared lists. */
+
+import type { ReactNode } from "react";
+import { formatBytes, formatDateTime, formatDuration, formatNumber } from "../lib/format";
+import type { ObservationSummary } from "../lib/observation";
+import { SpectrumPlot } from "./SpectrumPlot";
+
+/** Loading state of the full-resolution spectrum. The preview is drawn until it arrives. */
+export type SpectraState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "ready"; mean: Float32Array }
+  /** Not downloaded automatically because the file is large. */
+  | { status: "deferred" }
+  | { status: "error"; message: string };
+
+type Fact = { label: string; value: ReactNode };
+
+type Props = {
+  summary: ObservationSummary;
+  spectra: SpectraState;
+  /** Downloads the file in the `deferred` state. */
+  onLoad?: () => void;
+  badges?: ReactNode;
+  /** Extra rows specific to the page (uploader, upload time and so on). */
+  facts?: Fact[];
+  children?: ReactNode;
+};
+
+const SOURCE_LABELS = { synthetic: "Synthetic (not a real measurement)", sdr: "SDR", file: "File" };
+const HARDWARE_LABELS = { dish: "dish", feed: "feed", lna: "LNA", sdr: "SDR", gain: "gain" } as const;
+
+export function displayName(summary: Pick<ObservationSummary, "targetName">): string {
+  return summary.targetName.trim() || "Untitled observation";
+}
+
+function degrees(value: number, digits: number): string {
+  return `${formatNumber(value, digits)}°`;
+}
+
+function buildFacts(summary: ObservationSummary): Fact[] {
+  const { format, site, pointing } = summary;
+  const total = summary.spectrumCount * format.integrationS;
+  const widthKhz = format.sampleRateHz / format.channels / 1e3;
+  const hardware = (Object.keys(HARDWARE_LABELS) as (keyof typeof HARDWARE_LABELS)[])
+    .filter((key) => summary.hardware[key].trim() !== "")
+    .map((key) => `${HARDWARE_LABELS[key]}: ${summary.hardware[key]}`);
+
+  const facts: Fact[] = [
+    {
+      label: "Start",
+      value: `${formatDateTime(summary.startedAt)} (UTC ${formatDateTime(summary.startedAt, "UTC").slice(-5)})`,
+    },
+    {
+      label: "Total integration",
+      value: `${formatDuration(total)}: ${summary.spectrumCount} spectra × ${formatNumber(format.integrationS, format.integrationS < 1 ? 1 : 0)} s`,
+    },
+    { label: "Centre frequency", value: `${formatNumber(format.centerFrequencyHz / 1e6, 3)} MHz` },
+    {
+      label: "Bandwidth and channels",
+      value: `${formatNumber(format.sampleRateHz / 1e6, 2)} MHz, ${format.channels} channels (${formatNumber(widthKhz, 3)} kHz)`,
+    },
+    {
+      label: "Pointing",
+      value:
+        pointing.mode === "tracking" && pointing.target
+          ? `Tracking: ${pointing.target.frame === "galactic" ? "l" : "α"} ${degrees(pointing.target.lonDeg, 2)}, ${pointing.target.frame === "galactic" ? "b" : "δ"} ${degrees(pointing.target.latDeg, 2)}`
+          : `Fixed: azimuth ${degrees(pointing.azimuthDeg, 1)}, elevation ${degrees(pointing.elevationDeg, 1)}`,
+    },
+    {
+      label: "Site",
+      value: `${degrees(Math.abs(site.latitudeDeg), 2)} ${site.latitudeDeg >= 0 ? "N" : "S"}, ${degrees(Math.abs(site.longitudeDeg), 2)} ${site.longitudeDeg >= 0 ? "E" : "W"}, ${formatNumber(site.heightM, 0)} m`,
+    },
+    { label: "Source", value: SOURCE_LABELS[summary.source] },
+  ];
+  if (summary.deviceName) facts.push({ label: "Device", value: summary.deviceName });
+  if (hardware.length > 0) facts.push({ label: "Hardware", value: hardware.join(", ") });
+  facts.push({
+    label: "File",
+    value: (
+      <>
+        {formatBytes(summary.bytes)}, SHA-256 <code>{summary.sha256.slice(0, 12)}</code>
+      </>
+    ),
+  });
+  return facts;
+}
+
+export function ObservationDetail({ summary, spectra, onLoad, badges, facts = [], children }: Props) {
+  const full = spectra.status === "ready";
+  const values = full ? spectra.mean : summary.preview;
+  const axis = {
+    centerFrequencyHz: summary.format.centerFrequencyHz,
+    sampleRateHz: summary.format.sampleRateHz,
+    channels: summary.format.channels,
+  };
+
+  return (
+    <section className="panel detail" aria-labelledby="detail-title">
+      <div className="detail-head">
+        <h2 id="detail-title">{displayName(summary)}</h2>
+        {badges}
+      </div>
+
+      <SpectrumPlot
+        axis={axis}
+        unit={summary.format.unit}
+        series={[{ label: "Average spectrum", values, tone: "primary" }]}
+        description={`${displayName(summary)}: average of ${summary.spectrumCount} spectra.`}
+      />
+      <p className="muted" role="status">
+        {full && `Average spectrum at full resolution: ${summary.format.channels} channels.`}
+        {spectra.status === "loading" && `Preview (${summary.preview.length} points). Loading full resolution…`}
+        {spectra.status === "idle" && `Preview (${summary.preview.length} points).`}
+        {spectra.status === "deferred" && (
+          <>
+            Preview ({summary.preview.length} points). The file is {formatBytes(summary.bytes)};{" "}
+            <button type="button" className="link" onClick={onLoad}>
+              download it
+            </button>{" "}
+            for full resolution
+            .
+          </>
+        )}
+        {spectra.status === "error" &&
+          `Preview (${summary.preview.length} points). Full resolution could not be loaded: ${spectra.message}`}
+      </p>
+
+      <dl className="facts">
+        {[...facts, ...buildFacts(summary)].map((fact) => (
+          <div key={fact.label}>
+            <dt>{fact.label}</dt>
+            <dd>{fact.value}</dd>
+          </div>
+        ))}
+      </dl>
+
+      {summary.notes.trim() !== "" && (
+        <div className="notes">
+          <h3>Notes</h3>
+          <p>{summary.notes}</p>
+        </div>
+      )}
+
+      {children}
+    </section>
+  );
+}

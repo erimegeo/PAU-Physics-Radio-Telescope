@@ -1,0 +1,337 @@
+use std::fs;
+
+use rt_core::observation::ObservationSetup;
+use rt_core::spectrum::{SourceKind, SpectrumFormat, Unit};
+use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
+
+use super::*;
+
+const CHANNELS: u32 = 8;
+
+pub(crate) fn format(channels: u32, integration_s: f64) -> SpectrumFormat {
+    SpectrumFormat {
+        center_frequency_hz: 1_420_405_000.0,
+        sample_rate_hz: 2_400_000.0,
+        channels,
+        integration_s,
+        unit: Unit::Raw,
+    }
+}
+
+pub(crate) fn draft_at(channels: u32, integration_s: f64, unix: i64) -> Draft {
+    Draft {
+        setup: ObservationSetup { target_name: "test".into(), ..ObservationSetup::default() },
+        format: format(channels, integration_s),
+        source: SourceKind::Synthetic,
+        synthetic: None,
+        app_version: "0.1.0".into(),
+        started_at: OffsetDateTime::from_unix_timestamp(unix).unwrap(),
+    }
+}
+
+fn draft() -> Draft {
+    draft_at(CHANNELS, 1.0, 1_800_000_000)
+}
+
+fn spectrum(offset: f32) -> Vec<f32> {
+    (0..CHANNELS as u8).map(|k| f32::from(k) + offset).collect()
+}
+
+fn le_bytes(spectra: &[Vec<f32>]) -> Vec<u8> {
+    spectra.iter().flatten().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn store() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("observations")).unwrap();
+    (dir, store)
+}
+
+/// Writes a finished observation with three spectra.
+fn finished(store: &Store) -> ObservationMeta {
+    let mut writer = store.begin(draft()).unwrap();
+    for offset in [0.0, 10.0, 20.0] {
+        writer.append(&spectrum(offset)).unwrap();
+    }
+    writer.finish().unwrap()
+}
+
+#[test]
+fn write_then_list_round_trips() {
+    let (_dir, store) = store();
+    let mut writer = store.begin(draft()).unwrap();
+    let spectra = vec![spectrum(0.0), spectrum(10.0), spectrum(20.0)];
+    for s in &spectra {
+        writer.append(s).unwrap();
+    }
+    assert_eq!(writer.count(), 3);
+    assert_eq!(writer.bytes_written(), 3 * 8 * 4);
+    assert_eq!(writer.mean(), spectrum(10.0));
+    let id = writer.id().to_string();
+    let meta = writer.finish().unwrap();
+
+    assert_eq!(meta.id, id);
+    assert_eq!(meta.schema_version, 1);
+    assert_eq!(meta.spectrum_count, 3);
+    assert_eq!(meta.started_at, "2027-01-15T08:00:00Z");
+    assert_eq!(meta.ended_at, "2027-01-15T08:00:03Z");
+    assert_eq!(meta.target_name, "test");
+    assert_eq!(meta.spectra_file, SPECTRA_FILE);
+    assert_eq!(meta.spectra_sha256, hex(&le_bytes(&spectra)));
+    assert_eq!(meta.preview, spectrum(10.0));
+    assert!(!meta.interrupted);
+
+    let file = store.root().join(&id).join(SPECTRA_FILE);
+    assert_eq!(fs::metadata(&file).unwrap().len(), 96);
+    assert_eq!(fs::read(&file).unwrap(), le_bytes(&spectra));
+
+    let list = store.list().unwrap();
+    assert!(list.unreadable.is_empty());
+    assert_eq!(list.observations.len(), 1);
+    assert_eq!(list.observations[0].meta, meta);
+    assert_eq!(list.observations[0].size_bytes, 96);
+    assert!(list.observations[0].sync.is_none());
+
+    assert_eq!(store.get(&id).unwrap().meta, meta);
+    assert_eq!(store.read_spectra(&id).unwrap(), le_bytes(&spectra));
+}
+
+#[test]
+fn fractional_integration_sets_end_time() {
+    let (_dir, store) = store();
+    let mut writer = store.begin(draft_at(CHANNELS, 0.5, 1_800_000_000)).unwrap();
+    for _ in 0..3 {
+        writer.append(&spectrum(0.0)).unwrap();
+    }
+    assert_eq!(writer.finish().unwrap().ended_at, "2027-01-15T08:00:01.5Z");
+}
+
+#[test]
+fn preview_is_limited_to_256_points() {
+    let (_dir, store) = store();
+    let mut writer = store.begin(draft_at(2048, 1.0, 1_800_000_000)).unwrap();
+    writer.append(&vec![1.0; 2048]).unwrap();
+    let meta = writer.finish().unwrap();
+    assert_eq!(meta.preview.len(), 256);
+}
+
+#[test]
+fn partial_folder_is_not_listed() {
+    let (_dir, store) = store();
+    let mut writer = store.begin(draft()).unwrap();
+    writer.append(&spectrum(0.0)).unwrap();
+    assert!(store.list().unwrap().observations.is_empty());
+    assert!(matches!(store.get(writer.id()), Err(StoreError::NotFound)));
+    writer.finish().unwrap();
+    assert_eq!(store.list().unwrap().observations.len(), 1);
+}
+
+#[test]
+fn finish_without_spectra_leaves_nothing() {
+    let (_dir, store) = store();
+    let writer = store.begin(draft()).unwrap();
+    assert!(matches!(writer.finish(), Err(StoreError::Empty)));
+    assert_eq!(fs::read_dir(store.root()).unwrap().count(), 0);
+}
+
+#[test]
+fn discard_leaves_nothing() {
+    let (_dir, store) = store();
+    let mut writer = store.begin(draft()).unwrap();
+    writer.append(&spectrum(0.0)).unwrap();
+    writer.discard();
+    assert_eq!(fs::read_dir(store.root()).unwrap().count(), 0);
+}
+
+#[test]
+fn wrong_length_and_non_finite_are_rejected() {
+    let (_dir, store) = store();
+    let mut writer = store.begin(draft()).unwrap();
+    writer.append(&spectrum(0.0)).unwrap();
+
+    assert!(matches!(writer.append(&[1.0, 2.0]), Err(StoreError::BadSpectrum(_))));
+    let mut with_nan = spectrum(0.0);
+    with_nan[3] = f32::NAN;
+    assert!(matches!(writer.append(&with_nan), Err(StoreError::BadSpectrum(_))));
+    let mut with_inf = spectrum(0.0);
+    with_inf[0] = f32::INFINITY;
+    assert!(matches!(writer.append(&with_inf), Err(StoreError::BadSpectrum(_))));
+
+    assert_eq!(writer.count(), 1);
+    assert_eq!(writer.bytes_written(), 32);
+    let id = writer.id().to_string();
+    let meta = writer.finish().unwrap();
+    assert_eq!(meta.spectrum_count, 1);
+    assert_eq!(store.read_spectra(&id).unwrap().len(), 32);
+}
+
+#[test]
+fn ids_must_be_uuids() {
+    let (dir, store) = store();
+    let outside = dir.path().join("x");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("keep.txt"), "do not touch").unwrap();
+    let sync = SyncState { uploaded_at: "2027-01-15T09:00:00Z".into(), owner_id: "u".into() };
+
+    for id in ["../x", "", "abc", "..", "/etc", "3f2b8c1e-7a4d-4e0b-9c55-0a1b2c3d4e5f/.."] {
+        assert!(matches!(store.get(id), Err(StoreError::InvalidId)), "get {id:?}");
+        assert!(matches!(store.read_spectra(id), Err(StoreError::InvalidId)), "read {id:?}");
+        assert!(matches!(store.delete(id), Err(StoreError::InvalidId)), "delete {id:?}");
+        assert!(matches!(store.mark_uploaded(id, &sync), Err(StoreError::InvalidId)), "mark {id:?}");
+        assert!(matches!(store.clear_uploaded(id), Err(StoreError::InvalidId)), "clear {id:?}");
+    }
+
+    assert_eq!(fs::read_to_string(outside.join("keep.txt")).unwrap(), "do not touch");
+    assert!(!outside.join(SYNC_FILE).exists());
+    assert!(matches!(store.get("3f2b8c1e-7a4d-4e0b-9c55-0a1b2c3d4e5f"), Err(StoreError::NotFound)));
+}
+
+#[test]
+fn tampered_file_is_detected() {
+    let (_dir, store) = store();
+    let meta = finished(&store);
+    let file = store.root().join(&meta.id).join(SPECTRA_FILE);
+
+    let mut bytes = fs::read(&file).unwrap();
+    bytes[5] ^= 0xFF;
+    fs::write(&file, &bytes).unwrap();
+    assert!(matches!(store.read_spectra(&meta.id), Err(StoreError::Corrupt(_))));
+
+    bytes.truncate(40);
+    fs::write(&file, &bytes).unwrap();
+    assert!(matches!(store.read_spectra(&meta.id), Err(StoreError::Corrupt(_))));
+}
+
+#[test]
+fn sync_marker_round_trips() {
+    let (_dir, store) = store();
+    let meta = finished(&store);
+    let sync = SyncState { uploaded_at: "2027-01-15T09:00:00Z".into(), owner_id: "owner-1".into() };
+
+    store.mark_uploaded(&meta.id, &sync).unwrap();
+    assert_eq!(store.get(&meta.id).unwrap().sync, Some(sync.clone()));
+    assert_eq!(store.list().unwrap().observations[0].sync, Some(sync));
+    // The metadata file is not affected by the upload.
+    assert_eq!(store.get(&meta.id).unwrap().meta, meta);
+
+    store.clear_uploaded(&meta.id).unwrap();
+    assert!(store.get(&meta.id).unwrap().sync.is_none());
+    store.clear_uploaded(&meta.id).unwrap(); // does not fail the second time either
+}
+
+#[test]
+fn sync_marker_json_shape() {
+    let sync = SyncState { uploaded_at: "2027-01-15T09:00:00Z".into(), owner_id: "owner-1".into() };
+    let value = serde_json::to_value(&sync).unwrap();
+    assert_eq!(value["uploadedAt"], "2027-01-15T09:00:00Z");
+    assert_eq!(value["ownerId"], "owner-1");
+}
+
+#[test]
+fn delete_removes_folder() {
+    let (_dir, store) = store();
+    let meta = finished(&store);
+    store.delete(&meta.id).unwrap();
+    assert!(store.list().unwrap().observations.is_empty());
+    assert!(!store.root().join(&meta.id).exists());
+    assert!(matches!(store.delete(&meta.id), Err(StoreError::NotFound)));
+}
+
+#[test]
+fn unreadable_folder_is_reported_not_fatal() {
+    let (_dir, store) = store();
+    let good = finished(&store);
+    let bad = finished(&store);
+    fs::write(store.root().join(&bad.id).join(META_FILE), "{ corrupt").unwrap();
+    // Files and folders that do not belong to the app are ignored.
+    fs::create_dir(store.root().join("notes")).unwrap();
+    fs::write(store.root().join("readme.txt"), "x").unwrap();
+
+    let list = store.list().unwrap();
+    assert_eq!(list.observations.len(), 1);
+    assert_eq!(list.observations[0].meta.id, good.id);
+    assert_eq!(list.unreadable, vec![bad.id]);
+}
+
+#[test]
+fn list_is_sorted_newest_first() {
+    let (_dir, store) = store();
+    let mut ids = Vec::new();
+    for unix in [1_800_000_100, 1_800_000_300, 1_800_000_200] {
+        let mut writer = store.begin(draft_at(CHANNELS, 1.0, unix)).unwrap();
+        writer.append(&spectrum(0.0)).unwrap();
+        ids.push(writer.finish().unwrap().id);
+    }
+    let listed: Vec<String> = store.list().unwrap().observations.into_iter().map(|o| o.meta.id).collect();
+    assert_eq!(listed, vec![ids[1].clone(), ids[2].clone(), ids[0].clone()]);
+}
+
+#[test]
+fn interrupted_recording_is_recovered() {
+    let (_dir, store) = store();
+    let spectra = vec![spectrum(0.0), spectrum(4.0)];
+    let id = {
+        let mut writer = store.begin(draft()).unwrap();
+        for s in &spectra {
+            writer.append(s).unwrap();
+        }
+        writer.id().to_string()
+        // The writer is dropped without calling `finish`: the app crashing.
+    };
+    let partial = store.root().join(format!("{id}.partial")).join(SPECTRA_FILE);
+    // Leftover of a half-written spectrum.
+    fs::OpenOptions::new().append(true).open(&partial).unwrap().write_all(&[1, 2, 3, 4, 5]).unwrap();
+
+    assert!(store.list().unwrap().observations.is_empty());
+    assert_eq!(store.recover_partials(), vec![id.clone()]);
+
+    let recovered = store.get(&id).unwrap();
+    assert_eq!(recovered.meta.spectrum_count, 2);
+    assert!(recovered.meta.interrupted);
+    assert_eq!(recovered.meta.ended_at, "2027-01-15T08:00:02Z");
+    assert_eq!(recovered.meta.spectra_sha256, hex(&le_bytes(&spectra)));
+    assert_eq!(recovered.meta.preview, spectrum(2.0));
+    assert_eq!(recovered.size_bytes, 64);
+    assert_eq!(store.read_spectra(&id).unwrap(), le_bytes(&spectra));
+    assert!(store.recover_partials().is_empty());
+}
+
+#[test]
+fn active_recording_is_not_recovered() {
+    // If a second instance of the app is opened, recovery must not touch the running recording's folder.
+    let (_dir, store) = store();
+    let mut writer = store.begin(draft()).unwrap();
+    writer.append(&spectrum(0.0)).unwrap();
+    let id = writer.id().to_string();
+
+    assert!(store.recover_partials().is_empty());
+    assert!(store.root().join(format!("{id}.partial")).exists());
+    assert!(store.list().unwrap().observations.is_empty());
+
+    writer.append(&spectrum(2.0)).unwrap();
+    let meta = writer.finish().unwrap();
+    assert_eq!(meta.spectrum_count, 2);
+    assert!(!meta.interrupted);
+    assert_eq!(store.read_spectra(&id).unwrap().len(), 64);
+}
+
+#[test]
+fn empty_partial_is_removed() {
+    let (_dir, store) = store();
+    let id = store.begin(draft()).unwrap().id().to_string();
+    assert!(store.root().join(format!("{id}.partial")).exists());
+    assert!(store.recover_partials().is_empty());
+    assert_eq!(fs::read_dir(store.root()).unwrap().count(), 0);
+}
+
+#[test]
+fn error_messages_are_user_facing() {
+    assert_eq!(StoreError::InvalidId.to_string(), "Invalid observation ID.");
+    assert_eq!(StoreError::NotFound.to_string(), "Observation not found on this device.");
+    assert_eq!(StoreError::Empty.to_string(), "No spectra were collected; the observation was not saved.");
+}

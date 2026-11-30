@@ -1,0 +1,25 @@
+# Rust
+/target
+src-tauri/target
+src-tauri/gen/schemas
+
+# Node
+node_modules
+dist
+dist-ssr
+*.local
+
+# Secrets and local configuration: never committed
+.env.*
+supabase/scripts/*.local.*
+supabase/scripts/access-codes*
+src-tauri/tauri.env.json
+
+# Editors, OS, local tooling
+.DS_Store
+.idea
+.vscode/*
+!.vscode/extensions.json
+*.log
+.claude/
+.remember/

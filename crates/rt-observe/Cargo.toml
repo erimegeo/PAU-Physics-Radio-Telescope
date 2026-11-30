@@ -1,0 +1,17 @@
+[package]
+name = "rt-observe"
+description = "Observation recording: local observation folder, recording session and settings. Does not depend on Tauri."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+rt-core = { path = "../rt-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+time = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

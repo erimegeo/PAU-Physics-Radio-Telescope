@@ -1,0 +1,28 @@
+[package]
+name = "pau-radio-telescope"
+description = "Desktop application of the 21 cm radio telescope project"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[lib]
+# The `_lib` suffix is needed so the library name does not clash with the executable name
+# (this causes problems on Windows: https://github.com/rust-lang/cargo/issues/8519).
+name = "pau_radio_telescope_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+rt-core = { path = "../crates/rt-core" }
+rt-observe = { path = "../crates/rt-observe" }
+gethostname = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+tempfile = { workspace = true }
