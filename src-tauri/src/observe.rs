@@ -1,8 +1,8 @@
-//! Observation commands: recording session, local observation folder and settings.
+//! Observation commands: recording session, local observation store and settings.
 //!
-//! The real work is in the `rt-observe` crate; this file only holds the command bridge, event
-//! emission and the state of the running session. Events: `observe-update` (after each new spectrum,
-//! at most once every 100 ms) and `observe-finished` (once, when the recording ends).
+//! The recording logic is in `rt-observe`; this module holds the IPC commands, event emission and
+//! the state of the running session. Emitted events are `observe-update`, after each spectrum and
+//! at most every 100 ms, and `observe-finished`, once at the end of a recording.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -24,17 +24,17 @@ pub const FINISHED_EVENT: &str = "observe-finished";
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Updates are sent to the UI at most this often.
+/// Minimum interval between update events sent to the UI.
 const MIN_UPDATE_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Maximum factor by which the synthetic source can speed up time.
+/// Maximum time compression factor of the synthetic source.
 const MAX_TIME_SCALE: f64 = 100.0;
 
-/// Longest planned duration of a single observation, seconds (24 hours).
+/// Maximum planned duration of one observation in seconds (24 h).
 const MAX_DURATION_S: f64 = 86_400.0;
 
-/// Command error: either per-field validation errors or a single message.
-/// The UI shows an array as field errors and a string as a general error.
+/// Error returned by a command: per-field validation errors or a single message.
+/// Serialized untagged; the UI treats an array as field errors and a string as a general error.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum CommandError {
@@ -53,9 +53,9 @@ impl From<StoreError> for CommandError {
 pub struct StartRequest {
     pub setup: ObservationSetup,
     pub synthetic: SyntheticParams,
-    /// How many times faster time runs; 1 is real time.
+    /// Time compression factor; 1 is real time.
     pub time_scale: f64,
-    /// Planned total integration time, seconds. If empty, runs until the user stops it.
+    /// Planned total integration time (s); `None` records until stopped.
     pub max_duration_s: Option<f64>,
 }
 
@@ -68,9 +68,9 @@ pub struct StartInfo {
     pub source: SourceKind,
     pub setup: ObservationSetup,
     pub time_scale: f64,
-    /// Number of spectra corresponding to the planned duration.
+    /// Number of spectra in the planned duration.
     pub planned_spectra: Option<u64>,
-    /// Number of spectra at which the file reaches the largest uploadable size.
+    /// Number of spectra that fit within `MAX_UPLOAD_BYTES`.
     pub size_limit_spectra: u64,
 }
 
@@ -106,7 +106,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl ObserveState {
-    /// Opens the observation folder and recovers interrupted recordings.
+    /// Opens the observation store and recovers interrupted recordings.
     pub fn open(
         observations_dir: impl Into<PathBuf>,
         settings_path: impl Into<PathBuf>,
@@ -127,7 +127,7 @@ impl ObserveState {
         settings::load(&self.settings_path, &self.default_device_name)
     }
 
-    /// Closes a session that ended by itself; leaves a running session alone.
+    /// Joins a session that has ended on its own; a running session is left in place.
     fn reap_finished(&self, active: &mut Option<Active>) {
         if active.as_ref().is_some_and(|a| a.session.is_finished())
             && let Some(done) = active.take()
@@ -136,7 +136,7 @@ impl ObserveState {
         }
     }
 
-    /// Closes the running recording. Called when the app closes; collected data is saved.
+    /// Stops a running recording and saves the collected data. Called on window close.
     pub fn shutdown(&self) {
         if let Some(active) = lock(&self.active).take() {
             active.session.stop();
@@ -167,12 +167,14 @@ fn validate_request(request: &StartRequest) -> Vec<FieldError> {
     errors
 }
 
-/// Number of spectra that fit in the planned duration. Floating-point residue of the division must not add a spectrum.
+/// Number of spectra in the planned duration T, ⌈T/t⌉ and at least one. The 1e-9 margin keeps
+/// rounding error in T/t from adding a spectrum.
 fn planned_spectra(duration_s: f64, integration_s: f64) -> u64 {
     ((duration_s / integration_s) - 1e-9).ceil().max(1.0) as u64
 }
 
-/// Forwards updates to the UI with throttling; when the recording ends it also sends the pending last update.
+/// Forwards session events to the UI. Updates are rate-limited to `MIN_UPDATE_INTERVAL`; a
+/// held-back update is flushed before `observe-finished`.
 struct Forwarder<R: Runtime> {
     app: AppHandle<R>,
     last_outcome: Arc<Mutex<Option<Outcome>>>,
@@ -261,7 +263,7 @@ pub fn observe_start<R: Runtime>(
     };
     let session = Session::start(&state.store, Box::new(source), draft, limits, move |event| forwarder.handle(event))?;
 
-    // Site, hardware and device name become the defaults for the next observation.
+    // Site, hardware and device name are kept as defaults for the next observation.
     let remembered = Settings {
         site: request.setup.site,
         hardware: request.setup.hardware.clone(),
@@ -304,7 +306,7 @@ pub fn observe_list_local(state: State<'_, ObserveState>) -> Result<LocalList, C
     Ok(state.store.list()?)
 }
 
-/// Returns the spectrum file as raw bytes (an `ArrayBuffer` in the UI).
+/// Spectrum file as raw bytes, received by the UI as an `ArrayBuffer`.
 #[tauri::command]
 pub fn observe_read_spectra(state: State<'_, ObserveState>, id: String) -> Result<tauri::ipc::Response, CommandError> {
     Ok(tauri::ipc::Response::new(state.store.read_spectra(&id)?))

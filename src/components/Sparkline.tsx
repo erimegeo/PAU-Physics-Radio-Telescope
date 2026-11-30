@@ -3,7 +3,7 @@ import { linePath, paddedRange } from "../lib/plot";
 const WIDTH = 132;
 const HEIGHT = 30;
 
-/** Small spectrum line in a list row. Decorative; the row text describes the same observation. */
+/** Miniature spectrum for a list row. Decorative; the row text carries the same information. */
 export function Sparkline({ values }: { values: number[] }) {
   const [low, high] = paddedRange([values]);
   const path =

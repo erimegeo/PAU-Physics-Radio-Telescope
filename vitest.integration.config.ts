@@ -1,10 +1,11 @@
-// End-to-end tests: run the app's upload and records code against a real Supabase.
+// Vitest configuration of the integration tests, which run the app's upload and records code
+// against a real Supabase instance.
 //
 //   pnpm test:integration                                  local Supabase (supabase start)
 //   RT_ENV=a.env,b.env pnpm test:integration               another Supabase project
 //
-// Env files: the URL and anon key (SUPABASE_URL, SUPABASE_ANON_KEY) and the access codes of two
-// regular test accounts (RT_TEST_A_CODE, RT_TEST_B_CODE).
+// The env files supply SUPABASE_URL, SUPABASE_ANON_KEY and the access codes of two regular test
+// accounts (RT_TEST_A_CODE, RT_TEST_B_CODE).
 
 // @ts-expect-error @types/node is not installed
 import process from "node:process";

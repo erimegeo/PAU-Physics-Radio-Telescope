@@ -1,4 +1,4 @@
-/** TypeScript counterparts of the Rust commands. Field names match `rt-core` exactly. */
+/** Bindings for the Rust commands. Field names are identical to those in `rt-core`. */
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
@@ -42,7 +42,7 @@ export type ComputeResult =
   | { ok: true; output: DishOutput }
   | { ok: false; errors: FieldError[] };
 
-/** Is the app running inside a Tauri window? Commands do not work when it is opened in a browser. */
+/** True inside a Tauri window; in a plain browser the commands are unavailable. */
 export const insideTauri = isTauri;
 
 export function dishDefaults(): Promise<DishInput> {

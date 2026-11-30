@@ -8,13 +8,13 @@ export type ToolEntry = {
   id: string;
   title: string;
   summary: string;
-  /** A tool without a component appears in the menu as "coming soon". */
+  /** Tools without a component are listed in the menu as "coming soon". */
   component?: ComponentType;
 };
 
 export type ToolGroup = { title: string; tools: ToolEntry[] };
 
-/** The left menu is built from this list. Adding a line here is enough to add a new tool. */
+/** Menu groups and tools; the side menu is generated from this list. */
 export const TOOL_GROUPS: ToolGroup[] = [
   {
     title: "Antenna design",
@@ -51,8 +51,8 @@ export const TOOL_GROUPS: ToolGroup[] = [
 
 export const DEFAULT_TOOL_ID = "dish";
 
-/** The account page is not in the menu groups; it opens from the account button at the bottom left. */
+/** Account page. Not part of the menu groups; opened from the account button at the bottom left. */
 export const ACCOUNT_ID = "account";
 
-/** Page that the menu marks while a recording is running. */
+/** Page marked in the menu while a recording is running. */
 export const LIVE_TOOL_ID = "observe";

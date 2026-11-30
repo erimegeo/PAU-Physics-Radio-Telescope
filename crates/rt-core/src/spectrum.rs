@@ -1,24 +1,27 @@
-//! Spectrum format, spectrum source interface and averaging.
+//! Spectrum format, the spectrum source interface and channel averaging.
 //!
 //! | Quantity | Formula | Tag |
 //! |---|---|---|
-//! | Channel width | Δν = sample rate / channel count | C |
-//! | Channel frequency | ν_k = ν_center + (k − N/2)·Δν | C |
-//! | Relative noise | σ/T = 1/√(Δν·t) | S21 (radiometer equation) |
+//! | Channel width | Δν = f_s / N | C |
+//! | Channel frequency | ν_k = ν_c + (k − N/2)·Δν | C |
+//! | Relative noise | σ_T/T = 1/√(Δν·t) | S21 (radiometer equation) |
+//!
+//! f_s is the complex sample rate, N the channel count, ν_c the band center and t the
+//! integration time. The noise relation assumes Δν·t ≫ 1.
 
 use serde::{Deserialize, Serialize};
 
-/// Unit of the spectrum values.
+/// Unit of the spectral values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Unit {
-    /// Uncalibrated power; the bandpass shape is not corrected.
+    /// Uncalibrated power, bandpass not removed.
     Raw,
-    /// Antenna temperature, kelvin.
+    /// Antenna temperature T_A (K).
     Kelvin,
 }
 
-/// Where the spectrum comes from.
+/// Origin of the spectra.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceKind {
@@ -27,58 +30,57 @@ pub enum SourceKind {
     File,
 }
 
-/// Common format of the spectra a source produces. Does not change during an observation.
+/// Format shared by all spectra of a source; constant over an observation.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpectrumFormat {
-    /// Center frequency of the band, Hz.
+    /// Band center frequency ν_c (Hz).
     pub center_frequency_hz: f64,
-    /// Sample rate, Hz. Equal to the bandwidth for complex sampling.
+    /// Sample rate f_s (Hz); equal to the bandwidth for complex (IQ) sampling.
     pub sample_rate_hz: f64,
-    /// Number of channels in the spectrum.
+    /// Number of channels N.
     pub channels: u32,
-    /// Integration time of a single spectrum, seconds.
+    /// Integration time per spectrum t (s).
     pub integration_s: f64,
     pub unit: Unit,
 }
 
 impl SpectrumFormat {
-    /// Channel width Δν, Hz.
+    /// Channel width Δν = f_s / N (Hz).
     pub fn channel_width_hz(&self) -> f64 {
         self.sample_rate_hz / f64::from(self.channels)
     }
 
-    /// Center frequency of channel `k`, Hz. Channel N/2 is at the band center.
+    /// Center frequency of channel k (Hz); channel N/2 lies at ν_c.
     pub fn channel_frequency_hz(&self, k: u32) -> f64 {
         self.center_frequency_hz + (f64::from(k) - f64::from(self.channels / 2)) * self.channel_width_hz()
     }
 
-    /// Expected relative noise in the average of `spectra` spectra: 1/√(Δν·t).
+    /// Radiometer noise σ_T/T = 1/√(Δν·t·n) of the mean of n = `spectra` spectra (S21).
     pub fn relative_noise(&self, spectra: u64) -> f64 {
         1.0 / (self.channel_width_hz() * self.integration_s * spectra as f64).sqrt()
     }
 
-    /// Size of one spectrum in the file, bytes (32 bits per channel).
+    /// Size of one spectrum on disk (bytes), 4 bytes per channel.
     pub fn bytes_per_spectrum(&self) -> u64 {
         u64::from(self.channels) * 4
     }
 }
 
-/// Common interface of anything that produces averaged spectra.
+/// Source of integrated spectra.
 ///
-/// The first implementation is the synthetic source. When a real SDR arrives it implements the same
-/// interface and the observation screen uses it without changes.
+/// Implemented by the synthetic source; an SDR receiver is to implement the same trait.
 pub trait SpectrumSource: Send {
     fn kind(&self) -> SourceKind;
 
     fn format(&self) -> SpectrumFormat;
 
-    /// A single spectrum averaged over one integration time; its length is `format().channels`.
-    /// A real device waits for the integration time in this call; the synthetic source returns at once.
+    /// Next spectrum, averaged over one integration time; length `format().channels`.
+    /// A hardware source blocks for the integration time; the synthetic source returns immediately.
     fn next_spectrum(&mut self) -> Result<Vec<f32>, String>;
 }
 
-/// Channel-by-channel average of spectra. The sum is kept in double precision.
+/// Per-channel running mean of spectra, accumulated in double precision.
 #[derive(Debug, Clone)]
 pub struct RunningMean {
     sum: Vec<f64>,
@@ -90,7 +92,7 @@ impl RunningMean {
         Self { sum: vec![0.0; channels], count: 0 }
     }
 
-    /// A spectrum whose length differs from the channel count is a programming error.
+    /// Adds one spectrum. Panics if its length differs from the channel count.
     pub fn add(&mut self, spectrum: &[f32]) {
         assert_eq!(spectrum.len(), self.sum.len(), "spectrum length must equal the channel count");
         for (total, value) in self.sum.iter_mut().zip(spectrum) {
@@ -103,7 +105,7 @@ impl RunningMean {
         self.count
     }
 
-    /// All zeros if no spectrum was added.
+    /// Current mean; all zeros before the first spectrum.
     pub fn mean(&self) -> Vec<f32> {
         if self.count == 0 {
             return vec![0.0; self.sum.len()];
@@ -113,10 +115,10 @@ impl RunningMean {
     }
 }
 
-/// Maximum number of points in the preview drawn in lists.
+/// Maximum number of points in a preview spectrum.
 pub const MAX_PREVIEW_POINTS: usize = 256;
 
-/// Reduces the mean spectrum to at most `max_points` points by block averaging.
+/// Block average of the spectrum to at most `max_points` points.
 pub fn preview(mean: &[f32], max_points: usize) -> Vec<f32> {
     if mean.is_empty() || max_points == 0 {
         return Vec::new();

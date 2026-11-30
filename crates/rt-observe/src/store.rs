@@ -1,20 +1,18 @@
-//! Local observation folder.
-//!
-//! Layout:
+//! Local observation store.
 //!
 //! ```text
 //! <root>/<uuid>/meta.json        metadata (rt_core::observation::ObservationMeta)
-//! <root>/<uuid>/spectra.f32le    little-endian 32-bit float, spectrum × channel, row by row, no header
-//! <root>/<uuid>/sync.json        only if uploaded: when, and on whose behalf
-//! <root>/<uuid>.partial/         observation still recording or interrupted
+//! <root>/<uuid>/spectra.f32le    float32 little-endian, row-major [spectrum][channel], no header
+//! <root>/<uuid>/sync.json        upload record (time, owner); present only after upload
+//! <root>/<uuid>.partial/         recording in progress or interrupted
 //! ```
 //!
-//! Spectra are appended to the file as they arrive. If the app closes during a recording, the folder
-//! keeps the `.partial` name and is recovered with `recover_partials` on the next start.
+//! Spectra are appended as they arrive. A recording interrupted by an exit keeps the `.partial`
+//! suffix and is completed by `recover_partials` at the next start.
 //!
-//! A running recording keeps the spectrum file locked. Recovery does not touch a locked file, so
-//! a running recording is not corrupted even if a second instance of the app is opened. When the
-//! process dies, the operating system releases the lock.
+//! The spectrum file of a running recording holds an exclusive lock and recovery skips locked
+//! files, so a second instance of the app cannot disturb an active recording. The operating
+//! system releases the lock when the process exits.
 
 use std::fmt;
 use std::fs::{self, File, TryLockError};
@@ -38,14 +36,14 @@ const PARTIAL_SUFFIX: &str = ".partial";
 
 #[derive(Debug)]
 pub enum StoreError {
-    /// The ID is not a UUID. An external ID is rejected before it is turned into a file path.
+    /// ID is not a hyphenated UUID; checked before any ID is used in a file path.
     InvalidId,
     NotFound,
-    /// Finishing was requested before any spectrum was written.
+    /// Finish requested with no spectrum written.
     Empty,
-    /// The spectrum from the source cannot be written (wrong length or non-finite value).
+    /// Spectrum rejected: wrong length or non-finite value.
     BadSpectrum(String),
-    /// The observation on disk does not match its metadata.
+    /// Files on disk inconsistent with the metadata.
     Corrupt(String),
     Io(io::Error),
 }
@@ -71,7 +69,7 @@ impl From<io::Error> for StoreError {
     }
 }
 
-/// What is needed to start a new observation.
+/// Parameters required to open a new observation.
 #[derive(Debug, Clone)]
 pub struct Draft {
     pub setup: ObservationSetup,
@@ -83,7 +81,7 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// A draft whose start time is now (UTC).
+    /// Draft with the start time set to the current UTC time.
     pub fn starting_now(
         setup: ObservationSetup,
         format: SpectrumFormat,
@@ -102,7 +100,7 @@ impl Draft {
     }
 }
 
-/// Marker showing that the observation was uploaded to the server.
+/// Upload record of an observation (contents of `sync.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncState {
@@ -115,16 +113,16 @@ pub struct SyncState {
 pub struct LocalObservation {
     pub meta: ObservationMeta,
     pub sync: Option<SyncState>,
-    /// Size of the spectrum file, bytes.
+    /// Size of the spectrum file (bytes).
     pub size_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalList {
-    /// Newest observation first.
+    /// Sorted by start time, newest first.
     pub observations: Vec<LocalObservation>,
-    /// Names of observation folders that could not be read.
+    /// Folder names of observations that could not be read.
     pub unreadable: Vec<String>,
 }
 
@@ -133,7 +131,7 @@ pub struct Store {
     root: PathBuf,
 }
 
-/// Formats the time as RFC 3339, in UTC, with millisecond precision.
+/// RFC 3339 timestamp in UTC, truncated to milliseconds.
 fn format_time(time: OffsetDateTime) -> String {
     let millis = time.replace_nanosecond(u32::from(time.millisecond()) * 1_000_000).unwrap_or(time);
     millis.to_offset(time::UtcOffset::UTC).format(&Rfc3339).unwrap_or_default()
@@ -159,7 +157,7 @@ fn le_bytes(spectrum: &[f32]) -> Vec<u8> {
     bytes
 }
 
-/// Writes the file under a temporary name first, then renames it; no half-written file is left.
+/// Written to a temporary file and renamed, so an interrupted write never leaves a partial file.
 pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     let temporary = path.with_extension("tmp");
     fs::write(&temporary, contents)?;
@@ -185,13 +183,13 @@ fn lock_error(error: TryLockError) -> StoreError {
 }
 
 fn is_uuid(text: &str) -> bool {
-    // `parse_str` also accepts braced and hyphenless forms; only the standard 36-character form
-    // is used as a folder name.
+    // `parse_str` also accepts the braced and simple forms; folder names use only the
+    // 36-character hyphenated form.
     text.len() == 36 && Uuid::parse_str(text).is_ok()
 }
 
 impl Store {
-    /// Creates the root folder if it does not exist.
+    /// Opens the store at `root`, creating the directory if necessary.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, StoreError> {
         let root = root.into();
         fs::create_dir_all(&root)?;
@@ -202,7 +200,7 @@ impl Store {
         &self.root
     }
 
-    /// Validates the ID and returns the path of the observation folder. Does not check that the folder exists.
+    /// Folder path for a validated ID; existence is not checked.
     fn dir(&self, id: &str) -> Result<PathBuf, StoreError> {
         if !is_uuid(id) {
             return Err(StoreError::InvalidId);
@@ -215,7 +213,7 @@ impl Store {
         if dir.is_dir() { Ok(dir) } else { Err(StoreError::NotFound) }
     }
 
-    /// Opens a new observation. The folder keeps the `.partial` name until `finish` is called.
+    /// Opens a new observation in `<uuid>.partial/`; the suffix is removed by `Writer::finish`.
     pub fn begin(&self, draft: Draft) -> Result<Writer, StoreError> {
         let id = Uuid::new_v4().to_string();
         let partial_dir = self.root.join(format!("{id}{PARTIAL_SUFFIX}"));
@@ -243,10 +241,10 @@ impl Store {
             preview: Vec::new(),
             interrupted: false,
         };
-        // The draft metadata is written right away so recovery knows the format if the recording is interrupted.
+        // Draft metadata is written first, so that recovery knows the spectrum format.
         write_meta(&partial_dir, &meta)?;
         let file = File::create(partial_dir.join(SPECTRA_FILE))?;
-        // The lock is held as long as the writer lives; recovery recognizes this folder as a running recording.
+        // Held for the lifetime of the writer; marks the folder as an active recording for recovery.
         file.try_lock().map_err(lock_error)?;
 
         Ok(Writer {
@@ -297,7 +295,8 @@ impl Store {
         self.load(&dir)
     }
 
-    /// Bytes of the spectrum file. Returns `Corrupt` if the size or hash does not match the metadata.
+    /// Contents of the spectrum file, checked against the size and SHA-256 digest in the metadata
+    /// (`Corrupt` on mismatch).
     pub fn read_spectra(&self, id: &str) -> Result<Vec<u8>, StoreError> {
         let dir = self.existing_dir(id)?;
         let meta = read_meta(&dir)?;
@@ -329,7 +328,7 @@ impl Store {
         Ok(())
     }
 
-    /// Removes the uploaded marker. Does not fail if there is no marker.
+    /// Removes `sync.json`; a missing file is not an error.
     pub fn clear_uploaded(&self, id: &str) -> Result<(), StoreError> {
         let dir = self.existing_dir(id)?;
         match fs::remove_file(dir.join(SYNC_FILE)) {
@@ -339,11 +338,11 @@ impl Store {
         }
     }
 
-    /// Completes interrupted recordings and returns the IDs of the recovered observations.
+    /// Completes interrupted recordings; returns the IDs of the recovered observations.
     ///
-    /// A folder with at least one complete spectrum is turned into a finished observation marked
-    /// `interrupted`; a folder with no spectra is deleted. A folder whose metadata cannot be read or
-    /// whose recording is still running (file locked) is left untouched.
+    /// A `.partial` folder with at least one complete spectrum becomes a finished observation
+    /// flagged `interrupted`; one without a complete spectrum is deleted. Folders with unreadable
+    /// metadata, or whose spectrum file is locked by a running recording, are left as they are.
     pub fn recover_partials(&self) -> Vec<String> {
         let mut recovered = Vec::new();
         let Ok(entries) = fs::read_dir(&self.root) else {
@@ -365,8 +364,8 @@ impl Store {
         recovered
     }
 
-    /// Recovers a single partial folder. `true` if an observation was created; `false` if the folder
-    /// was deleted because it was empty or skipped because its recording is still running.
+    /// Recovers one `.partial` folder. Returns `true` if an observation was created, `false` if the
+    /// folder was empty (deleted) or belongs to a running recording (skipped).
     fn recover(&self, partial_dir: &Path, id: &str) -> Result<bool, StoreError> {
         let mut meta = read_meta(partial_dir)?;
         let per_spectrum = meta.format.bytes_per_spectrum();
@@ -386,7 +385,7 @@ impl Store {
         };
         match file.try_lock() {
             Ok(()) => {}
-            // File is locked: a recording is running right now (in another instance of the app). Leave it alone.
+            // Locked by a running recording in another instance of the app.
             Err(TryLockError::WouldBlock) => return Ok(false),
             Err(TryLockError::Error(error)) => return Err(error.into()),
         }
@@ -399,7 +398,7 @@ impl Store {
             return Ok(false);
         }
 
-        // Truncate the leftover of a half-written last spectrum.
+        // Drop an incomplete trailing spectrum.
         let kept = count * per_spectrum;
         if kept != length {
             file.set_len(kept)?;
@@ -408,7 +407,7 @@ impl Store {
         let mut bytes = Vec::with_capacity(kept as usize);
         file.seek(SeekFrom::Start(0))?;
         file.read_to_end(&mut bytes)?;
-        // Close the file before renaming the folder (Windows does not move a folder with an open file).
+        // Closed before the rename; Windows cannot move a directory containing an open file.
         drop(file);
         let channels = meta.format.channels as usize;
         let mut mean = RunningMean::new(channels);
@@ -432,7 +431,7 @@ impl Store {
     }
 }
 
-/// Writer for a running observation. If dropped without calling `finish`, the folder stays `.partial`.
+/// Writer of a running observation. Dropped without `finish`, the folder keeps its `.partial` suffix.
 #[derive(Debug)]
 pub struct Writer {
     partial_dir: PathBuf,
@@ -450,7 +449,7 @@ impl Writer {
         &self.meta.id
     }
 
-    /// Start time of the observation, RFC 3339 (UTC).
+    /// Start time of the observation (RFC 3339, UTC).
     pub fn started_at(&self) -> &str {
         &self.meta.started_at
     }
@@ -468,7 +467,7 @@ impl Writer {
         self.mean.mean()
     }
 
-    /// Appends the spectrum to the file. On an invalid spectrum the file and the counter do not change.
+    /// Appends one spectrum. An invalid spectrum is rejected and leaves the file and the count unchanged.
     pub fn append(&mut self, spectrum: &[f32]) -> Result<(), StoreError> {
         let channels = self.meta.format.channels as usize;
         if spectrum.len() != channels {
@@ -486,8 +485,8 @@ impl Writer {
         Ok(())
     }
 
-    /// Closes the observation: completes the metadata and moves the folder to its final name.
-    /// If there are no spectra, deletes the folder and returns `Empty`.
+    /// Completes the metadata and renames the folder to its final name. With no spectrum written,
+    /// the folder is deleted and `Empty` is returned.
     pub fn finish(mut self) -> Result<ObservationMeta, StoreError> {
         let count = self.mean.count();
         if count == 0 {
@@ -507,7 +506,7 @@ impl Writer {
         Ok(self.meta)
     }
 
-    /// Deletes the observation without saving it.
+    /// Deletes the observation folder without saving.
     pub fn discard(self) {
         drop(self.file);
         let _ = fs::remove_dir_all(&self.partial_dir);

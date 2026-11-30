@@ -1,16 +1,15 @@
 //! Physical constants.
 
-/// Speed of light, m/s (exact by definition).
+/// Speed of light in vacuum [m/s] (exact, SI definition).
 pub const C: f64 = 299_792_458.0;
 
-/// Rest frequency of the 21 cm line of neutral hydrogen, MHz.
-/// This is the default frequency of the tools (source S8, see README references).
+/// Rest frequency of the HI 21 cm line in MHz (S8). Default observing frequency.
 pub const HI_REST_MHZ: f64 = 1420.405;
 
-/// Coefficient in the approximate beamwidth relation: θ ≈ 70·λ/D degrees.
+/// Coefficient k of the half-power beamwidth approximation θ_HPBW ≈ k λ/D (deg).
 pub const BEAMWIDTH_FACTOR_DEG: f64 = 70.0;
 
-/// Rest frequency of the 21 cm (hyperfine) line of neutral hydrogen, Hz.
-/// The measured value is 1 420 405 751.768 Hz (source S32). The line position in the spectrum and
-/// the future velocity axis are computed from this value; `HI_REST_MHZ` is it rounded to three decimals.
+/// Rest frequency of the HI hyperfine transition in Hz (Hellwig et al. 1970; S32).
+/// Reference for the line position and for the planned velocity axis. `HI_REST_MHZ` is this
+/// value rounded to 1 kHz.
 pub const HI_REST_HZ: f64 = 1_420_405_751.768;

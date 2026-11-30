@@ -10,8 +10,8 @@ const MARGIN_BOTTOM = 46;
 const SAMPLES = 48;
 
 /**
- * Scaled cross-section of the dish: both axes share one scale, so proportions in the drawing are real.
- * The rib (from r₀ to the rim) is drawn thick, the hub region thin.
+ * Cross-section of the paraboloid z = r² / (4f), drawn with equal scale on both axes.
+ * The rib (r₀ to the rim) is drawn heavy, the hub region (r < r₀) thin.
  */
 export function RibProfile({ input, output }: Props) {
   const radius = input.diameterM / 2;
@@ -48,10 +48,10 @@ export function RibProfile({ input, output }: Props) {
         role="img"
         aria-label={`Dish cross-section: diameter ${label(input.diameterM, 2, "m")}, focal length ${label(focal * 1000, 0, "mm")}, depth ${label(output.depthMm, 1, "mm")}.`}
       >
-        {/* eksen */}
+        {/* axis */}
         <line className="axis" x1={cx} y1={MARGIN_TOP - 14} x2={cx} y2={baseY + 8} />
 
-        {/* odaktan kenarlara */}
+        {/* rays from the rim to the focus */}
         <line className="ray" x1={x(-radius)} y1={y(depth)} x2={cx} y2={y(focal)} />
         <line className="ray" x1={x(radius)} y1={y(depth)} x2={cx} y2={y(focal)} />
 
@@ -60,7 +60,7 @@ export function RibProfile({ input, output }: Props) {
         <path className="rib" d={curve(-radius, -hub)} />
         <path className="rib" d={curve(hub, radius)} />
 
-        {/* odak */}
+        {/* focus */}
         <circle className="focus" cx={cx} cy={y(focal)} r={4.5} />
         <text className="lbl accent" x={cx + 10} y={y(focal) - 10}>
           focus, f = {label(focal * 1000, 0, "mm")}

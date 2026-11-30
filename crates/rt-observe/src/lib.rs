@@ -1,9 +1,8 @@
-//! Observation recording: takes spectra from a source and writes them to the local observation folder.
+//! Recording of spectra from a source into the local observation store.
 //!
-//! This crate uses files and the clock but does not depend on the UI or Tauri. The desktop app
-//! uses it behind its commands; a headless recorder can be written with the same crate.
+//! Uses the file system and the clock but not Tauri, so the recorder also runs headless.
 //!
-//! Local layout: each observation is a `<root>/<uuid>/` folder containing `meta.json` and `spectra.f32le`.
+//! Each observation is a folder `<root>/<uuid>/` holding `meta.json` and `spectra.f32le`.
 
 pub mod session;
 pub mod settings;

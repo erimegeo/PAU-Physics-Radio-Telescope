@@ -129,7 +129,7 @@ fn line_sits_at_rest_frequency_plus_offset() {
     let nearest = ((line - format.channel_frequency_hz(0)) / format.channel_width_hz()).round() as u32;
     assert_eq!(peak_channel(&source), nearest);
     assert!((source.sky_temperature_k(line) - 30.0).abs() < 1e-9);
-    // Full width at half maximum: 55 kHz from the peak the value drops to half.
+    // Half maximum at ±FWHM/2 = ±55 kHz from the line center.
     assert!((source.sky_temperature_k(line + 55_000.0) - 15.0).abs() < 1e-9);
     assert!((source.sky_temperature_k(line - 55_000.0) - 15.0).abs() < 1e-9);
 }
@@ -139,7 +139,7 @@ fn line_moves_when_tuned_away() {
     let source = single_line(1_420_000_000.0);
     let format = source.format();
     let offset_from_center = format.channel_frequency_hz(peak_channel(&source)) - 1_420_000_000.0;
-    // 405.752 kHz (rest frequency) + 20 kHz (component offset)
+    // ν_HI − ν_c = 405.752 kHz, plus the 20 kHz component offset.
     assert!((offset_from_center - 425_751.768).abs() <= format.channel_width_hz());
 }
 
@@ -203,7 +203,7 @@ fn too_short_integration_is_rejected() {
     let params = SyntheticParams { channels: 16384, integration_s: 0.1, ..SyntheticParams::default() };
     let errors = params.validate();
     assert_eq!(fields(&errors), ["synthetic.integrationS"]);
-    // The same channel count is valid with 1 s (Δν·t = 146.5).
+    // Same channel count with t = 1 s: Δν·t = 146.5, valid.
     assert!(SyntheticParams { channels: 16384, ..SyntheticParams::default() }.validate().is_empty());
 }
 

@@ -6,8 +6,8 @@ edition.workspace = true
 authors.workspace = true
 
 [lib]
-# The `_lib` suffix is needed so the library name does not clash with the executable name
-# (this causes problems on Windows: https://github.com/rust-lang/cargo/issues/8519).
+# The `_lib` suffix keeps the library name distinct from the binary name; on Windows the two
+# would collide (https://github.com/rust-lang/cargo/issues/8519).
 name = "pau_radio_telescope_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 

@@ -1,8 +1,8 @@
-/** Pure parts of plot drawing: axis ticks, value range, line path, frequency axis. */
+/** Side-effect-free plot geometry: axis ticks, value range, line path, frequency axis. */
 
 const EPSILON = 1e-9;
 
-/** About `target` ticks between `min` and `max`, placed on 1, 2 or 5 times a power of ten. */
+/** Approximately `target` ticks between `min` and `max`, at multiples of 1, 2 or 5 × 10ⁿ. */
 export function niceTicks(min: number, max: number, target: number): number[] {
   if (!Number.isFinite(min) || !Number.isFinite(max) || !(target > 0)) return [];
   const low = Math.min(min, max);
@@ -24,14 +24,14 @@ export function niceTicks(min: number, max: number, target: number): number[] {
   return ticks;
 }
 
-/** Number of decimal places required by the step between ticks. */
+/** Decimal places needed to resolve the tick step. */
 export function tickDecimals(ticks: number[]): number {
   if (ticks.length < 2) return 0;
   const step = Math.abs(ticks[1] - ticks[0]);
   return Math.max(0, -Math.floor(Math.log10(step) + EPSILON));
 }
 
-/** Value range that covers all series with a margin at both ends. Non-finite values are ignored. */
+/** Value range of all series with a margin at both ends; non-finite values are ignored. */
 export function paddedRange(series: ArrayLike<number>[]): [number, number] {
   let low = Number.POSITIVE_INFINITY;
   let high = Number.NEGATIVE_INFINITY;
@@ -56,7 +56,7 @@ function coordinate(value: number): string {
   return String(Math.round(value * 100) / 100);
 }
 
-/** Converts values to an SVG path. The line is broken at non-finite values. */
+/** SVG path of a series; the line is interrupted at non-finite values. */
 export function linePath(values: ArrayLike<number>, x: (index: number) => number, y: (value: number) => number): string {
   let path = "";
   let penDown = false;
@@ -75,8 +75,8 @@ export function linePath(values: ArrayLike<number>, x: (index: number) => number
 export type FrequencyAxis = { centerFrequencyHz: number; sampleRateHz: number; channels: number };
 
 /**
- * Frequency of point `index` in an array of `points` points, Hz.
- * At full resolution this is the channel frequency; for a block average such as the preview it is the block's centre frequency.
+ * Frequency of point `index` out of `points` [Hz]. At full resolution this is the channel
+ * frequency; for a block average (such as the preview) it is the centre frequency of the block.
  */
 export function binFrequencyHz(axis: FrequencyAxis, points: number, index: number): number {
   const width = axis.sampleRateHz / axis.channels;

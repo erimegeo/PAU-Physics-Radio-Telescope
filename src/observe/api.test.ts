@@ -8,7 +8,7 @@ import * as api from "./api";
 
 type Fixtures = typeof fixtures;
 
-/** For each command: how the interface calls it with the body from the contract file. */
+/** Interface call for each command, given the request body from the contract file. */
 const calls: { [Command in keyof Fixtures]: (body: Fixtures[Command]) => Promise<unknown> } = {
   observe_settings_get: () => api.observeSettingsGet(),
   observe_settings_set: (body) => api.observeSettingsSet(body.settings),
@@ -29,7 +29,7 @@ beforeEach(() => {
 });
 
 describe("contract with the Rust commands", () => {
-  // src-tauri/tests/ipc_contract.rs sends the same file to the real commands.
+  // The same fixture is checked against the real commands in src-tauri/tests/ipc_contract.rs.
   for (const command of Object.keys(fixtures) as (keyof Fixtures)[]) {
     it(`${command} is called with the name and body from the contract`, async () => {
       await (calls[command] as (body: unknown) => Promise<unknown>)(fixtures[command]);

@@ -1,17 +1,16 @@
 #!/usr/bin/env node
-// Changes a team member's access code (the code was forgotten or leaked, or the member wants their own).
+// Replaces a team member's access code (forgotten or leaked code, or a code of the member's choice).
 //
 //   node --env-file=supabase/scripts/dev.local.env supabase/scripts/reset-code.mjs "Full Name"                  generates a new random code
 //   node --env-file=supabase/scripts/dev.local.env supabase/scripts/reset-code.mjs "Full Name" --ask            asks for the code at the keyboard
 //   node --env-file=supabase/scripts/dev.local.env supabase/scripts/reset-code.mjs "Full Name" --code=<code>    takes the code from the command line
 //
-// Without a flag it generates a new random code and writes it to `access-codes-<date>.local.csv`,
-// which is never committed. With `--ask` it asks for the new code at the keyboard without showing
-// it on screen; the code is not written to any file or to the shell history. A code given with
-// `--code=` stays in the shell history.
-// The old code stops working at once. The member's observations and role do not change.
+// Without a flag a random code is generated and written to `access-codes-<date>.local.csv` (not
+// committed). `--ask` reads the code from the terminal without echo, so it reaches neither a file
+// nor the shell history; a code passed with `--code=` remains in the shell history. The old code
+// is invalid immediately. The member's observations and role are unchanged.
 //
-// Environment variables: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
+// Requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
 
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -25,7 +24,7 @@ function fail(message) {
   process.exit(1);
 }
 
-/** Reads one line from the keyboard without showing what is typed. */
+/** Reads one line from the terminal in raw mode, without echo. */
 function askHidden(question) {
   return new Promise((resolve) => {
     const { stdin, stdout } = process;

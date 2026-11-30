@@ -1,10 +1,10 @@
-//! Commands called by the UI. Computation happens in `rt-core`; this file only bridges and handles files.
+//! Dish commands. The computation is in `rt-core`; this module adds the IPC binding and CSV export.
 
 use rt_core::dish::{self, DishInput, DishOutput, FieldError};
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_dialog::DialogExt;
 
-/// UTF-8 byte order mark, so that Excel reads non-ASCII characters correctly.
+/// UTF-8 byte order mark; without it Excel misreads non-ASCII characters.
 const UTF8_BOM: &str = "\u{FEFF}";
 
 #[tauri::command]
@@ -17,8 +17,8 @@ pub fn dish_compute(input: DishInput) -> Result<DishOutput, Vec<FieldError>> {
     dish::compute(&input)
 }
 
-/// Opens the save dialog and writes the rib table as CSV.
-/// Returns the path of the saved file, or `None` if the user cancels.
+/// Writes the rib table as CSV to a location chosen in a save dialog.
+/// Returns the saved path, or `None` if the dialog is canceled.
 #[tauri::command]
 pub async fn dish_export_csv<R: Runtime>(app: AppHandle<R>, input: DishInput) -> Result<Option<String>, String> {
     let output =

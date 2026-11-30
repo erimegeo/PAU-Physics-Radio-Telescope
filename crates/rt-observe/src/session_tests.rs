@@ -10,7 +10,7 @@ use crate::store::tests::{draft_at, format};
 
 const CHANNELS: u32 = 8;
 
-/// Fake source that returns prewritten responses in order; once they run out it returns a flat spectrum.
+/// Test source returning scripted responses in order, then a flat spectrum.
 struct Scripted {
     format: SpectrumFormat,
     script: VecDeque<Result<Vec<f32>, String>>,
@@ -120,7 +120,7 @@ fn stop_before_first_spectrum_saves_nothing() {
 #[test]
 fn time_scale_speeds_up_the_wait() {
     let (_dir, store) = store();
-    // 10 s integration, 100 times faster: 0.1 s per spectrum.
+    // 10 s integration at time scale 100: 0.1 s per spectrum.
     let limits = Limits { time_scale: 100.0, max_spectra: Some(2), max_bytes: MAX_UPLOAD_BYTES };
     let begun = std::time::Instant::now();
     let (session, _) = start(&store, Scripted::steady(10.0), limits);

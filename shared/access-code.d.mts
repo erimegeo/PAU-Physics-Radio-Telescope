@@ -1,4 +1,4 @@
-/** Type declarations for `access-code.mjs`; the UI uses this module from TypeScript. */
+/** Type declarations for `access-code.mjs`, imported by the TypeScript front end. */
 
 export const MIN_CODE_LENGTH: number;
 export function normalizeCode(text: string): string;

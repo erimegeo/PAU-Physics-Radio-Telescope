@@ -1,7 +1,9 @@
 /**
- * Session state. Components read it with `useAuth()`; sign-in and sign-out go through the functions here.
+ * Session state, read by components through `useAuth()`. Sign-in and sign-out go through the
+ * functions of this module.
  *
- * A team member signs in with an access code only; the code determines the account (`shared/access-code.mjs`).
+ * Members sign in with an access code alone; the account is derived from the code
+ * (`shared/access-code.mjs`).
  */
 
 import type { Session, User } from "@supabase/supabase-js";
@@ -13,7 +15,7 @@ import { authErrorMessage } from "./messages";
 export type Role = "member" | "admin";
 
 export type AuthState =
-  /** No server configuration (`.env.local` is missing). */
+  /** Server configuration absent (no `.env.local`). */
   | { status: "unconfigured" }
   | { status: "loading" }
   | { status: "signedOut" }
@@ -22,7 +24,7 @@ export type AuthState =
 let state: AuthState = supabase ? { status: "loading" } : { status: "unconfigured" };
 const listeners = new Set<() => void>();
 let started = false;
-/** Id of the user whose profile has been loaded; not fetched again for the same user. */
+/** Id of the user whose profile is loaded; the profile is fetched once per user. */
 let profileLoadedFor: string | null = null;
 
 function publish(next: AuthState) {
@@ -30,7 +32,7 @@ function publish(next: AuthState) {
   for (const listener of listeners) listener();
 }
 
-/** Name shown until the profile is read. The account's email is a digest derived from the code and is not shown. */
+/** Display name until the profile arrives. The account email is a digest of the code and is never displayed. */
 function fallbackName(user: User): string {
   const fromMetadata = user.user_metadata?.full_name;
   if (typeof fromMetadata === "string" && fromMetadata.trim() !== "") return fromMetadata.trim();
@@ -40,7 +42,7 @@ function fallbackName(user: User): string {
 async function loadProfile(userId: string) {
   if (!supabase) return;
   const { data, error } = await supabase.from("profiles").select("full_name, role").eq("id", userId).maybeSingle();
-  // The user may have changed or signed out before the response arrived.
+  // Discard the response if the user changed or signed out in the meantime.
   if (error || !data || state.status !== "signedIn" || state.userId !== userId) return;
   profileLoadedFor = userId;
   publish({ ...state, fullName: data.full_name as string, role: data.role === "admin" ? "admin" : "member" });
@@ -60,7 +62,7 @@ function applySession(session: Session | null) {
     fullName: same?.fullName ?? fallbackName(user),
     role: same?.role ?? "member",
   });
-  // Do not call back into the client from inside the auth event (deadlock risk); read the profile on the next tick.
+  // A client call from inside the auth callback can deadlock, so the profile is read on the next tick.
   if (profileLoadedFor !== user.id) setTimeout(() => void loadProfile(user.id), 0);
 }
 

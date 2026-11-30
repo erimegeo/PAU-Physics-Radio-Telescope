@@ -18,7 +18,7 @@ import {
 } from "./api";
 
 const PAGE_SIZE = 50;
-/** Files larger than this are not downloaded automatically; the user asks for them. */
+/** Size above which a spectrum file is downloaded only on request [bytes]. */
 const AUTO_DOWNLOAD_BYTES = 16 * 1024 * 1024;
 
 type Note = { kind: "ok" | "error"; text: string };
@@ -37,7 +37,7 @@ export function RecordsPage() {
   const [draft, setDraft] = useState({ targetName: "", notes: "" });
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
-  /** Lets a late download response be ignored after the selection changes. */
+  /** Discards a download response that arrives after the selection has changed. */
   const downloadToken = useRef(0);
 
   const signedIn = auth.status === "signedIn";
@@ -92,7 +92,7 @@ export function RecordsPage() {
     } else {
       void fetchSpectra(observation);
     }
-    // `items` is deliberately not a dependency: reloading the list does not download the selection again.
+    // `items` is left out of the dependencies, so reloading the list does not refetch the selection.
   }, [selectedId, fetchSpectra]);
 
   const canModify = selected !== null && auth.status === "signedIn" && (selected.createdBy === auth.userId || auth.role === "admin");

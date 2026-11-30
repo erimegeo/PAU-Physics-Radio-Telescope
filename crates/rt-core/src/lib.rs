@@ -1,7 +1,7 @@
-//! Computation core of the radio telescope app.
+//! Numerical core of the radio telescope software: dish geometry, spectrum format, observation
+//! metadata and the synthetic spectrum model.
 //!
-//! Every function here is pure: it takes an input struct and returns an output struct.
-//! UI, file system, network and clock stay outside this crate.
+//! All functions are pure; the crate does no I/O and does not read the clock.
 
 pub mod constants;
 pub mod dish;

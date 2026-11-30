@@ -1,4 +1,4 @@
-//! Device-specific settings: observing site, hardware description and device name. Stored in a JSON file.
+//! Per-device settings (observing site, hardware description, device name), stored as JSON.
 
 use std::fs;
 use std::io;
@@ -23,7 +23,7 @@ impl Settings {
         Self { site: Site::default(), hardware: Hardware::default(), device_name: device_name.to_string() }
     }
 
-    /// Applies the same rules as the observation setup.
+    /// Validated with the rules of `ObservationSetup::validate`.
     pub fn validate(&self) -> Vec<FieldError> {
         ObservationSetup {
             site: self.site,
@@ -35,7 +35,7 @@ impl Settings {
     }
 }
 
-/// Reads the settings. Returns the defaults if the file is missing or unreadable.
+/// Settings read from `path`; defaults when the file is missing or cannot be parsed.
 pub fn load(path: &Path, default_device_name: &str) -> Settings {
     fs::read(path)
         .ok()
@@ -43,7 +43,7 @@ pub fn load(path: &Path, default_device_name: &str) -> Settings {
         .unwrap_or_else(|| Settings::defaults(default_device_name))
 }
 
-/// Writes the settings; creates the parent folder if needed.
+/// Writes the settings atomically, creating the parent directory if necessary.
 pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;

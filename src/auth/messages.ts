@@ -1,4 +1,4 @@
-/** User-facing text for errors from the server and from Rust commands. */
+/** User-facing messages for errors returned by the server and by the Rust commands. */
 
 const UNREACHABLE = "Could not reach the server. Check your internet connection.";
 
@@ -21,7 +21,7 @@ function messageOf(error: unknown): string {
   return typeof message === "string" ? message : "";
 }
 
-/** Did the request never reach the server (no connection, address not resolved)? */
+/** True if the request did not reach the server (no connection, unresolved host). */
 export function isNetworkError(error: unknown): boolean {
   const object = asObject(error);
   if (!object) return false;
@@ -31,7 +31,7 @@ export function isNetworkError(error: unknown): boolean {
 }
 
 const AUTH_MESSAGES: Record<string, string> = {
-  // The code determines the account, so "wrong code" and "no such account" are the same case.
+  // The account is derived from the code, so a wrong code and a missing account are indistinguishable.
   invalid_credentials: "Access code not recognized.",
   over_request_rate_limit: "Too many attempts. Wait a little and try again.",
   user_banned: "This account has been disabled. Contact the team admin.",
@@ -49,7 +49,7 @@ export function authErrorMessage(error: unknown): string {
 
 /** Data, file and local command errors. */
 export function describeError(error: unknown): string {
-  // Rust commands return the error as text ready to show.
+  // Rust commands return messages already formatted for display.
   if (typeof error === "string") return error || "Unknown error.";
   if (isNetworkError(error)) return UNREACHABLE;
 

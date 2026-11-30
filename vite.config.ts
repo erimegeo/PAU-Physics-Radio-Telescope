@@ -11,15 +11,13 @@ export default defineConfig(() => ({
   // The app is loaded from disk, so a single large chunk does not slow down startup.
   build: { chunkSizeWarningLimit: 900 },
 
-  // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
-  //
-  // 1. prevent Vite from obscuring rust errors
+  // Options for the Tauri CLI. The screen is not cleared, so Rust compiler errors stay visible.
   clearScreen: false,
-  // 2. tauri expects a fixed port, fail if that port is not available
+  // Tauri expects the dev server on a fixed port; startup fails if the port is taken.
   server: {
     port: 1420,
     strictPort: true,
-    // The dev server serves every file in the project folder; keep key and code files out of reach.
+    // The dev server serves any file under the project root; key files and access-code lists are denied.
     fs: {
       deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/*.local.*", "**/access-codes*", "supabase/.temp/**"],
     },
@@ -32,7 +30,7 @@ export default defineConfig(() => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
+      // src-tauri is watched by the Tauri CLI, not by Vite.
       ignored: ["**/src-tauri/**"],
     },
   },

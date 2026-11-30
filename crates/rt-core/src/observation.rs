@@ -1,7 +1,7 @@
-//! Observation metadata: the setup the user enters and the record written to disk.
+//! Observation metadata: the observing setup and the record stored with each observation.
 //!
-//! These types are the source of both the local `meta.json` file and the `observations` row on the server.
-//! Times are UTC strings in RFC 3339 format; this crate does not use the clock.
+//! The same types define the local `meta.json` file and the `observations` row on the server.
+//! Times are UTC strings in RFC 3339 format, supplied by the caller.
 
 use serde::{Deserialize, Serialize};
 
@@ -9,10 +9,10 @@ use crate::spectrum::{SourceKind, SpectrumFormat};
 use crate::synthetic::SyntheticParams;
 use crate::validation::FieldError;
 
-/// Version of the local metadata file.
+/// Schema version of `meta.json`.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Character limits of the text fields. Same as the checks on the server.
+/// Length limits of the text fields (characters); identical to the server-side checks.
 pub const MAX_TARGET_NAME: usize = 120;
 pub const MAX_NOTES: usize = 4000;
 pub const MAX_DEVICE_NAME: usize = 80;
@@ -22,16 +22,16 @@ pub const MAX_HARDWARE_FIELD: usize = 200;
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Site {
-    /// Latitude, degrees; north positive.
+    /// Latitude (deg), north positive.
     pub latitude_deg: f64,
-    /// Longitude, degrees; east positive.
+    /// Longitude (deg), east positive.
     pub longitude_deg: f64,
-    /// Height above sea level, meters.
+    /// Height above sea level (m).
     pub height_m: f64,
 }
 
 impl Default for Site {
-    /// Denizli. Approximate latitude, longitude and height (unverified); users enter their own site.
+    /// Denizli, approximate coordinates and height (U). Placeholder until a site is entered.
     fn default() -> Self {
         Self { latitude_deg: 37.78, longitude_deg: 29.09, height_m: 350.0 }
     }
@@ -40,18 +40,18 @@ impl Default for Site {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MountMode {
-    /// The dish stays fixed; the sky drifts through the beam as the Earth rotates.
+    /// Transit (drift scan): fixed pointing, the sky drifts through the beam with Earth rotation.
     Fixed,
-    /// The dish tracks a sky coordinate.
+    /// The dish follows a fixed sky coordinate.
     Tracking,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TargetFrame {
-    /// `lon_deg` is right ascension, `lat_deg` is declination (degrees).
+    /// `lon_deg` = right ascension α, `lat_deg` = declination δ (deg).
     Equatorial,
-    /// `lon_deg` is galactic longitude l, `lat_deg` is galactic latitude b (degrees).
+    /// `lon_deg` = galactic longitude l, `lat_deg` = galactic latitude b (deg).
     Galactic,
 }
 
@@ -63,17 +63,17 @@ pub struct TargetCoordinate {
     pub lat_deg: f64,
 }
 
-/// Pointing of the dish. In fixed mode the observation is defined by azimuth, elevation and site;
-/// the sky coordinate of each spectrum is computed from these and its time.
+/// Dish pointing. In fixed mode the sky coordinate of each spectrum follows from azimuth,
+/// elevation, site and time.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pointing {
     pub mode: MountMode,
-    /// Azimuth, degrees; from north towards east.
+    /// Azimuth (deg), measured from north through east.
     pub azimuth_deg: f64,
-    /// Elevation, degrees; up from the horizon.
+    /// Elevation above the horizon (deg).
     pub elevation_deg: f64,
-    /// Set only in tracking mode.
+    /// Target coordinate; present only in tracking mode.
     pub target: Option<TargetCoordinate>,
 }
 
@@ -83,7 +83,7 @@ impl Default for Pointing {
     }
 }
 
-/// Free-text description of the hardware used in the observation.
+/// Free-text description of the receiving chain.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Hardware {
@@ -94,7 +94,7 @@ pub struct Hardware {
     pub gain: String,
 }
 
-/// Information the user gives when starting an observation.
+/// Observation parameters entered before a recording starts.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObservationSetup {
@@ -114,13 +114,13 @@ fn in_range(value: f64, low: f64, high: f64) -> bool {
     value.is_finite() && (low..=high).contains(&value)
 }
 
-/// 0 ≤ value < 360.
+/// Finite angle in [0, 360).
 fn is_full_circle(value: f64) -> bool {
     value.is_finite() && (0.0..360.0).contains(&value)
 }
 
 impl ObservationSetup {
-    /// Returns one error per invalid field. Field names are JSON paths (`site.latitudeDeg`).
+    /// One error per invalid field, keyed by JSON path (e.g. `site.latitudeDeg`).
     pub fn validate(&self) -> Vec<FieldError> {
         let mut errors = Vec::new();
 
@@ -196,16 +196,16 @@ impl ObservationSetup {
     }
 }
 
-/// Metadata of a finished observation. Stored locally as `meta.json`.
+/// Metadata of a completed observation, stored locally as `meta.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObservationMeta {
     pub schema_version: u32,
-    /// UUID generated on the device. Also the ID of the row on the server.
+    /// UUID assigned on the device; also the ID of the server row.
     pub id: String,
-    /// Start of the first spectrum, UTC.
+    /// Start of the first integration (UTC).
     pub started_at: String,
-    /// `started_at + spectrum_count · integration_s`, UTC.
+    /// `started_at + spectrum_count · integration_s` (UTC).
     pub ended_at: String,
     pub target_name: String,
     pub notes: String,
@@ -214,18 +214,18 @@ pub struct ObservationMeta {
     pub format: SpectrumFormat,
     pub spectrum_count: u64,
     pub source: SourceKind,
-    /// If the source is synthetic, the parameters needed to reproduce it.
+    /// Parameters of the synthetic source, sufficient to reproduce the data; `None` otherwise.
     pub synthetic: Option<SyntheticParams>,
     pub hardware: Hardware,
     pub device_name: String,
     pub app_version: String,
-    /// Name of the spectrum file inside the observation folder.
+    /// File name of the spectra within the observation folder.
     pub spectra_file: String,
-    /// SHA-256 hash of the spectrum file, lowercase hexadecimal.
+    /// SHA-256 digest of the spectrum file, lowercase hex.
     pub spectra_sha256: String,
-    /// The mean spectrum reduced to at most 256 points.
+    /// Mean spectrum block-averaged to at most 256 points.
     pub preview: Vec<f32>,
-    /// `true` if the recording was not closed cleanly and was recovered later.
+    /// Set when the recording was not closed normally and was recovered afterwards.
     #[serde(default)]
     pub interrupted: bool,
 }

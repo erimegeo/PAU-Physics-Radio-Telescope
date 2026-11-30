@@ -52,7 +52,7 @@ fn store() -> (tempfile::TempDir, Store) {
     (dir, store)
 }
 
-/// Writes a finished observation with three spectra.
+/// Finished observation with three spectra.
 fn finished(store: &Store) -> ObservationMeta {
     let mut writer = store.begin(draft()).unwrap();
     for offset in [0.0, 10.0, 20.0] {
@@ -216,12 +216,12 @@ fn sync_marker_round_trips() {
     store.mark_uploaded(&meta.id, &sync).unwrap();
     assert_eq!(store.get(&meta.id).unwrap().sync, Some(sync.clone()));
     assert_eq!(store.list().unwrap().observations[0].sync, Some(sync));
-    // The metadata file is not affected by the upload.
+    // Marking the upload leaves the metadata unchanged.
     assert_eq!(store.get(&meta.id).unwrap().meta, meta);
 
     store.clear_uploaded(&meta.id).unwrap();
     assert!(store.get(&meta.id).unwrap().sync.is_none());
-    store.clear_uploaded(&meta.id).unwrap(); // does not fail the second time either
+    store.clear_uploaded(&meta.id).unwrap(); // idempotent
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn unreadable_folder_is_reported_not_fatal() {
     let good = finished(&store);
     let bad = finished(&store);
     fs::write(store.root().join(&bad.id).join(META_FILE), "{ corrupt").unwrap();
-    // Files and folders that do not belong to the app are ignored.
+    // Foreign files and folders in the root are ignored.
     fs::create_dir(store.root().join("notes")).unwrap();
     fs::write(store.root().join("readme.txt"), "x").unwrap();
 
@@ -281,10 +281,10 @@ fn interrupted_recording_is_recovered() {
             writer.append(s).unwrap();
         }
         writer.id().to_string()
-        // The writer is dropped without calling `finish`: the app crashing.
+        // Writer dropped without `finish`, as in a crash.
     };
     let partial = store.root().join(format!("{id}.partial")).join(SPECTRA_FILE);
-    // Leftover of a half-written spectrum.
+    // Incomplete trailing spectrum (5 bytes).
     fs::OpenOptions::new().append(true).open(&partial).unwrap().write_all(&[1, 2, 3, 4, 5]).unwrap();
 
     assert!(store.list().unwrap().observations.is_empty());
@@ -303,7 +303,7 @@ fn interrupted_recording_is_recovered() {
 
 #[test]
 fn active_recording_is_not_recovered() {
-    // If a second instance of the app is opened, recovery must not touch the running recording's folder.
+    // Recovery run from a second instance of the app leaves an active recording untouched.
     let (_dir, store) = store();
     let mut writer = store.begin(draft()).unwrap();
     writer.append(&spectrum(0.0)).unwrap();

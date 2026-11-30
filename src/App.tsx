@@ -7,7 +7,7 @@ import { NavContext } from "./nav";
 import { initRecorder, useRecorder } from "./observe/recorder";
 import { ACCOUNT_ID, DEFAULT_TOOL_ID, LIVE_TOOL_ID, TOOL_GROUPS } from "./tools/registry";
 
-/** Pages that only make sense with a remote database. They are hidden in a local-only build. */
+/** Pages that require the shared database; hidden in a local-only build. */
 const REMOTE_ONLY_TOOLS = new Set(["records"]);
 const remote = supabase !== null;
 
@@ -56,7 +56,7 @@ export function App() {
   const active = groups.flatMap((group) => group.tools).find((tool) => tool.id === activeId);
   const ActiveTool = remote && activeId === ACCOUNT_ID ? AccountPage : active?.component;
 
-  // A running recording is tracked whichever page is open.
+  // Recording state is tracked independently of the open page.
   useEffect(() => {
     if (insideTauri()) void initRecorder().catch(() => undefined);
   }, []);

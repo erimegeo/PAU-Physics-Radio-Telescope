@@ -1,8 +1,9 @@
-//! Contract between the UI and the Rust commands.
+//! IPC contract between the UI and the Rust commands.
 //!
-//! `fixtures/ipc.json` holds, for each command, a sample body as the UI sends it. This test sends those
-//! bodies to the real commands; `src/observe/api.test.ts` reads the same file and checks that the TypeScript
-//! wrappers call with exactly this name and body. So if the two sides drift apart, a test breaks.
+//! `fixtures/ipc.json` holds one request body per command, as sent by the UI. These tests send the
+//! bodies to the real commands; `src/observe/api.test.ts` checks the TypeScript wrappers against
+//! the same file for command name and body. A change on either side that breaks the contract
+//! fails one of the two suites.
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -18,7 +19,7 @@ use tauri::{App, WebviewWindow, WebviewWindowBuilder};
 
 const PLACEHOLDER_ID: &str = "00000000-0000-4000-8000-000000000000";
 
-/// Origin of the app's own page. Requests from the local origin can reach the app commands.
+/// Origin of the app's own page, from which IPC requests reach the commands.
 const LOCAL_ORIGIN: &str =
     if cfg!(any(windows, target_os = "android")) { "http://tauri.localhost" } else { "tauri://localhost" };
 
@@ -45,7 +46,7 @@ impl Harness {
         self.fixtures.get(command).unwrap_or_else(|| panic!("missing fixture: {command}")).clone()
     }
 
-    /// Replaces the placeholder ID in the fixture body with a real ID.
+    /// Fixture body with the placeholder ID replaced by `id`.
     fn body_for(&self, command: &str, id: &str) -> Value {
         let mut body = self.body(command);
         assert_eq!(body["id"], PLACEHOLDER_ID);
@@ -173,7 +174,7 @@ fn second_start_is_refused_and_stop_ends_the_first() {
     assert_eq!(status["recording"]["info"]["id"], info["id"]);
     assert!(status["recording"]["latest"].is_null());
 
-    // The first spectrum is ready after 1 second; if stopped right away there is no data to save.
+    // First spectrum due after 1 s; an immediate stop leaves nothing to save.
     let outcome = harness.ok("observe_stop");
     assert_eq!(outcome["reason"], "requested");
     assert!(outcome["meta"].is_null());

@@ -1,13 +1,12 @@
-// Builds the Tauri config overlay for the current .env values.
+// Writes the Tauri configuration overlay derived from the current .env values.
 //
 //   node scripts/tauri-env-config.mjs development   (used by `pnpm app:dev`)
 //   node scripts/tauri-env-config.mjs production    (used by `pnpm app:build`)
 //
-// The packaged app may only talk to the servers its Content Security Policy allows. The base
-// policy in src-tauri/tauri.conf.json allows no remote server at all. When VITE_SUPABASE_URL is
-// set (in .env, read the same way Vite reads it), this script writes
-// src-tauri/tauri.env.json, which adds exactly that origin. Without a database URL the overlay
-// keeps the base policy and the app runs in local-only mode.
+// The base Content Security Policy in src-tauri/tauri.conf.json permits no remote origin. If
+// VITE_SUPABASE_URL is set (in .env, resolved as Vite resolves it), the overlay
+// src-tauri/tauri.env.json adds that single origin. Otherwise the base policy is kept and the
+// app runs in local-only mode.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

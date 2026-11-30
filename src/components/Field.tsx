@@ -1,4 +1,4 @@
-/** Form fields: label, input, unit, hint and error message in one pattern. */
+/** Form field with label, input, unit, hint and error message. */
 
 import type { ReactNode } from "react";
 
@@ -33,7 +33,7 @@ function Below({ id, hint, error }: { id: string; hint?: ReactNode; error?: stri
 }
 
 type TextFieldProps = Common & {
-  /** `decimal`: a number is entered (decimal keyboard on touch devices). */
+  /** `decimal` selects a numeric keyboard on touch devices. */
   kind?: "text" | "decimal" | "email" | "password";
   unit?: string;
   autoComplete?: string;

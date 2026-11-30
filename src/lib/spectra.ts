@@ -1,4 +1,4 @@
-/** Decoding the spectrum file: little-endian 32-bit float, spectrum × channel, row by row. */
+/** Decoder for the spectrum file: little-endian float32, row-major (spectrum × channel). */
 
 export function decodeSpectra(bytes: ArrayBuffer, channels: number): Float32Array[] {
   if (!Number.isInteger(channels) || channels <= 0) throw new Error("Invalid channel count.");

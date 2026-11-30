@@ -88,7 +88,7 @@ fn fixed_rejects_target() {
 
 #[test]
 fn long_text_is_rejected() {
-    // The limit is in characters: 120 "é" characters take 240 bytes but are valid.
+    // The limit counts characters, not bytes: 120 × "é" is 240 bytes in UTF-8.
     let mut setup = ObservationSetup { target_name: "é".repeat(MAX_TARGET_NAME), ..ObservationSetup::default() };
     assert!(setup.validate().is_empty());
 

@@ -1,6 +1,7 @@
-//! Parabolic dish geometry and rib cutting table.
+//! Geometry of a parabolic dish and the rib cutting table.
 //!
-//! Formulas and their tags (C: computed, S28: Ruze 1966):
+//! D is the aperture diameter, R = D/2, f the focal length, h the depth, N the number of ribs,
+//! ε the rms surface error and η the aperture efficiency. Tags: C derived here, S28 Ruze (1966).
 //!
 //! | Quantity | Formula | Tag |
 //! |---|---|---|
@@ -8,9 +9,9 @@
 //! | Focus-to-rim angle | ψ₀ = 2·atan(D/(4f)) | C |
 //! | Arc length | s(r) = (r/2)·√(1+u²) + f·asinh(u), u = r/(2f) | C |
 //! | Chord at the rim | 2R·sin(π/N) | C |
-//! | Largest axial deviation at the rim | R²·sin²(π/N)/(4f) | C |
+//! | Peak axial gore deviation at the rim | R²·sin²(π/N)/(4f) | C |
 //! | Surface area | (πR/(6h²))·[(R²+4h²)^(3/2) − R³] | C |
-//! | Beamwidth | 70·λ/D degrees | C |
+//! | Half-power beamwidth | 70·λ/D (deg) | C |
 //! | Gain | η·(πD/λ)² | C |
 //! | Surface efficiency | exp(−(4πε/λ)²) | S28 |
 
@@ -22,25 +23,25 @@ pub use crate::validation::FieldError;
 /// Maximum number of rows in the rib table.
 pub const MAX_TABLE_ROWS: usize = 2000;
 
-/// Length tolerance used when generating table rows, meters.
+/// Tolerance on the radius when generating table rows (m).
 const LENGTH_EPS_M: f64 = 1e-9;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DishInput {
-    /// Dish diameter D, meters.
+    /// Aperture diameter D (m).
     pub diameter_m: f64,
-    /// Ratio of focal length to diameter.
+    /// Focal ratio f/D.
     pub f_over_d: f64,
-    /// Number of ribs N (must be an integer).
+    /// Number of ribs N; integer-valued.
     pub rib_count: f64,
-    /// Hub radius r₀ where the ribs start, meters.
+    /// Hub radius r₀, inner end of the ribs (m).
     pub hub_radius_m: f64,
-    /// Step of the rib table, millimeters.
+    /// Radial step of the rib table (mm).
     pub table_step_mm: f64,
-    /// Observing frequency, MHz.
+    /// Observing frequency (MHz).
     pub frequency_mhz: f64,
-    /// Estimated surface error ε (rms), millimeters.
+    /// RMS surface error ε (mm).
     pub surface_rms_mm: f64,
     /// Aperture efficiency η.
     pub aperture_efficiency: f64,
@@ -64,13 +65,13 @@ impl Default for DishInput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RibRow {
-    /// Distance from the axis, millimeters.
+    /// Radial distance r from the axis (mm).
     pub r_mm: f64,
-    /// Depth z(r) at that point, millimeters.
+    /// Profile depth z(r), measured from the vertex (mm).
     pub z_mm: f64,
-    /// Slope of the profile, degrees.
+    /// Profile slope atan(dz/dr) (deg).
     pub slope_deg: f64,
-    /// Arc length along the rib measured from the hub, millimeters.
+    /// Arc length along the rib from the hub (mm).
     pub arc_from_hub_mm: f64,
 }
 
@@ -92,20 +93,20 @@ pub struct DishOutput {
     pub rib_table: Vec<RibRow>,
 }
 
-/// Depth of the parabola at distance `r` from the axis, meters.
+/// Parabolic profile z(r) = r²/(4f) (m).
 pub fn profile_z(r_m: f64, focal_length_m: f64) -> f64 {
     r_m * r_m / (4.0 * focal_length_m)
 }
 
-/// Arc length along the parabola from the vertex to radius `r`, meters.
+/// Arc length of the parabola from the vertex to radius r (m).
 pub fn arc_length(r_m: f64, focal_length_m: f64) -> f64 {
     let u = r_m / (2.0 * focal_length_m);
     (r_m / 2.0) * (1.0 + u * u).sqrt() + focal_length_m * u.asinh()
 }
 
-/// Validates the input and computes the dish geometry.
+/// Dish geometry and rib table for the given design.
 ///
-/// Nothing is computed for invalid input; one `FieldError` is returned per invalid field.
+/// Returns one `FieldError` per invalid field; nothing is computed unless all fields are valid.
 pub fn compute(input: &DishInput) -> Result<DishOutput, Vec<FieldError>> {
     let errors = validate(input);
     if !errors.is_empty() {
@@ -139,7 +140,7 @@ pub fn compute(input: &DishInput) -> Result<DishOutput, Vec<FieldError>> {
         rib_table.push(row(r));
         index += 1;
     }
-    // The last row is always exactly at the rim, even if the step does not divide the radius evenly.
+    // Last row exactly at the rim, also when the step does not divide R − r₀.
     rib_table.push(row(radius));
 
     let surface_error = input.surface_rms_mm / 1e3;
@@ -217,8 +218,8 @@ fn validate(input: &DishInput) -> Vec<FieldError> {
     errors
 }
 
-/// Converts the rib table to CSV: comma separator, decimal point. Adds no BOM; the caller writing
-/// the file adds it.
+/// Rib table as CSV, comma separated with a decimal point. No BOM is prepended; the caller adds
+/// one when writing the file.
 pub fn rib_table_csv(rows: &[RibRow]) -> String {
     let mut csv = String::from("r (mm),z (mm),slope (deg),arc from hub (mm)\n");
     for row in rows {
@@ -374,12 +375,12 @@ mod tests {
         let errors = compute(&input).unwrap_err();
         assert_eq!(fields(&errors), vec!["tableStepMm"]);
 
-        // Just below the limit is accepted: 1350 mm / 0.7 mm ≈ 1929 rows.
+        // 1350 mm / 0.7 mm ≈ 1929 rows, within the limit.
         let ok = compute(&DishInput { table_step_mm: 0.7, ..DishInput::default() }).unwrap();
         assert!(ok.rib_table.len() <= MAX_TABLE_ROWS);
     }
 
-    /// The TypeScript types in the UI (`src/lib/api.ts`) rely on these key names.
+    /// Key names relied on by the TypeScript types in `src/lib/api.ts`.
     #[test]
     fn json_keys_match_the_typescript_types() {
         let input = serde_json::to_value(DishInput::default()).unwrap();
@@ -421,7 +422,7 @@ mod tests {
         let error = serde_json::to_value(FieldError { field: "fOverD".into(), message: "x".into() }).unwrap();
         assert_eq!(error["field"], "fOverD");
 
-        // The shape the UI sends must be readable back.
+        // Round trip of the input as sent by the UI.
         let parsed: DishInput = serde_json::from_value(input).unwrap();
         assert_eq!(parsed, DishInput::default());
     }

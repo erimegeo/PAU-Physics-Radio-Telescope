@@ -38,7 +38,7 @@ type FormKey =
 type Form = Record<FormKey, string>;
 type Errors = Partial<Record<FormKey, string>>;
 
-/** Form fields matching the field names reported by the Rust side. */
+/** Form field for each field name reported in errors from the Rust side. */
 const SERVER_FIELDS: Record<string, FormKey> = {
   targetName: "targetName",
   notes: "notes",

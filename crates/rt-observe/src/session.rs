@@ -1,7 +1,8 @@
-//! Recording session: takes spectra from a source, writes them to disk and reports status as events.
+//! Recording session: spectra from a source are written to disk on a worker thread and reported
+//! as events.
 //!
-//! The session runs on its own thread. A stop request, the duration limit, the size limit or an error
-//! ends the loop; if at least one spectrum was collected, the observation is saved in every case.
+//! The loop ends on a stop request, the duration limit, the size limit or an error. The observation
+//! is saved whenever at least one spectrum was recorded, whatever the reason for stopping.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,55 +15,55 @@ use serde::Serialize;
 
 use crate::store::{Draft, Store, StoreError, Writer};
 
-/// Largest file that can be uploaded to the server in a single request, bytes. Recording stops before exceeding it.
-/// This is the file limit of the `spectra` bucket defined in the schema (50 MiB).
+/// Maximum size of an uploaded spectrum file in bytes (50 MiB, the `spectra` bucket limit).
+/// Recording stops before this size is exceeded.
 pub const MAX_UPLOAD_BYTES: u64 = 50 * 1024 * 1024;
 
-/// A stop request is answered within this time at the latest.
+/// Polling interval of the stop flag; upper bound on the stop latency.
 const STOP_POLL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Limits {
-    /// How many times faster time runs. 1 is real time; 0 runs without waiting (for tests).
+    /// Time compression factor; 1 is real time, 0 disables waiting (tests).
     pub time_scale: f64,
-    /// Recording ends by itself after this many spectra.
+    /// Number of spectra after which the recording stops.
     pub max_spectra: Option<u64>,
-    /// Recording ends by itself if the file would exceed this size.
+    /// Maximum spectrum file size (bytes); recording stops before it is exceeded.
     pub max_bytes: u64,
 }
 
-/// Status after each new spectrum.
+/// Recording status, published after every spectrum.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Update {
     pub spectrum_count: u64,
-    /// Total integration time, seconds.
+    /// Accumulated integration time (s).
     pub elapsed_s: f64,
     pub bytes_written: u64,
-    /// Expected relative noise in the mean, 1/√(Δν·t).
+    /// Expected relative noise of the mean, 1/√(Δν·t) with t the accumulated integration time.
     pub relative_noise: f64,
-    /// Latest spectrum.
+    /// Most recent spectrum.
     pub last: Vec<f32>,
-    /// Mean so far.
+    /// Mean of all spectra recorded so far.
     pub mean: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StopReason {
-    /// The user stopped it.
+    /// Stop requested by the user.
     Requested,
-    /// The requested duration was reached.
+    /// Planned duration reached.
     DurationReached,
-    /// The file reached the largest uploadable size.
+    /// File size limit `Limits::max_bytes` reached.
     SizeLimit,
-    /// The source failed or produced an invalid spectrum.
+    /// Source failure or invalid spectrum.
     SourceError,
-    /// Writing to disk failed.
+    /// Disk write failure.
     WriteError,
 }
 
-/// Result of the recording. If `meta` is set, the observation was written to the local folder.
+/// Result of a recording; `meta` is present when the observation was saved locally.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outcome {
@@ -74,7 +75,7 @@ pub struct Outcome {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Update(Update),
-    /// Recording finished. Emitted exactly once per session and is the last event.
+    /// End of the recording; emitted exactly once, as the last event of the session.
     Finished(Box<Outcome>),
 }
 
@@ -88,7 +89,8 @@ pub struct Session {
 }
 
 impl Session {
-    /// Opens the observation and starts the recording thread. `draft.format` must be the source's format.
+    /// Opens a new observation and starts the recording thread. `draft.format` must equal the
+    /// format of `source`.
     pub fn start(
         store: &Store,
         source: Box<dyn SpectrumSource>,
@@ -122,28 +124,28 @@ impl Session {
         &self.id
     }
 
-    /// Start time of the observation, RFC 3339 (UTC).
+    /// Start time of the observation (RFC 3339, UTC).
     pub fn started_at(&self) -> &str {
         &self.started_at
     }
 
-    /// Latest published status; `None` if there is no spectrum yet.
+    /// Most recent status; `None` before the first spectrum.
     pub fn latest(&self) -> Option<Update> {
         self.latest.lock().ok().and_then(|guard| guard.clone())
     }
 
-    /// `true` if the recording ended by itself.
+    /// Whether the recording has ended on its own (limit reached or error).
     pub fn is_finished(&self) -> bool {
         self.finished.load(Ordering::SeqCst)
     }
 
-    /// Requests a stop and waits for the recording to close.
+    /// Requests a stop and blocks until the observation is closed.
     pub fn stop(self) -> Outcome {
         self.stop.store(true, Ordering::SeqCst);
         self.wait()
     }
 
-    /// Waits for the recording to end by itself.
+    /// Blocks until the recording ends on its own.
     pub fn wait(self) -> Outcome {
         self.handle.join().unwrap_or_else(|_| Outcome {
             meta: None,
@@ -182,7 +184,7 @@ fn record(
             break;
         }
 
-        // A spectrum is ready when its integration completes: spectrum k at time (k+1)·step.
+        // Spectrum k becomes available at the end of its integration, t = (k + 1)·step.
         if let Some(step) = step {
             let ready_at = began + step.mul_f64((writer.count() + 1) as f64);
             if !sleep_until(ready_at, stop) {
@@ -242,7 +244,7 @@ fn record(
     Outcome { meta, reason, error }
 }
 
-/// Sleeps until `deadline`. Returns early with `false` if a stop is requested.
+/// Sleeps until `deadline`; returns `false` early on a stop request.
 fn sleep_until(deadline: Instant, stop: &AtomicBool) -> bool {
     loop {
         if stop.load(Ordering::SeqCst) {

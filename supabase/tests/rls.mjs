@@ -1,10 +1,11 @@
-// Tests the access rules: with two regular accounts, without using the service_role key.
+// Tests of the row-level security and storage policies, run as two regular accounts without the
+// service_role key.
 //
 //   node --env-file=<URL and anon key> --env-file=<test accounts> --test supabase/tests/rls.mjs
 //
-// Environment variables: SUPABASE_URL, SUPABASE_ANON_KEY and the access codes of two test accounts
-// (RT_TEST_A_CODE, RT_TEST_B_CODE). If RT_TEST_ADMIN_CODE is set, the admin tests run as well.
-// The test deletes the rows and files it adds.
+// Requires SUPABASE_URL, SUPABASE_ANON_KEY and the access codes of two test accounts
+// (RT_TEST_A_CODE, RT_TEST_B_CODE); the admin test runs only if RT_TEST_ADMIN_CODE is set.
+// Rows and files created by the tests are deleted afterwards.
 
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -30,7 +31,7 @@ function newClient() {
   return createClient(URL, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-/** As in the app: with the access code alone. */
+/** Sign-in with the access code alone, as in the app. */
 async function signInWithCode(code) {
   const client = newClient();
   const { data, error } = await client.auth.signInWithPassword(await credentialsFor(code));
@@ -43,7 +44,7 @@ async function signIn(prefix) {
   return { client, id };
 }
 
-/** Little-endian float32 spectrum file: SPECTRA × CHANNELS. */
+/** Synthetic spectrum file, little-endian float32, SPECTRA × CHANNELS values. */
 function spectraBytes(seed) {
   const values = new Float32Array(SPECTRA * CHANNELS);
   for (let i = 0; i < values.length; i += 1) values[i] = 150 + ((i * 7 + seed) % 13);
@@ -108,7 +109,7 @@ before(async () => {
 });
 
 after(async () => {
-  // Leftovers of an interrupted run: A deletes what it added.
+  // Removes what failed tests left behind; everything in `created` belongs to A.
   for (const id of created) {
     await a.client.storage.from(BUCKET).remove([pathOf(a.id, id)]);
     await a.client.from("observations").delete().eq("id", id);
@@ -219,12 +220,13 @@ test("8. the owner changes only the target name and the notes", async () => {
 
 test("9. an inconsistent row is refused", async () => {
   const id = randomUUID();
-  // A row can be inserted only after its file is uploaded; the checks are tested only after that.
+  // The file is uploaded first; without it the insert policy would reject every row before the
+  // check constraints are evaluated.
   created.add(id);
   assert.equal((await upload(a.client, pathOf(a.id, id), bytes)).error, null);
   const bad = [
     ["wrong file size", { spectra_bytes: bytes.length + 4 }, "23514"],
-    // When the path points to someone else's folder there is no file there; the access rule refuses the row.
+    // No file exists at that path, so the insert policy rejects the row (42501, not 23514).
     ["path pointing to someone else's folder", { spectra_path: pathOf(b.id, id) }, "42501"],
     ["invalid azimuth", { azimuth_deg: 360 }, "23514"],
     ["target coordinate in fixed mode", { target_frame: "galactic", target_lon_deg: 80, target_lat_deg: 0 }, "23514"],
@@ -283,7 +285,7 @@ test("13. an observation row cannot be inserted before its file is uploaded", as
 });
 
 test("14. another member cannot claim the id of an observation whose file is uploaded", async () => {
-  // A uploaded the file but has not inserted the row yet (for example the connection dropped). The id belongs to A.
+  // File uploaded by A, row not yet inserted (e.g. interrupted connection); the id belongs to A.
   const id = randomUUID();
   const file = spectraBytes(5);
   created.add(id);
@@ -309,7 +311,7 @@ test("15. a file linked to a record cannot be overwritten; before the record exi
   const file = spectraBytes(6);
   created.add(id);
   assert.equal((await upload(a.client, pathOf(a.id, id), file)).error, null);
-  // Retrying an interrupted upload: while there is no row, the same file can be uploaded again.
+  // Retry of an interrupted upload, permitted while no row exists.
   const again = await upload(a.client, pathOf(a.id, id), file);
   assert.equal(again.error, null, again.error?.message);
   assert.equal((await a.client.from("observations").insert(rowFor(a.id, id, file))).error, null);
@@ -332,7 +334,7 @@ test("16. anonymous sign-in is disabled", async () => {
 
 test("17. sign-in uses the code alone: a different spelling opens the same account, a wrong code is not recognised", async () => {
   const code = env("RT_TEST_A_CODE");
-  // Lower case, without hyphens and with spaces, it is the same code.
+  // Lower case, spaces in place of hyphens; normalizes to the same code.
   const respelled = ` ${normalizeCode(code).toLowerCase().replace(/(.{3})/g, "$1 ")} `;
   const same = await signInWithCode(respelled);
   assert.equal(same.error, null, same.error?.message);

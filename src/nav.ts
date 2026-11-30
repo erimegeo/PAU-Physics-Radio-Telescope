@@ -1,4 +1,4 @@
-/** Navigation between pages: used when one page wants to open another. */
+/** Programmatic navigation from one page to another. */
 
 import { createContext, useContext } from "react";
 

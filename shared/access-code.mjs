@@ -1,34 +1,31 @@
-// Access code: a team member signs in to the app with this code alone; the code determines the account.
+// Supabase Auth credentials derived from a team member's access code.
 //
-// Supabase Auth needs an identity (email) and a password. The code provides both: the password is
-// the code itself, and the email is a non-existent address derived from the code. The derivation is
-// used by the app (sign-in) and by the account scripts (sign-up); it lives in one file so the two
-// never diverge.
+// Supabase Auth requires an email and a password, whereas members sign in with a single code. The
+// password is the normalized code; the email is the non-routable address <h>@DOMAIN, where h is
+// PBKDF2-HMAC-SHA256(code, SALT, 600 000 iterations) truncated to 128 bits, in hex (RFC 8018). The
+// app (sign-in) and the account scripts (sign-up) share this module, so the two derivations agree.
 //
-// The derivation is a slow function (PBKDF2-SHA256, 600 000 iterations) so that, if the address
-// list ever leaks, finding the codes by trial is expensive. This only slows an attacker down; it
-// does not protect a short or guessable code.
+// The iteration count makes an exhaustive search over codes expensive should the address list leak.
+// It slows an attacker down but gives no protection to a short or guessable code.
 //
-// How strong a code must be is the team's decision: the system is a shared logbook for a small
-// group and holds no secret data, so at least 8 characters was judged enough. The scripts still
-// generate long random codes by default.
+// The minimum length of 8 characters is a team decision: the database is a shared logbook of a
+// small group and holds no confidential data. The scripts generate 60-bit random codes by default.
 
-/** Minimum code length (spaces and hyphens do not count). */
+/** Minimum code length [characters], counted after normalization (spaces and hyphens excluded). */
 export const MIN_CODE_LENGTH = 8;
 
-/** Supabase Auth rejects passwords longer than 72 bytes; leave room for multi-byte characters. */
+/** Maximum code length [characters]. Supabase Auth rejects passwords over 72 bytes; the margin is for multi-byte characters. */
 const MAX_CODE_LENGTH = 64;
 
-// SALT and DOMAIN are frozen: they derive the sign-in identity of accounts that already exist.
-// Changing either value would lock every existing account out.
+// SALT and DOMAIN are frozen. The sign-in email of every existing account is derived from them, and
+// a change to either value would lock all existing accounts out.
 const SALT = "radyoteleskop/giris-kodu/v1";
 const ITERATIONS = 600_000;
 const DOMAIN = "giris.radyoteleskop.invalid";
 
 /**
- * Removes spelling differences from a code: spaces and hyphens are dropped, letters are upper-cased,
- * and different Unicode spellings of the same character are unified. "k7wm-3rxp" and "K7WM 3RXP"
- * are the same code.
+ * Canonical form of a code: NFKC normalization, whitespace and hyphens removed, upper case.
+ * "k7wm-3rxp" and "K7WM 3RXP" give the same code.
  *
  * @param {string} text
  * @returns {string}
@@ -51,7 +48,8 @@ export function codeProblem(text) {
 }
 
 /**
- * The Supabase Auth credentials for a code.
+ * Supabase Auth credentials (derived email and password) for a code. Throws if `codeProblem`
+ * rejects the code.
  *
  * @param {string} text
  * @returns {Promise<{ email: string, password: string }>}

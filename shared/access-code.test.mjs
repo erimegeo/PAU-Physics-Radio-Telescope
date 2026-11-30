@@ -10,7 +10,7 @@ describe("normalizeCode", () => {
   });
 
   it("unifies different spellings that look the same", () => {
-    // Full-width digits and combining characters reduce to a single form.
+    // NFKC maps full-width digits and combining sequences to one canonical form.
     expect(normalizeCode("１２３４abcd")).toBe("1234ABCD");
     expect(normalizeCode("cafe\u0301-code")).toBe(normalizeCode("caf\u00e9-code"));
   });
@@ -48,7 +48,7 @@ describe("credentialsFor", () => {
   });
 
   it("derives with PBKDF2-SHA256, 600 000 iterations and the fixed salt (matches an independent computation)", async () => {
-    // Salt and domain are frozen for compatibility with existing accounts.
+    // Reference value from node:crypto; salt and domain are the frozen values of existing accounts.
     const expected = pbkdf2Sync("K7WM3RXP9TQD", "radyoteleskop/giris-kodu/v1", 600_000, 16, "sha256").toString("hex");
     expect((await credentialsFor("K7WM-3RXP-9TQD")).email).toBe(`${expected}@giris.radyoteleskop.invalid`);
   });

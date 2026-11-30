@@ -1,12 +1,12 @@
-//! Synthetic spectrum source: for exercising the whole flow without hardware.
+//! Synthetic spectrum source used in place of an SDR.
 //!
-//! Model (channel k, frequency ν_k, in-band position x_k ∈ [−1, 1)):
+//! Model for channel k at frequency ν_k and normalized band position x_k ∈ [−1, 1):
 //!
-//! `P_k = G(x_k) · (Tsys + Σ A_i·exp(−4·ln2·(ν_k − ν_HI − δ_i)² / FWHM_i²)) · (1 + n_k/√(Δν·t))`
+//! `P_k = G(x_k) · (T_sys + Σ A_i·exp(−4·ln2·(ν_k − ν_HI − δ_i)² / FWHM_i²)) · (1 + n_k/√(Δν·t))`
 //!
-//! `n_k` is standard normal; the noise term is the radiometer equation (S21).
-//! `G` is the bandpass shape and is not corrected, so the values are in "raw" units.
-//! The generated data is representative, not a measurement.
+//! Each HI component i is a Gaussian of peak A_i, offset δ_i and width FWHM_i; n_k ~ N(0, 1).
+//! The noise term is the radiometer equation (S21). The bandpass G is not removed, so the
+//! output is in raw units. The spectra are representative, not a measurement.
 
 use serde::{Deserialize, Serialize};
 
@@ -14,21 +14,21 @@ use crate::constants::HI_REST_HZ;
 use crate::spectrum::{SourceKind, SpectrumFormat, SpectrumSource, Unit};
 use crate::validation::FieldError;
 
-/// Below this value of `Δν·t` the noise is not well represented by a Gaussian distribution.
+/// Lower limit on Δν·t; below it the radiometer noise is not well approximated as Gaussian.
 const MIN_TIME_BANDWIDTH: f64 = 100.0;
 
-/// Maximum number of Gaussian components that can be defined.
+/// Maximum number of Gaussian HI components.
 pub const MAX_COMPONENTS: usize = 8;
 
-/// A single Gaussian-shaped HI component.
+/// Gaussian HI emission component.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HiComponent {
-    /// Peak temperature, kelvin.
+    /// Peak antenna temperature A (K).
     pub amplitude_k: f64,
-    /// Offset from the rest frequency, Hz. A positive value is a higher frequency (approaching gas).
+    /// Offset from the HI rest frequency δ (Hz); positive values are blueshifted (approaching gas).
     pub offset_hz: f64,
-    /// Full width at half maximum, Hz.
+    /// Full width at half maximum (Hz).
     pub fwhm_hz: f64,
 }
 
@@ -38,12 +38,12 @@ pub struct SyntheticParams {
     pub center_frequency_hz: f64,
     pub sample_rate_hz: f64,
     pub channels: u32,
-    /// Integration time per spectrum, seconds.
+    /// Integration time per spectrum t (s).
     pub integration_s: f64,
-    /// System noise temperature, kelvin.
+    /// System temperature T_sys (K).
     pub system_temperature_k: f64,
     pub components: Vec<HiComponent>,
-    /// Seed of the random number generator. The same seed produces the same spectra.
+    /// PRNG seed; equal seeds give identical spectra.
     pub seed: u32,
 }
 
@@ -65,7 +65,7 @@ impl Default for SyntheticParams {
 }
 
 impl SyntheticParams {
-    /// Returns one error per invalid field; field names start with `synthetic.`.
+    /// One error per invalid field, keyed `synthetic.<field>`.
     pub fn validate(&self) -> Vec<FieldError> {
         let mut errors = Vec::new();
 
@@ -122,14 +122,14 @@ impl SyntheticParams {
     }
 }
 
-/// Bandpass shape of the receiver. `x` is the position within the band: −1 lower edge, 0 center, 1 upper edge.
-/// Slightly tilted and rippled in the middle, falls off quickly at the edges.
+/// Model receiver bandpass G(x); x = −1, 0, 1 at the lower edge, center and upper edge of the band.
+/// Small linear tilt and cosine ripple, with a steep roll-off reaching half power at |x| = 0.9.
 pub fn bandpass(x: f64) -> f64 {
     let ripple = 1.0 + 0.06 * x + 0.03 * (3.0 * std::f64::consts::PI * x).cos();
     ripple / (1.0 + (x.abs() / 0.9).powi(12))
 }
 
-/// xoshiro256++ generator (Blackman and Vigna, https://prng.di.unimi.it/). The seed is spread with splitmix64.
+/// xoshiro256++ generator (Blackman and Vigna 2021, https://prng.di.unimi.it/), seeded through splitmix64.
 #[derive(Debug, Clone)]
 struct Rng {
     state: [u64; 4],
@@ -162,12 +162,12 @@ impl Rng {
         result
     }
 
-    /// Uniformly distributed number in (0, 1]; zero is never produced.
+    /// Uniform deviate in the open interval (0, 1); zero is excluded so that ln u is finite.
     fn uniform(&mut self) -> f64 {
         ((self.next_u64() >> 11) as f64 + 0.5) / (1u64 << 53) as f64
     }
 
-    /// Standard normal number (Box-Muller).
+    /// Standard normal deviate (Box-Muller); the second value of each pair is kept for the next call.
     fn normal(&mut self) -> f64 {
         if let Some(value) = self.spare.take() {
             return value;
@@ -219,12 +219,12 @@ impl SyntheticSource {
         &self.params
     }
 
-    /// Noise-free spectrum: bandpass shape × (system temperature + sky temperature).
+    /// Noise-free model spectrum G(x_k)·(T_sys + T_HI(ν_k)).
     pub fn expected(&self) -> &[f64] {
         &self.expected
     }
 
-    /// Total temperature of the HI components at the given frequency, kelvin (excluding system temperature).
+    /// Summed HI line temperature T_HI at the given frequency (K), excluding T_sys.
     pub fn sky_temperature_k(&self, frequency_hz: f64) -> f64 {
         sky_temperature(&self.params.components, frequency_hz)
     }

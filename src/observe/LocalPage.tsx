@@ -23,7 +23,7 @@ import { appUploadDeps, sendObservation } from "./upload";
 
 type Note = { kind: "ok" | "error"; text: string };
 
-/** False in a local-only build: there is nothing to upload to. */
+/** False in a local-only build, which has no upload target. */
 const remote = supabase !== null;
 
 function Badges({ observation }: { observation: LocalObservation }) {
@@ -56,7 +56,7 @@ export function LocalPage() {
     }
   }, []);
 
-  // The list is reloaded after every finished recording.
+  // Reload the list after each completed recording.
   useEffect(() => {
     if (!insideTauri()) {
       setFailure("This page runs inside the desktop app. Start it with `pnpm app:dev`.");
@@ -66,7 +66,7 @@ export function LocalPage() {
     void reload();
   }, [reload, recorder.finishedCount]);
 
-  // If an observation marked as uploaded was deleted on the server, the local mark is cleared.
+  // Upload marks of observations deleted from the server are cleared.
   const signedIn = auth.status === "signedIn";
   useEffect(() => {
     if (!signedIn || !supabase || !list) return;
@@ -82,7 +82,7 @@ export function LocalPage() {
         await Promise.all(missing.map((id) => observeClearUploaded(id)));
         if (!cancelled) await reload();
       } catch {
-        // If the server cannot be reached, the marks stay as they are.
+        // Marks are left unchanged when the server is unreachable.
       }
     })();
     return () => {

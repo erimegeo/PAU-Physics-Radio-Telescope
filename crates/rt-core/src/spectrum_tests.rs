@@ -54,7 +54,7 @@ fn preview_block_averages() {
 
     let odd = preview(&ramp[..257], 256);
     assert_eq!(odd.len(), 129);
-    assert_eq!(odd[128], 256.0); // the last block holds a single value
+    assert_eq!(odd[128], 256.0); // last block has one element
 
     assert!(preview(&[], 256).is_empty());
 }

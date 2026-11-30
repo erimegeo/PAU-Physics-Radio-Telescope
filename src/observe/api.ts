@@ -1,6 +1,6 @@
 /**
- * TypeScript counterparts of the observation commands (`src-tauri/src/observe.rs`).
- * Command names and bodies are tested on both sides against the `src-tauri/tests/fixtures/ipc.json` contract.
+ * Bindings for the observation commands (`src-tauri/src/observe.rs`). Command names and request
+ * bodies are checked on both sides against the contract `src-tauri/tests/fixtures/ipc.json`.
  */
 
 import { invoke } from "@tauri-apps/api/core";
@@ -22,9 +22,9 @@ export type Settings = { site: Site; hardware: Hardware; deviceName: string };
 export type StartRequest = {
   setup: ObservationSetup;
   synthetic: SyntheticParams;
-  /** How many times faster than real time to run; 1 is real time. */
+  /** Speed relative to real time (1 = real time). */
   timeScale: number;
-  /** Planned total integration time, seconds; `null` runs until stopped. */
+  /** Planned total integration time [s]; `null` runs until stopped. */
   maxDurationS: number | null;
 };
 
@@ -50,7 +50,7 @@ export type Update = {
 
 export type StopReason = "requested" | "durationReached" | "sizeLimit" | "sourceError" | "writeError";
 
-/** Result of a recording. If `meta` is set, the observation has been written to the local folder. */
+/** Outcome of a recording. If `meta` is set, the observation was written to the local folder. */
 export type Outcome = { meta: ObservationMeta | null; reason: StopReason; error: string | null };
 
 export type Status = {
@@ -61,7 +61,7 @@ export type Status = {
 export type LocalObservation = { meta: ObservationMeta; sync: SyncState | null; sizeBytes: number };
 export type LocalList = { observations: LocalObservation[]; unreadable: string[] };
 
-/** Result of commands that can return field errors. Other errors are thrown as strings. */
+/** Result of a command that may report field errors; other errors are thrown as strings. */
 export type CommandResult<T> = { ok: true; value: T } | { ok: false; errors: FieldError[] };
 
 export const UPDATE_EVENT = "observe-update";
@@ -104,7 +104,7 @@ export function observeListLocal(): Promise<LocalList> {
   return invoke<LocalList>("observe_list_local");
 }
 
-/** Bytes of the spectrum file. The Rust side checks the size and digest against the metadata. */
+/** Raw spectrum file. Size and digest are verified against the metadata on the Rust side. */
 export function observeReadSpectra(id: string): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("observe_read_spectra", { id });
 }

@@ -18,7 +18,7 @@ export const INPUT_FIELDS: InputField[] = [
   { key: "apertureEfficiency", label: "Aperture efficiency (η)", hint: "Affects only the gain" },
 ];
 
-/** S28: sourced, Ruze 1966. C: computed in this project. */
+/** Source tag: S28, Ruze (1966); C, computed in this project. */
 export type SourceTag = "C" | "S28";
 
 export type OutputRow = {

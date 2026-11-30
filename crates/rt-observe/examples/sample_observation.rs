@@ -1,8 +1,8 @@
-//! Records short observations with the synthetic source into the given folder and prints their IDs, one per line.
+//! Writes short synthetic observations to a folder and prints their IDs, one per line.
 //!
 //!   cargo run -q -p rt-observe --example sample_observation -- <folder> [observation count] [spectrum count]
 //!
-//! The end-to-end tests (`tests/integration`) use this to work with files the app actually produces.
+//! Used by the end-to-end tests (`tests/integration`) to obtain files in the format the app writes.
 
 use rt_core::observation::ObservationSetup;
 use rt_core::spectrum::SpectrumSource;
@@ -30,7 +30,7 @@ fn main() {
         let outcome =
             Session::start(&store, Box::new(source), draft, limits, |_| {}).expect("recording did not start").wait();
         println!("{}", outcome.meta.expect("observation was not saved").id);
-        // Keep the start times of the observations distinct.
+        // Distinct start times at millisecond resolution.
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }

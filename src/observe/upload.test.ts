@@ -18,7 +18,7 @@ async function metaFor(bytes: ArrayBuffer): Promise<ObservationMeta> {
 
 type Server = { rows: Map<string, { createdBy: string; sha256: string }>; files: Map<string, ArrayBuffer> };
 
-/** Dependencies that imitate the server and the local folder; they record the calls in order. */
+/** Fake server and local folder; calls are logged in order. */
 function fakes(bytes: ArrayBuffer, server: Server = { rows: new Map(), files: new Map() }) {
   const calls: string[] = [];
   const marked: { id: string; sync: SyncState }[] = [];
@@ -71,7 +71,7 @@ describe("sendObservation", () => {
     const server: Server = { rows: new Map([[meta.id, { createdBy: OTHER, sha256: meta.spectraSha256 }]]), files: new Map() };
     const { deps, calls, marked } = fakes(bytes, server);
 
-    // Another user on the same computer pressed "Upload": no file goes into their own folder.
+    // Observation already uploaded by another member from the same computer: no file is written to this member's folder.
     expect(await sendObservation(deps, meta, USER, NOW)).toEqual({ ok: true, already: true });
     expect(calls).toEqual(["fetch", "mark"]);
     expect(server.files.size).toBe(0);
@@ -90,7 +90,7 @@ describe("sendObservation", () => {
   });
 
   it("counts as uploaded if the insert conflicts and the row is the user's own", async () => {
-    // The row may have been inserted on an earlier attempt whose response never arrived.
+    // Row inserted by an earlier attempt whose response was lost.
     const bytes = fileBytes();
     const meta = await metaFor(bytes);
     const { deps, calls, marked, server } = fakes(bytes);
@@ -107,8 +107,8 @@ describe("sendObservation", () => {
   });
 
   it("fails if the insert conflicts and the row belongs to someone else; keeps the file, writes no marker", async () => {
-    // We uploaded the file but another member's row turned up with the same id: this is not an expected
-    // situation. The uploaded file stays in place and the observation is not counted as "uploaded".
+    // Insert conflict with a row owned by another member after this member uploaded the file
+    // (inconsistent state). The file is left in place and no upload mark is written.
     const bytes = fileBytes();
     const meta = await metaFor(bytes);
     const { deps, calls, marked, server } = fakes(bytes);

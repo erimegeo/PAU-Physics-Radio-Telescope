@@ -1,11 +1,11 @@
-//! Tauri shell: exposes the `rt-core` computations and the `rt-observe` recording logic to the UI as commands.
+//! Tauri layer: the `rt-core` computations and `rt-observe` recording exposed to the UI as commands.
 
 mod commands;
 pub mod observe;
 
 use tauri::{Manager, Runtime, WindowEvent};
 
-/// Registers all commands. The contract test uses the same list with the mock runtime.
+/// Registers all IPC commands. Shared with the contract test, which runs on the mock runtime.
 pub fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder.invoke_handler(tauri::generate_handler![
         commands::dish_defaults,
@@ -25,7 +25,8 @@ pub fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
     ])
 }
 
-/// The computer's name; it becomes the default device name in observation records.
+/// Host name without the `.local` suffix, truncated to `MAX_DEVICE_NAME` characters; default
+/// device name of new observations.
 fn device_name() -> String {
     let host = gethostname::gethostname().to_string_lossy().into_owned();
     let short = host.strip_suffix(".local").unwrap_or(&host);
@@ -43,7 +44,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // When the window closes, a running recording is shut down cleanly; collected data stays local.
+            // A recording in progress is stopped and saved locally when the window closes.
             if let WindowEvent::CloseRequested { .. } = event
                 && let Some(state) = window.try_state::<observe::ObserveState>()
             {

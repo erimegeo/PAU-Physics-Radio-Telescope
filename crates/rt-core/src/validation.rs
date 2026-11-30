@@ -1,14 +1,14 @@
-//! Shared type for input validation.
+//! Field-level validation error shared by the input types.
 
 use serde::{Deserialize, Serialize};
 
-/// An invalid input field and the description to show the user.
+/// Invalid input field with a message for display.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldError {
-    /// JSON key of the invalid field, for example `fOverD` or `site.latitudeDeg`.
+    /// JSON path of the field, e.g. `fOverD` or `site.latitudeDeg`.
     pub field: String,
-    /// Description to show the user.
+    /// Message for display.
     pub message: String,
 }
 

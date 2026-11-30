@@ -1,16 +1,16 @@
-/** Detail of the selected observation: plot, metadata and the page's actions. Shared by the local and shared lists. */
+/** Detail view of one observation (plot, metadata, page actions), used by both the local and the shared list. */
 
 import type { ReactNode } from "react";
 import { formatBytes, formatDateTime, formatDuration, formatNumber } from "../lib/format";
 import type { ObservationSummary } from "../lib/observation";
 import { SpectrumPlot } from "./SpectrumPlot";
 
-/** Loading state of the full-resolution spectrum. The preview is drawn until it arrives. */
+/** Loading state of the full-resolution spectrum; the preview is drawn until it arrives. */
 export type SpectraState =
   | { status: "idle" }
   | { status: "loading" }
   | { status: "ready"; mean: Float32Array }
-  /** Not downloaded automatically because the file is large. */
+  /** File above the automatic download limit; fetched on request. */
   | { status: "deferred" }
   | { status: "error"; message: string };
 
@@ -19,10 +19,10 @@ type Fact = { label: string; value: ReactNode };
 type Props = {
   summary: ObservationSummary;
   spectra: SpectraState;
-  /** Downloads the file in the `deferred` state. */
+  /** Fetches the file in the `deferred` state. */
   onLoad?: () => void;
   badges?: ReactNode;
-  /** Extra rows specific to the page (uploader, upload time and so on). */
+  /** Page-specific metadata rows (uploader, upload time). */
   facts?: Fact[];
   children?: ReactNode;
 };

@@ -1,6 +1,7 @@
-// The "definition of done" criteria for sending and shared records, run with the app's own code:
-// Rust produces the observations (rt-observe), the UI modules do the upload and records work.
-// The only difference is that the file is read straight from disk instead of through a Tauri command.
+// Integration test of observation upload and the shared records against a real Supabase instance.
+// Observations are produced by the Rust crate rt-observe and uploaded with the front-end modules;
+// the only departure from the app is that spectrum files are read from disk rather than through a
+// Tauri command.
 
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -36,7 +37,7 @@ function newClient(url = env("SUPABASE_URL")): SupabaseClient {
 
 async function signIn(prefix: "A" | "B") {
   const client = newClient();
-  // As in the app: with the access code alone.
+  // Access code alone, as in the app.
   const { data, error } = await client.auth.signInWithPassword(await credentialsFor(env(`RT_TEST_${prefix}_CODE`)));
   if (error) throw error;
   return { client, id: data.user.id };
@@ -46,7 +47,7 @@ let dir: string;
 let metas: ObservationMeta[];
 let a: { client: SupabaseClient; id: string };
 let b: { client: SupabaseClient; id: string };
-/** Profile name of account A; differs between Supabase projects. */
+/** Profile name of account A; project-dependent. */
 let nameOfA: string;
 const marks = new Map<string, SyncState>();
 
@@ -55,7 +56,7 @@ function readBytes(id: string): ArrayBuffer {
   return file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
 }
 
-/** The same dependencies as in the app; only the local file and the upload mark come from disk and memory. */
+/** Upload dependencies of the app, except that the spectrum file is read from disk and the upload mark is kept in memory. */
 function deps(client: SupabaseClient) {
   return uploadDeps(client, {
     readSpectra: async (id) => readBytes(id),
@@ -66,7 +67,7 @@ function deps(client: SupabaseClient) {
 }
 
 async function find(client: SupabaseClient, id: string): Promise<RemoteObservation | undefined> {
-  // Other records may exist; search page by page.
+  // The table may hold other records; searched page by page, at most 20 pages of 50.
   let page = await listObservations(client, { limit: 50 });
   for (let guard = 0; guard < 20 && page.length > 0; guard += 1) {
     const hit = page.find((item) => item.summary.id === id);
@@ -100,7 +101,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  // Leftovers of an interrupted run.
+  // Removes what failed tests left behind.
   for (const meta of metas ?? []) {
     await a.client.storage.from(SPECTRA_BUCKET).remove([spectraPath(a.id, meta.id)]);
     await a.client.from("observations").delete().eq("id", meta.id);
@@ -160,17 +161,17 @@ describe("upload and shared records flow", () => {
     const meta = metas[1];
     const unreachable = newClient("http://127.0.0.1:9");
     const result = await sendObservation(deps(unreachable), meta, a.id, new Date());
-    // The app's message for a network failure, whatever its wording.
+    // Compared with the app's own network-error message, independent of its wording.
     expect(result).toEqual({ ok: false, message: describeError(new TypeError("Failed to fetch")) });
     expect(marks.has(meta.id)).toBe(false);
 
-    // Once the connection is back, the same observation is sent.
+    // With the connection restored, the same observation uploads.
     expect(await sendObservation(deps(a.client), meta, a.id, new Date())).toEqual({ ok: true, already: false });
     expect(marks.get(meta.id)?.ownerId).toBe(a.id);
   });
 
   it("another member cannot claim an observation whose file is uploaded but whose row is not inserted", async () => {
-    // A's upload was interrupted after the file.
+    // A's upload interrupted after the file, before the row.
     const meta = metas[2];
     await deps(a.client).uploadFile(spectraPath(a.id, meta.id), readBytes(meta.id));
     marks.delete(meta.id);
@@ -181,7 +182,7 @@ describe("upload and shared records flow", () => {
     expect(await filesIn(b.client, `${b.id}/${meta.id}`)).toEqual([]);
     expect(await existingIds(b.client, [meta.id])).toEqual(new Set());
 
-    // A completes the upload; the record belongs to A.
+    // A completes the upload and owns the record.
     expect(await sendObservation(deps(a.client), meta, a.id, new Date())).toEqual({ ok: true, already: false });
     const { data } = await b.client.from("observations").select("created_by").eq("id", meta.id);
     expect(data).toEqual([{ created_by: a.id }]);
@@ -205,7 +206,7 @@ describe("upload and shared records flow", () => {
       page = await listObservations(b.client, { before: cursorOf(page[page.length - 1]), limit: 2 });
     }
     expect(new Set(seen).size).toBe(seen.length);
-    // All three observations appear; the one that started last comes first.
+    // All three observations appear, in descending order of start time.
     expect(seen.filter((id) => ours.has(id))).toEqual([metas[2].id, metas[1].id, metas[0].id]);
     expect(await existingIds(b.client, [...ours, "00000000-0000-4000-8000-000000000000"])).toEqual(ours);
   });

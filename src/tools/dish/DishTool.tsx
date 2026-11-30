@@ -24,7 +24,7 @@ function toTexts(input: DishInput): Texts {
   return texts;
 }
 
-/** Converts the form text to numbers; produces a message for every field that cannot be read. */
+/** Parses the form; every field that cannot be read gets an error message. */
 function parseTexts(texts: Texts): { input: DishInput | null; errors: Messages } {
   const input = {} as DishInput;
   const errors: Messages = {};

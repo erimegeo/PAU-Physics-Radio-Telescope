@@ -1,4 +1,4 @@
-// Pure parts of the account scripts: reading the team list, generating access codes, writing the codes file.
+// Side-effect-free helpers of create-accounts.mjs and reset-code.mjs.
 
 import { randomInt as cryptoRandomInt } from "node:crypto";
 import { codeProblem, normalizeCode } from "../../../shared/access-code.mjs";
@@ -12,25 +12,25 @@ const ROLES = new Map([
 ]);
 const HEADER_HELP = "the header row must be 'name;role' (optional third column: 'code').";
 
-/** For comparing header fields and roles: ignores surrounding spaces and letter case. */
+/** Case- and whitespace-insensitive key for header fields and role names. */
 function foldKeyword(text) {
   return text.trim().toLowerCase();
 }
 
 /**
- * For telling whether two names refer to the same person: "ADA  LOVELACE" and "Ada Lovelace" are
- * the same. Uses Turkish case rules (I/ı, İ/i) so names of existing accounts keep matching.
+ * Comparison key for personal names; "ADA  LOVELACE" and "Ada Lovelace" give the same key.
+ * Lower-casing follows the Turkish locale (I to ı, İ to i), under which the names of existing
+ * accounts were compared; another locale would stop them from matching.
  */
 export function foldName(name) {
   return name.trim().replace(/\s+/g, " ").toLocaleLowerCase("tr");
 }
 
 /**
- * Reads the team list. Format: header row `name;role`, separator `;` or `,`.
- * The role is `member` or `admin`; an empty role counts as `member`.
- * Optional third column `code`: if empty, the script generates a random code.
- * If any row has a problem, `accounts` is empty: either all accounts are created or none.
- * Error messages never contain an access code.
+ * Parses the team list. Header row `name;role` with an optional third column `code`; the separator
+ * is `;` or `,`. Role is `member` or `admin`, an empty role meaning `member`; an empty code is later
+ * replaced by a generated one. A single invalid row leaves `accounts` empty, so a list is applied
+ * entirely or not at all. Error messages never contain an access code.
  *
  * @param {string} text
  * @returns {{ accounts: { fullName: string, role: "member" | "admin", code: string | null }[], errors: string[] }}
@@ -89,17 +89,17 @@ export function parseTeamList(text) {
   return errors.length > 0 ? { accounts: [], errors } : { accounts, errors };
 }
 
-// No characters that are easy to confuse: 0 and O, 1 and I. 32 symbols, 5 bits per character.
+// 32 symbols, 5 bits each; 0, O, 1 and I are omitted as easily confused.
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_GROUPS = 3;
 const CODE_GROUP_LENGTH = 4;
 
 /**
- * Random access code: three groups of four characters (e.g. K7WM-3RXP-9TQD), 60 bits.
- * Hyphens, spaces and letter case do not matter at sign-in.
- * The default source is the operating system's cryptographic generator.
+ * Random access code of three four-character groups, e.g. K7WM-3RXP-9TQD; entropy 12 × 5 = 60 bits.
+ * Hyphens, spaces and case are ignored at sign-in. The default source is the operating system's
+ * cryptographic generator.
  *
- * @param {(max: number) => number} [randomInt] Returns an integer from 0 up to max (exclusive).
+ * @param {(max: number) => number} [randomInt] Integer in [0, max).
  */
 export function generateCode(randomInt = cryptoRandomInt) {
   const groups = [];
@@ -116,7 +116,8 @@ function csvField(value) {
 }
 
 /**
- * The file of generated access codes. It is never committed; each code is passed to its owner separately.
+ * Contents of the generated-codes file (`;`-separated). The file is not committed; each code is
+ * handed to its owner separately.
  *
  * @param {{ fullName: string, role: "member" | "admin", code: string }[]} rows
  */
@@ -125,7 +126,7 @@ export function toCodeCsv(rows) {
   return `${["name;role;code", ...lines].join("\n")}\n`;
 }
 
-/** Timestamp used in file names: 20261128-004512. */
+/** Local time as YYYYMMDD-HHMMSS for file names, e.g. 20261128-004512. */
 export function timestamp(date) {
   const pad = (value) => String(value).padStart(2, "0");
   return (

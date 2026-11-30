@@ -1,6 +1,6 @@
-/* Layout: a sidebar panel and a main panel on a dark window background, separated by a gap.
-   Nothing has a border: areas are told apart by surface tone, spacing and rounded corners.
-   One accent colour (amber) marks the primary action, the current page and the measured series. */
+/* Layout: sidebar and main panel on a dark window background, separated by a gap. No borders;
+   regions are distinguished by surface tone, spacing and corner radius. A single accent colour
+   (amber) marks the primary action, the current page and the measured series. */
 :root {
   --bg: #0e1012;
   --panel: #16191c;
@@ -252,7 +252,7 @@ summary:focus-visible,
   color: var(--muted);
 }
 
-/* Shown instead of the account button when the build has no remote database. */
+/* Replaces the account button in a local-only build. */
 .storage-note {
   margin-top: auto;
   display: grid;
@@ -422,7 +422,7 @@ textarea::placeholder {
   color: var(--warn);
 }
 
-/* Buttons: pills. The primary action is filled with the accent colour. */
+/* Buttons are pill-shaped; the primary action is filled with the accent colour. */
 .btn {
   justify-self: start;
   padding: 9px 18px;
@@ -586,7 +586,7 @@ textarea::placeholder {
   fill: var(--muted);
 }
 
-/* Results: each value is a small tile. */
+/* Results, one tile per value. */
 .groups {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
@@ -680,7 +680,7 @@ textarea::placeholder {
   margin-left: 12px;
 }
 
-/* Tables: no rules; rows highlight on hover. */
+/* Tables without rules; rows are highlighted on hover. */
 .table-head {
   display: flex;
   flex-wrap: wrap;

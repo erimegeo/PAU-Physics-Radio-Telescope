@@ -1,6 +1,6 @@
 /**
- * Observation types. Field names match `rt-core::observation` exactly (`meta.json`);
- * `ObservationRow` holds the columns of the `observations` table on the server.
+ * Observation types. Field names are identical to `rt-core::observation` (`meta.json`);
+ * `ObservationRow` mirrors the columns of the `observations` table on the server.
  */
 
 export type Unit = "raw" | "kelvin";
@@ -63,7 +63,7 @@ export type ObservationMeta = {
   interrupted: boolean;
 };
 
-/** Local marker showing that the observation has been uploaded (`sync.json`). */
+/** Local upload mark (`sync.json`). */
 export type SyncState = { uploadedAt: string; ownerId: string };
 
 /** Row inserted into the `observations` table. `created_at` is set by the server. */
@@ -101,7 +101,7 @@ export type ObservationRow = {
   preview: number[];
 };
 
-/** Common summary shown on screen for both local and server observations. */
+/** Display summary common to local and shared observations. */
 export type ObservationSummary = {
   id: string;
   startedAt: string;
@@ -125,10 +125,10 @@ export type ObservationSummary = {
 export const SPECTRA_FILE = "spectra.f32le";
 export const SPECTRA_BUCKET = "spectra";
 
-/** Largest file that can be uploaded to the server, in bytes: the limit of the `spectra` bucket set in the schema (50 MiB). */
+/** Maximum size of an uploaded spectrum file [bytes] (50 MiB, the `spectra` bucket limit in the schema). */
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
-/** Path of the spectrum file in the bucket. Same rule as the check on the server. */
+/** Object path of the spectrum file in the bucket; must agree with the path rule enforced by the server. */
 export function spectraPath(userId: string, observationId: string): string {
   return `${userId}/${observationId}/${SPECTRA_FILE}`;
 }
@@ -196,7 +196,7 @@ export function summaryFromMeta(meta: ObservationMeta): ObservationSummary {
   };
 }
 
-/** The server sends NaN and infinity inside `real[]` as text; only finite numbers go into the plot. */
+/** NaN and ±Infinity arrive from `real[]` columns as strings; only finite values reach the plot. */
 function cleanPreview(values: unknown): number[] {
   if (!Array.isArray(values)) return [];
   const numbers: number[] = [];

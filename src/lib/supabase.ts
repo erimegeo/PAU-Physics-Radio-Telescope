@@ -1,6 +1,6 @@
 /**
- * Client for the shared database. All traffic with Supabase goes from the interface through this client.
- * The URL and the `anon` key are read from environment variables at build time (`.env.example`).
+ * Supabase client for the shared database; all remote traffic from the interface passes through it.
+ * URL and `anon` key are taken from environment variables at build time (`.env.example`).
  */
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -8,7 +8,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 const url = import.meta.env.VITE_SUPABASE_URL?.trim();
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
 
-/** `null` if the configuration is missing: sign-in, upload and shared records stay disabled. */
+/** `null` without configuration; sign-in, upload and shared records are then disabled. */
 export const supabase: SupabaseClient | null =
   url && anonKey
     ? createClient(url, anonKey, {
@@ -16,5 +16,5 @@ export const supabase: SupabaseClient | null =
       })
     : null;
 
-/** Server host, for display to the user. */
+/** Server host name, for display. */
 export const serverHost: string | null = url ? new URL(url).host : null;

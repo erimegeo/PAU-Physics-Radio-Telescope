@@ -1,10 +1,7 @@
 /**
- * Flow for uploading a local observation to the server.
- *
- * The flow takes its dependencies from outside, so the same code is tested both with fake
- * dependencies and with the real Supabase client. Rules:
- *   * However many times the same observation is uploaded, the server ends up with one row and one file.
- *   * If any step fails, the local "uploaded" marker is not written.
+ * Upload of a local observation to the shared database. Idempotent: repeated uploads of the same
+ * observation leave one row and one file. The local "uploaded" mark is written only after every
+ * step has succeeded. Dependencies are injected for testing.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -27,7 +24,7 @@ export type UploadDeps = {
   /** Owner and file digest of the row on the server; `null` if there is no row. */
   fetchRow(id: string): Promise<{ createdBy: string; sha256: string } | null>;
   uploadFile(path: string, bytes: ArrayBuffer): Promise<void>;
-  /** `conflict`: a row with the same id already exists. */
+  /** `conflict` is set if a row with the same id already exists. */
   insertRow(row: ObservationRow): Promise<{ conflict: boolean }>;
   markUploaded(id: string, sync: SyncState): Promise<void>;
 };
@@ -63,9 +60,9 @@ export async function sendObservation(
   }
 
   try {
-    // Check the server first: if the observation is already there, the file is not uploaded again. The row
-    // may belong to another member (someone using the same computer uploaded it earlier); the server lets
-    // only the member who first uploaded the file for an id insert the row for that id.
+    // An existing row means the file is already on the server and is not uploaded again. The row may
+    // belong to another member who uploaded from the same computer; the server permits only the member
+    // who first uploaded the file for an id to insert the row for that id.
     const existing = await deps.fetchRow(meta.id);
     if (existing) {
       if (existing.sha256 !== meta.spectraSha256) return { ok: false, message: DIFFERENT_ON_SERVER };
@@ -78,7 +75,7 @@ export async function sendObservation(
       return { ok: false, message: "The local file does not match its metadata; the observation was not uploaded." };
     }
 
-    // The file is uploaded with overwrite, so retrying an interrupted upload causes no problem.
+    // Uploaded with overwrite, so an interrupted upload can be retried.
     try {
       await deps.uploadFile(spectraPath(userId, meta.id), bytes);
     } catch (error) {
@@ -89,11 +86,11 @@ export async function sendObservation(
     let already = false;
     const inserted = await deps.insertRow(toRow(meta, userId));
     if (inserted.conflict) {
-      // The row already exists: it may have been inserted on an earlier attempt whose response never arrived.
+      // Row already present, possibly inserted by an earlier attempt whose response was lost.
       const winner = await deps.fetchRow(meta.id);
       if (!winner || winner.sha256 !== meta.spectraSha256) return { ok: false, message: DIFFERENT_ON_SERVER };
-      // If we uploaded the file, the row must be ours too. If not, something went wrong: the uploaded
-      // file is left in place and the observation is not counted as uploaded.
+      // Having uploaded the file, this member should also own the row. Otherwise the state is
+      // inconsistent; the file is left in place and no upload mark is written.
       if (winner.createdBy !== userId) return { ok: false, message: OTHER_OWNER };
       already = true;
     }
@@ -105,7 +102,7 @@ export async function sendObservation(
   }
 }
 
-/** Real dependencies: the local file through Tauri commands, the server through the Supabase client. */
+/** Production dependencies: local files through the Tauri commands, the server through the Supabase client. */
 export function uploadDeps(client: SupabaseClient, local: Pick<UploadDeps, "readSpectra" | "markUploaded">): UploadDeps {
   return {
     ...local,
@@ -129,7 +126,7 @@ export function uploadDeps(client: SupabaseClient, local: Pick<UploadDeps, "read
   };
 }
 
-/** Dependencies used by the app. */
+/** Dependencies wired to the app's Tauri commands. */
 export function appUploadDeps(client: SupabaseClient): UploadDeps {
   return uploadDeps(client, { readSpectra: observeReadSpectra, markUploaded: observeMarkUploaded });
 }

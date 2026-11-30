@@ -1,6 +1,6 @@
 /**
- * State of the running recording. The recording runs on its own thread on the Rust side; this module listens
- * to events and keeps the state across pages. After switching pages and coming back, the recording shows where it left off.
+ * State of the current recording. The recording runs on a separate thread on the Rust side; this
+ * module subscribes to its events and keeps the state across page changes.
  */
 
 import { useSyncExternalStore } from "react";
@@ -19,11 +19,11 @@ import {
 } from "./api";
 
 export type RecorderState = {
-  /** Has the first status query finished? */
+  /** True once the first status query has completed. */
   ready: boolean;
   recording: { info: StartInfo; latest: Update | null } | null;
   lastOutcome: Outcome | null;
-  /** Increases with every finished recording; watched to refresh the local list. */
+  /** Number of completed recordings; observed to refresh the local list. */
   finishedCount: number;
 };
 
@@ -38,7 +38,7 @@ function publish(next: RecorderState) {
 }
 
 function finish(outcome: Outcome) {
-  // The finish arrives both as the `observe_stop` response and as an event; the second does not increase the counter again.
+  // Completion is reported twice (the `observe_stop` response and an event); only the first is counted.
   const alreadyCounted = state.recording === null && state.lastOutcome !== null;
   publish({
     ...state,
@@ -48,10 +48,10 @@ function finish(outcome: Outcome) {
   });
 }
 
-/** Starts listening to events and fetches the state of any running recording. Safe to call more than once. */
+/** Subscribes to recording events and queries the state of a running recording. Repeated calls share one initialization. */
 export function initRecorder(): Promise<void> {
   initialization ??= (async () => {
-    // Listeners register once; if the status query fails, the next call tries again.
+    // Listeners are registered once; a failed status query is retried on the next call.
     listening ??= Promise.all([
       onObserveUpdate((update) => {
         if (state.recording) publish({ ...state, recording: { ...state.recording, latest: update } });
@@ -93,7 +93,7 @@ export async function stopRecording(): Promise<string | null> {
     finish(await observeStop());
     return null;
   } catch (error) {
-    // The recording may have just finished on its own; the current state is read from the Rust side.
+    // The recording may have ended by itself in the meantime, so the state is re-read from the Rust side.
     const status = await observeStatus().catch(() => null);
     if (status && !status.recording && status.lastOutcome) {
       finish(status.lastOutcome);

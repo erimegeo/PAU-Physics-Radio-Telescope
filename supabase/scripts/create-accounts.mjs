@@ -1,19 +1,17 @@
 #!/usr/bin/env node
-// Creates the team's accounts.
+// Creates the team accounts in Supabase Auth from a team list.
 //
 //   node --env-file=supabase/scripts/dev.local.env supabase/scripts/create-accounts.mjs <team.csv>
 //
-// A team member signs in to the app with an access code alone; the code determines the account.
-// The list has the format `name;role`. If no code is given, the script generates a random one
-// (recommended). If a code is given in the third column, that code is used.
+// Members sign in with an access code alone, from which the account identity is derived
+// (shared/access-code.mjs). The list has the columns `name;role` and optionally `code`; a row
+// without a code is given a random one, which is the preferred practice.
 //
-// Environment variables: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY. The latter bypasses every
-// access rule in the database; keep it only on the computer of the person running this script, in
-// a file that is never committed.
+// Requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY. The service-role key bypasses all row-level
+// security and is kept only on the operator's machine, in a file that is not committed.
 //
-// A person who already has an account with the same name is skipped. Generated codes are written to
-// `access-codes-<date>.local.csv` in this folder, which is never committed. No code or key is
-// printed to the screen.
+// Names that already have an account are skipped. Generated codes are written to
+// `access-codes-<date>.local.csv` in this directory (not committed); no code or key is printed.
 
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -70,7 +68,7 @@ for (const account of accounts) {
     user_metadata: { full_name: account.fullName },
   });
   if (error) {
-    // The code determines the account, so the same code cannot be given to a second account.
+    // The email is derived from the code, so an existing email means the code is already in use.
     const taken = error.code === "email_exists" || /already been registered/i.test(error.message);
     failures.push(`${account.fullName}: ${taken ? "this access code is already used by another account; choose a different code." : error.message}`);
     continue;
@@ -78,7 +76,7 @@ for (const account of accounts) {
   created += 1;
   if (account.code === null) generated.push({ fullName: account.fullName, role: account.role, code });
 
-  // The database trigger creates the profile row with the 'member' role; admins are promoted here.
+  // The on_auth_user_created trigger inserts the profile as 'member'; admins are promoted here.
   if (account.role === "admin") {
     const { data: rows, error: roleError } = await admin.from("profiles").update({ role: "admin" }).eq("id", data.user.id).select("id");
     if (roleError || rows.length !== 1) {
@@ -90,7 +88,7 @@ for (const account of accounts) {
 let codeFile = null;
 if (generated.length > 0) {
   codeFile = path.join(import.meta.dirname, `access-codes-${timestamp(new Date())}.local.csv`);
-  // 'wx': never overwrites an existing file. 0600: readable by the file owner only.
+  // Flag 'wx' refuses to overwrite an existing file; mode 0600 restricts access to the owner.
   await writeFile(codeFile, toCodeCsv(generated), { flag: "wx", mode: 0o600 });
 }
 
