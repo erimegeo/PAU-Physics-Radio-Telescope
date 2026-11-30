@@ -49,7 +49,7 @@ or dish.
 **The 21 cm line.** The ground state of atomic hydrogen is split by the interaction of the proton
 and electron spins. The transition between the two levels emits at
 
-$$\nu_0 = 1420.405\,751\,768\ \text{MHz} \qquad (\lambda_0 \approx 21.1\ \text{cm})$$
+$$\nu_0 = 1420.405751768\ \text{MHz} \qquad (\lambda_0 \approx 21.1\ \text{cm})$$
 
 (Hellwig et al. 1970). The line was predicted by van de Hulst in 1945 and first detected by Ewen and
 Purcell (1951). Although the transition is strongly forbidden, the column densities of HI in the
@@ -57,13 +57,13 @@ Galactic disk make the line readily observable with small dishes.
 
 **Radial velocity.** Gas moving along the line of sight shifts the observed frequency ν:
 
-$$v_r = c\,\frac{\nu_0 - \nu}{\nu_0}, \qquad 1\ \text{km s}^{-1} \;\leftrightarrow\; 4.738\ \text{kHz}.$$
+$$v_r = c \frac{\nu_0 - \nu}{\nu_0}, \qquad 1\ \text{km s}^{-1} \quad\leftrightarrow\quad 4.738\ \text{kHz}.$$
 
 **Tangent-point method.** For a line of sight at Galactic longitude 0° < *l* < 90° in the Galactic
 plane, the largest radial velocity v<sub>max</sub> comes from the point where the line of sight is
 tangent to a circular orbit, at Galactocentric radius
 
-$$R = R_0 \sin l, \qquad V(R) = v_{\max} + V_0 \sin l,$$
+$$R = R_0 \sin\ l, \qquad V(R) = v_{\max} + V_0 \sin\ l,$$
 
 where *R*<sub>0</sub> is the Sun's distance from the Galactic centre and *V*<sub>0</sub> its circular
 speed (Binney and Merrifield 1998; Rogers and Kimball 1999). Measuring v<sub>max</sub>, relative to
@@ -121,7 +121,7 @@ Quantities computed by the dish tool for this design:
 
 The rms noise of an averaged spectrum follows the radiometer equation
 
-$$\sigma_T = \frac{T_{\text{sys}}}{\sqrt{\Delta\nu\,t}},$$
+$$\sigma_T = \frac{T_{\text{sys}}}{\sqrt{\Delta\nu \cdot t}},$$
 
 with system temperature *T*<sub>sys</sub>, channel width Δν and integration time *t*
 (Kraus 1986). For the default configuration (2.4 MHz band in 2048 channels, Δν = 1.172 kHz,
