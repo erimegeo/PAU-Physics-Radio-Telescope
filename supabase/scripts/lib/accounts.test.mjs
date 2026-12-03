@@ -49,7 +49,7 @@ describe("parseTeamList", () => {
         "Role Problem;boss;",
         "Ada Lovelace;member;",
         "ADA LOVELACE;member;",
-        "Short Code;member;1234567",
+        "Short Code;member;12345",
         "First Code;member;K7WM-3RXP-9TQD",
         "Same Code;member;k7wm 3rxp 9tqd",
         `${"a".repeat(121)};member;`,
@@ -60,17 +60,17 @@ describe("parseTeamList", () => {
       "Line 2: name is empty.",
       "Line 3: unknown role (boss). Use 'member' or 'admin'.",
       "Line 5: duplicate name (ADA LOVELACE), first seen on line 4.",
-      "Line 6: Access code must be at least 8 characters (spaces and hyphens do not count).",
+      "Line 6: Access code must be at least 6 characters (spaces and hyphens do not count).",
       "Line 8: access code is the same as on line 7; every account needs a different code.",
       "Line 9: name is longer than 120 characters.",
     ]);
-    expect(result.errors.join(" ")).not.toMatch(/K7WM|1234567/);
+    expect(result.errors.join(" ")).not.toMatch(/K7WM|12345/);
   });
 
-  it("accepts a short numeric code for an admin too (team decision: 8 characters are enough)", () => {
-    const result = parseTeamList("name;role;code\nAda Lovelace;admin;12345678\n");
+  it("accepts a short numeric code for an admin too (team decision: 6 characters are enough)", () => {
+    const result = parseTeamList("name;role;code\nAda Lovelace;admin;123456\n");
     expect(result.errors).toEqual([]);
-    expect(result.accounts).toEqual([{ fullName: "Ada Lovelace", role: "admin", code: "12345678" }]);
+    expect(result.accounts).toEqual([{ fullName: "Ada Lovelace", role: "admin", code: "123456" }]);
   });
 
   it("rejects a header with other or unknown columns", () => {

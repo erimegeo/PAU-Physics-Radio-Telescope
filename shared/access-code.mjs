@@ -8,11 +8,12 @@
 // The iteration count makes an exhaustive search over codes expensive should the address list leak.
 // It slows an attacker down but gives no protection to a short or guessable code.
 //
-// The minimum length of 8 characters is a team decision: the database is a shared logbook of a
-// small group and holds no confidential data. The scripts generate 60-bit random codes by default.
+// The minimum length of 6 characters is a team decision (lowered from 8 on 3 December 2026): the
+// database is a shared logbook of a small group and holds no confidential data. The scripts
+// generate 60-bit random codes by default.
 
 /** Minimum code length [characters], counted after normalization (spaces and hyphens excluded). */
-export const MIN_CODE_LENGTH = 8;
+export const MIN_CODE_LENGTH = 6;
 
 /** Maximum code length [characters]. Supabase Auth rejects passwords over 72 bytes; the margin is for multi-byte characters. */
 const MAX_CODE_LENGTH = 64;

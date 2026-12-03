@@ -18,10 +18,11 @@ describe("normalizeCode", () => {
 
 describe("codeProblem", () => {
   it("rejects a short code; spaces and hyphens do not count towards the length", () => {
-    expect(MIN_CODE_LENGTH).toBe(8);
-    expect(codeProblem("1234567")).toMatch(/at least 8 characters/);
-    expect(codeProblem("12-34 56-7")).toMatch(/at least 8 characters/);
-    expect(codeProblem("")).toMatch(/at least 8 characters/);
+    expect(MIN_CODE_LENGTH).toBe(6);
+    expect(codeProblem("12345")).toMatch(/at least 6 characters/);
+    expect(codeProblem("12-34 5")).toMatch(/at least 6 characters/);
+    expect(codeProblem("")).toMatch(/at least 6 characters/);
+    expect(codeProblem("123456")).toBeNull();
     expect(codeProblem("12345678")).toBeNull();
     expect(codeProblem("K7WM-3RXP-9TQD")).toBeNull();
   });
@@ -54,6 +55,6 @@ describe("credentialsFor", () => {
   });
 
   it("throws on an invalid code", async () => {
-    await expect(credentialsFor("short")).rejects.toThrow(/at least 8 characters/);
+    await expect(credentialsFor("short")).rejects.toThrow(/at least 6 characters/);
   });
 });

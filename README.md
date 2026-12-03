@@ -259,7 +259,7 @@ node --env-file=supabase/scripts/admin.local.env supabase/scripts/reset-code.mjs
 ```
 
 Add `--ask` to enter the code without echo or `--code=<code>` to pass it. Codes are at least
-8 characters (`MIN_CODE_LENGTH`); without a user name the code is the only credential, so choose
+6 characters (`MIN_CODE_LENGTH`); without a user name the code is the only credential, so choose
 its length for the data you keep. Accounts that own or invalidated observations cannot be deleted
 until those rows are removed or reassigned with the `service_role` key.
 
