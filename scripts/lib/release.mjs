@@ -83,3 +83,31 @@ export function missingPlatforms(latest) {
   const complete = Object.keys(platforms).filter((k) => nonEmpty(platforms[k]?.signature) && nonEmpty(platforms[k]?.url));
   return UPDATER_PLATFORMS.filter((p) => !complete.some((k) => k === p || k.startsWith(`${p}-`)));
 }
+
+// Updater keys per release asset, as tauri-action writes them with updaterJsonPreferNsis:
+// the plain Windows key takes the NSIS installer, the plain Linux key the AppImage.
+const UPDATER_ASSETS = [
+  [/_aarch64\.app\.tar\.gz$/, ["darwin-aarch64", "darwin-aarch64-app"]],
+  [/_x64\.app\.tar\.gz$/, ["darwin-x86_64", "darwin-x86_64-app"]],
+  [/_x64-setup\.exe$/, ["windows-x86_64", "windows-x86_64-nsis"]],
+  [/_x64_[A-Za-z-]+\.msi$/, ["windows-x86_64-msi"]],
+  [/_amd64\.AppImage$/, ["linux-x86_64", "linux-x86_64-appimage"]],
+  [/_amd64\.deb$/, ["linux-x86_64-deb"]],
+  [/\.x86_64\.rpm$/, ["linux-x86_64-rpm"]],
+];
+
+/**
+ * latest.json for a release, built once after every platform has uploaded its packages, so that
+ * the platform builds can run in parallel. `signatures` maps each package's asset name to the
+ * content of its `.sig` asset; packages the updater cannot install are ignored.
+ */
+export function updaterJson({ version, notes, pubDate, baseUrl, signatures }) {
+  const platforms = {};
+  for (const [name, signature] of Object.entries(signatures)) {
+    for (const key of UPDATER_ASSETS.find(([pattern]) => pattern.test(name))?.[1] ?? []) {
+      if (platforms[key]) throw new Error(`Two release assets for ${key}: ${new URL(platforms[key].url).pathname} and ${name}.`);
+      platforms[key] = { signature, url: `${baseUrl}/${encodeURIComponent(name)}` };
+    }
+  }
+  return { version, notes, pub_date: pubDate, platforms };
+}

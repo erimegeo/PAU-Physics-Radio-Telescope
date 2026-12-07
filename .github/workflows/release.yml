@@ -2,13 +2,21 @@
 #
 #   pnpm release 0.2.0, commit, git tag -a v0.2.0 -m "Release 0.2.0", git push origin HEAD v0.2.0
 #
-# A draft release is created first, the four platforms are built into it, and it is published
-# only when latest.json lists every platform. Users see nothing before that, because
-# /releases/latest ignores drafts.
+# A draft release is created first and the four platforms are built into it in parallel. The
+# publish job then writes latest.json from their signatures and publishes the release only when it
+# lists every platform. Users see nothing before that, because /releases/latest ignores drafts.
 #
 # Required repository variable: TAURI_UPDATER_PUBKEY
 # Required repository secrets:  TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 # Optional repository variables: VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY
+# Optional, all or none (macOS Developer ID signing and notarization):
+#   variables APPLE_SIGNING_IDENTITY, APPLE_TEAM_ID;
+#   secrets APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_ID, APPLE_PASSWORD
+#
+# APPLE_CERTIFICATE is the base64 of the Developer ID Application .p12 and APPLE_PASSWORD an
+# app-specific password of APPLE_ID. The Tauri CLI imports the certificate into a temporary keychain
+# itself, and APPLE_SIGNING_IDENTITY overrides the ad-hoc identity "-" that local builds keep.
+# Without the Apple values (a fork, for example) the macOS app stays ad-hoc signed.
 
 name: Release
 
@@ -30,8 +38,24 @@ jobs:
         env:
           PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
           SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
         run: |
           missing=0
+          apple=0
+          for name in APPLE_SIGNING_IDENTITY APPLE_TEAM_ID APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD; do
+            if [ -n "${!name}" ]; then apple=$((apple + 1)); fi
+          done
+          if [ "$apple" -eq 0 ]; then
+            echo "::warning::No Apple Developer ID values: the macOS app is ad-hoc signed, not notarized."
+          elif [ "$apple" -lt 6 ]; then
+            echo "::error::Only $apple of the 6 Apple signing values are set; set all or none (see the README section on releases)."
+            missing=1
+          fi
           if [ -z "$PUBKEY" ]; then
             echo "::error::Repository variable TAURI_UPDATER_PUBKEY is not set. Run 'pnpm updater:keys' and see the README section on releases."
             missing=1
@@ -102,9 +126,6 @@ jobs:
     needs: create-release
     strategy:
       fail-fast: false
-      # The platforms update the same latest.json in the draft (read, merge, upload); running
-      # them one at a time avoids lost updates.
-      max-parallel: 1
       matrix:
         include:
           - platform: macos-latest
@@ -154,27 +175,31 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: node scripts/tauri-env-config.mjs production
 
-      # tauri-action copies releaseBody, not the body of the draft, into the notes of latest.json.
-      # The step runs in bash on every runner (Windows defaults to PowerShell). The heredoc
-      # delimiter is random, so no line of the notes can end the value early.
-      - id: notes
-        name: Read the release notes for latest.json
+      # Set only when configured: the CLI treats an empty APPLE_CERTIFICATE or APPLE_SIGNING_IDENTITY
+      # as a value and fails, so a run without them must not define them at all.
+      - name: Enable Developer ID signing and notarization
+        if: runner.os == 'macOS'
         shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
-          node scripts/changelog-body.mjs "$GITHUB_REF_NAME" "$RUNNER_TEMP/notes.md"
-          delimiter="NOTES_$(node -e 'process.stdout.write(require("crypto").randomBytes(16).toString("hex"))')"
-          if grep -qF "$delimiter" "$RUNNER_TEMP/notes.md"; then
-            echo "::error::The release notes contain the output delimiter."
-            exit 1
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            echo "::warning::The macOS app is ad-hoc signed and not notarized."
+            exit 0
           fi
-          {
-            echo "body<<$delimiter"
-            cat "$RUNNER_TEMP/notes.md"
-            echo "$delimiter"
-          } >> "$GITHUB_OUTPUT"
+          # GNU base64 wraps its output; GITHUB_ENV takes one line per value.
+          APPLE_CERTIFICATE="${APPLE_CERTIFICATE//[$'\r\n ']/}"
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            echo "$name=${!name}" >> "$GITHUB_ENV"
+          done
 
-      # Pinned to an exact release. tagName makes the latest.json URLs point to
-      # /download/<tag>/ instead of /latest/download/, so each manifest names its own files.
+      # Pinned to an exact release. Each build uploads only its packages and their .sig files;
+      # the publish job writes latest.json once, so the builds can run in parallel.
       - uses: tauri-apps/tauri-action@v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -184,9 +209,7 @@ jobs:
           tauriScript: pnpm tauri
           releaseId: ${{ needs.create-release.outputs.release_id }}
           tagName: ${{ github.ref_name }}
-          releaseBody: ${{ steps.notes.outputs.body }}
-          includeUpdaterJson: true
-          updaterJsonPreferNsis: true
+          includeUpdaterJson: false
           args: --target ${{ matrix.target }} --config src-tauri/tauri.env.json
 
   publish:
@@ -196,19 +219,28 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Verify latest.json and publish the release
+      - name: Write latest.json, verify it and publish the release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
         run: |
-          url=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq '.assets[] | select(.name == "latest.json") | .url')
-          if [ -z "$url" ]; then
-            echo "::error::The draft release has no latest.json; it was not published."
-            exit 1
-          fi
-          gh api -H "Accept: application/octet-stream" "$url" > "$RUNNER_TEMP/latest.json"
+          release="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          mkdir "$RUNNER_TEMP/sigs"
+          gh api "$release" --jq '.assets[] | select(.name | endswith(".sig")) | [.name, .url] | @tsv' |
+            while IFS=$'\t' read -r name url; do
+              gh api -H "Accept: application/octet-stream" "$url" > "$RUNNER_TEMP/sigs/$name"
+            done
+          node scripts/updater-json.mjs "$GITHUB_REF_NAME" "$RUNNER_TEMP/sigs" "$RUNNER_TEMP/latest.json"
           if ! node scripts/check-updater-json.mjs "$RUNNER_TEMP/latest.json"; then
             echo "::error::latest.json does not list every platform; the draft release was not published."
             exit 1
           fi
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false -f make_latest=true
+          # A re-run of this job replaces the latest.json of the earlier attempt.
+          old=$(gh api "$release" --jq '.assets[] | select(.name == "latest.json") | .id')
+          if [ -n "$old" ]; then gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$old"; fi
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/json" \
+            --data-binary @"$RUNNER_TEMP/latest.json" \
+            "https://uploads.github.com/$release/assets?name=latest.json" > /dev/null
+          gh api -X PATCH "$release" -F draft=false -f make_latest=true
