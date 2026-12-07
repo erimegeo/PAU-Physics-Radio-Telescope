@@ -6,9 +6,15 @@
 # only when latest.json lists every platform. Users see nothing before that, because
 # /releases/latest ignores drafts.
 #
-# Required repository variable: TAURI_UPDATER_PUBKEY
-# Required repository secrets:  TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+# Required repository variables: TAURI_UPDATER_PUBKEY, APPLE_SIGNING_IDENTITY, APPLE_TEAM_ID
+# Required repository secrets:   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD,
+#                                APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_ID, APPLE_PASSWORD
 # Optional repository variables: VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY
+#
+# The macOS app is signed with the Developer ID certificate in APPLE_CERTIFICATE (base64 of the
+# .p12) and notarized with APPLE_ID and its app-specific password APPLE_PASSWORD. The Tauri CLI
+# imports the certificate into a temporary keychain itself, and APPLE_SIGNING_IDENTITY overrides
+# the ad-hoc identity "-" that local builds keep.
 
 name: Release
 
@@ -30,8 +36,21 @@ jobs:
         env:
           PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
           SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
         run: |
           missing=0
+          # An unsigned macOS build would make every user allow the app in Privacy & Security.
+          for name in APPLE_SIGNING_IDENTITY APPLE_TEAM_ID APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository variable or secret $name is not set; see the README section on releases."
+              missing=1
+            fi
+          done
           if [ -z "$PUBKEY" ]; then
             echo "::error::Repository variable TAURI_UPDATER_PUBKEY is not set. Run 'pnpm updater:keys' and see the README section on releases."
             missing=1
@@ -180,6 +199,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Read only by the macOS bundler: Developer ID signing and notarization.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         with:
           tauriScript: pnpm tauri
           releaseId: ${{ needs.create-release.outputs.release_id }}
