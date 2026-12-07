@@ -1,0 +1,316 @@
+/** Right panel of the live screen: interference summary, visible range, target and pointing helper, receiver, rarer settings. */
+
+import type { ReactNode } from "react";
+import { SelectField, TextAreaField, TextField } from "../components/Field";
+import { HelpTip } from "../components/HelpTip";
+import { InspectorSection } from "../components/InspectorSection";
+import { formatClock, formatDateTime, formatNumber, parseNumber } from "../lib/format";
+import type { Unit } from "../lib/observation";
+import { velocityKms } from "../lib/velocity";
+import { HI_REST_MHZ, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
+import type { LiveRecording } from "./recorder";
+import { meridianAzimuthDeg, pointingNotes, type PointingState } from "./usePointing";
+
+/** The frequency range shown in the spectrum plot and the mean of the Mean spectrum over it. */
+export type Cursor = { lowHz: number; highHz: number; full: boolean; restFrequencyHz: number; meanPower: number | null; unit: Unit };
+
+const CHANNEL_OPTIONS = ["512", "1024", "2048", "4096"].map((value) => ({ value, label: `${value} channels` }));
+const MODE_OPTIONS = [
+  { value: "fixed", label: "Fixed (drift scan)" },
+  { value: "tracking", label: "Tracking" },
+];
+const FRAME_OPTIONS = [
+  { value: "galactic", label: "Galactic (l, b)" },
+  { value: "equatorial", label: "Equatorial (RA, Dec)" },
+];
+const RFI_OPTIONS = [
+  { value: "off", label: "None" },
+  { value: "on", label: "Carrier and bursts" },
+];
+
+const TARGET_KEYS: FormKey[] = ["targetName", "mode", "azimuth", "elevation", "targetFrame", "targetLon", "targetLat"];
+const RECEIVER_KEYS: FormKey[] = ["sampleRate", "channels", "restFrequency"];
+const MORE_KEYS: FormKey[] = [
+  "notes",
+  "durationMin",
+  "latitude",
+  "longitude",
+  "height",
+  "dish",
+  "dishDiameter",
+  "feed",
+  "lna",
+  "sdr",
+  "deviceName",
+  "systemTemperature",
+  "rfi",
+  "carrierOffset",
+  "carrierK",
+  "burstsPerMinute",
+  "burstDuration",
+  "burstWidth",
+  "burstK",
+];
+
+function degrees(value: number, digits: number): string {
+  return `${formatNumber(value, digits)}°`;
+}
+
+function signed(value: number, digits: number): string {
+  return `${value >= 0 ? "+" : "−"}${formatNumber(Math.abs(value), digits)}`;
+}
+
+/** Raw SDR power is around 1e-7, so small and large values are written with an exponent. */
+function formatPower(value: number, unit: Unit): string {
+  const text = Math.abs(value) >= 0.01 && Math.abs(value) < 1e5 ? formatNumber(value, 2) : value.toExponential(3);
+  return unit === "kelvin" ? `${text} K` : text;
+}
+
+function Readout({ rows }: { rows: [string, ReactNode][] }) {
+  return (
+    <dl className="readout">
+      {rows.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+type Props = {
+  form: LiveForm;
+  set: (key: FormKey) => (value: string) => void;
+  errors: FormErrors;
+  locked: boolean;
+  /** Raised on each failed start; the sections holding an error reopen. */
+  reveal: number;
+  shown: LiveRecording | null;
+  pointing: PointingState;
+  cursor: Cursor | null;
+};
+
+export function LiveInspector({ form, set, errors, locked, reveal, shown, pointing, cursor }: Props) {
+  const sdr = form.source === "sdr";
+  const rfi = shown?.latest?.rfi ?? null;
+  const field = (key: FormKey) => ({ value: form[key], onChange: set(key), error: errors[key], disabled: locked });
+  // Sections are remounted after each failed start (`key`), opening those that hold an error.
+  const opens = (keys: FormKey[], byDefault = true) => byDefault || keys.some((key) => errors[key]);
+
+  return (
+    <>
+      <InspectorSection title="Interference">
+        <div className="section-help">
+          <HelpTip label="About the interference summary">
+            <p>
+              Flagged channels: the share of channels whose spectral kurtosis says the power was not steady noise within the
+              integration, over the whole recording.
+            </p>
+            <p>
+              A burst is a spectrum whose band power departs from the last minute's median by more than about 5σ, or with more
+              than 10 % of its channels flagged; consecutive spectra count as one burst.
+            </p>
+            <p>
+              Steady lines: channels flagged in at least half of the last minute's spectra, or standing above the expected
+              radiometer noise in its mean. They are drawn as dashed lines on the waterfall.
+            </p>
+          </HelpTip>
+        </div>
+        {rfi ? (
+          <>
+            <Readout
+              rows={[
+                ["Flagged channels", `${formatNumber(rfi.flaggedFraction * 100, 2)} %`],
+                ["Bursts", String(rfi.bursts)],
+                ["Last burst", rfi.lastBurstS === null ? "None" : `at ${formatClock(rfi.lastBurstS)}`],
+              ]}
+            />
+            <h3 className="inspector-subhead">Steady lines</h3>
+            {rfi.steadyLinesHz.length === 0 ? (
+              <p className="muted">None</p>
+            ) : (
+              <ul className="line-list">
+                {rfi.steadyLinesHz.map((hz) => (
+                  <li key={hz}>{formatNumber(hz / 1e6, 4)} MHz</li>
+                ))}
+              </ul>
+            )}
+          </>
+        ) : (
+          <p className="muted">Shown once a recording has spectra.</p>
+        )}
+      </InspectorSection>
+
+      <InspectorSection title="Cursor">
+        {cursor ? (
+          <>
+            <Readout
+              rows={[
+                [
+                  cursor.full ? "Full band" : "Visible range",
+                  `${formatNumber(cursor.lowHz / 1e6, 4)}–${formatNumber(cursor.highHz / 1e6, 4)} MHz`,
+                ],
+                [
+                  "Velocity",
+                  `${formatNumber(velocityKms(cursor.lowHz, cursor.restFrequencyHz), 1)} to ${formatNumber(velocityKms(cursor.highHz, cursor.restFrequencyHz), 1)} km/s`,
+                ],
+                ["Mean power", cursor.meanPower === null ? "…" : formatPower(cursor.meanPower, cursor.unit)],
+              ]}
+            />
+            <p className="field-hint">Zoom the spectrum to choose the range; point at it to read single channels.</p>
+          </>
+        ) : (
+          <p className="muted">Shown once a spectrum is plotted.</p>
+        )}
+      </InspectorSection>
+
+      <InspectorSection key={`target-${reveal}`} title="Target" defaultOpen={opens(TARGET_KEYS)}>
+        <div className="section-help">
+          <HelpTip label="About the target and pointing">
+            <p>Azimuth: from north towards east; south is 180°. Elevation: above the horizon, 0 to 90.</p>
+            <p>
+              Fixed: the dish stays put and the sky drifts through the beam. Enter a target to see when it crosses the
+              meridian and the elevation to set for it.
+            </p>
+            <p>Tracking: turn the dish to the azimuth and elevation shown; they follow the target every second.</p>
+          </HelpTip>
+        </div>
+        <TextField id="live-target" label="Name" placeholder="Cygnus, l = 80°" {...field("targetName")} />
+        <SelectField id="live-mode" label="Mount" options={MODE_OPTIONS} {...field("mode")} />
+        {form.mode === "fixed" && (
+          <div className="inspector-pair">
+            <TextField id="live-azimuth" label="Azimuth" kind="decimal" unit="°" {...field("azimuth")} />
+            <TextField id="live-elevation" label="Elevation" kind="decimal" unit="°" {...field("elevation")} />
+          </div>
+        )}
+        <SelectField id="live-frame" label={form.mode === "fixed" ? "Target (optional)" : "Target"} options={FRAME_OPTIONS} {...field("targetFrame")} />
+        <div className="inspector-pair">
+          <TextField id="live-target-lon" label={form.targetFrame === "galactic" ? "l" : "RA"} kind="decimal" unit="°" {...field("targetLon")} />
+          <TextField id="live-target-lat" label={form.targetFrame === "galactic" ? "b" : "Dec"} kind="decimal" unit="°" {...field("targetLat")} />
+        </div>
+        <PointingHelper form={form} pointing={pointing} />
+      </InspectorSection>
+
+      <InspectorSection key={`receiver-${reveal}`} title="Receiver" defaultOpen={opens(RECEIVER_KEYS)}>
+        <TextField id="live-sample-rate" label="Sample rate" kind="decimal" unit="MHz" {...field("sampleRate")} />
+        <SelectField id="live-channels" label="Channels" options={CHANNEL_OPTIONS} {...field("channels")} />
+        <TextField id="live-rest" label="Rest frequency" kind="decimal" unit="MHz" hint="Sets the km/s axis and the rest line." {...field("restFrequency")} />
+        {form.restFrequency !== HI_REST_MHZ && (
+          <button type="button" className="link" onClick={() => set("restFrequency")(HI_REST_MHZ)} disabled={locked}>
+            Use the HI line ({HI_REST_MHZ} MHz)
+          </button>
+        )}
+      </InspectorSection>
+
+      <InspectorSection key={`more-${reveal}`} title="More settings" defaultOpen={opens(MORE_KEYS, false)}>
+        <TextAreaField id="live-notes" label="Notes" maxLength={4000} {...field("notes")} />
+        <TextField
+          id="live-duration"
+          label="Total duration"
+          kind="decimal"
+          unit="min"
+          hint="Leave empty to record until you stop or the file reaches 50 MB"
+          {...field("durationMin")}
+        />
+
+        <h3 className="inspector-subhead">Site</h3>
+        <div className="inspector-pair">
+          <TextField id="live-latitude" label="Latitude" kind="decimal" unit="°" hint="North positive" {...field("latitude")} />
+          <TextField id="live-longitude" label="Longitude" kind="decimal" unit="°" hint="East positive" {...field("longitude")} />
+        </div>
+        <TextField id="live-height" label="Height" kind="decimal" unit="m" {...field("height")} />
+        <p className="field-hint">
+          The default is Denizli, Türkiye; longitude and height are approximate. <span className="tag">U</span> Enter your own
+          site; it is remembered for the next observation.
+        </p>
+
+        <h3 className="inspector-subhead">Hardware</h3>
+        <TextField id="live-dish" label="Dish" placeholder="4 m, f/D 0.40" {...field("dish")} />
+        <TextField id="live-dish-diameter" label="Dish diameter" kind="decimal" unit="m" {...field("dishDiameter")} />
+        <TextField id="live-feed" label="Feed" placeholder="cantenna, 150 mm" {...field("feed")} />
+        <TextField id="live-lna" label="LNA" placeholder="SAWbird+ H1" {...field("lna")} />
+        <TextField id="live-sdr" label="SDR" placeholder="RTL-SDR Blog V4" {...field("sdr")} />
+        <TextField id="live-device" label="Device name" hint="The computer that records the observation" {...field("deviceName")} />
+
+        {!sdr && (
+          <>
+            <h3 className="inspector-subhead">Synthetic source</h3>
+            <TextField id="live-tsys" label="System temperature" kind="decimal" unit="K" {...field("systemTemperature")} />
+            <SelectField id="live-rfi" label="Interference" options={RFI_OPTIONS} {...field("rfi")} />
+            {form.rfi === "on" && (
+              <>
+                <TextField
+                  id="live-carrier-offset"
+                  label="Carrier offset"
+                  kind="decimal"
+                  unit="kHz"
+                  hint="From the center frequency; leave empty for no carrier"
+                  {...field("carrierOffset")}
+                />
+                <TextField id="live-carrier-k" label="Carrier power" kind="decimal" unit="× noise" {...field("carrierK")} />
+                <div className="inspector-pair">
+                  <TextField id="live-burst-rate" label="Bursts" kind="decimal" unit="/min" {...field("burstsPerMinute")} />
+                  <TextField id="live-burst-duration" label="Burst length" kind="decimal" unit="s" {...field("burstDuration")} />
+                </div>
+                <TextField id="live-burst-width" label="Burst width" kind="decimal" unit="kHz" {...field("burstWidth")} />
+                <TextField id="live-burst-k" label="Burst power" kind="decimal" unit="× noise" {...field("burstK")} />
+              </>
+            )}
+          </>
+        )}
+      </InspectorSection>
+    </>
+  );
+}
+
+/** Where the dish points now, notes on the target, and what to set: az/el when tracking, the meridian transit when fixed. */
+function PointingHelper({ form, pointing }: { form: LiveForm; pointing: PointingState }) {
+  const { dish, target, error } = pointing;
+  const latitudeDeg = parseNumber(form.latitude) ?? 0;
+  const transit = form.mode === "fixed" ? target?.transit : null;
+
+  return (
+    <>
+      {error && <p className="field-hint">{error}</p>}
+      {dish && (
+        <Readout
+          rows={[
+            ["Dish points at", `l ${degrees(dish.current.lDeg, 1)}, b ${degrees(dish.current.bDeg, 1)}`],
+            ["Sidereal time", formatClock(dish.lstDeg * 240)],
+            ["From the Sun", degrees(dish.sunSeparationDeg, 0)],
+            ["LSR correction", `${signed(dish.lsrCorrectionKms, 2)} km/s`],
+          ]}
+        />
+      )}
+      {pointingNotes(target, latitudeDeg).map((note) => (
+        <p className="inspector-note" key={note}>
+          {note}
+        </p>
+      ))}
+      {form.mode === "tracking" && target && (
+        <div className="helper">
+          <p className="field-hint">Point the dish at</p>
+          <p className="helper-value">
+            az {degrees(target.current.azDeg, 1)}, el {degrees(target.current.elDeg, 1)}
+          </p>
+          <p className="field-hint">Updated every second; apply by hand until mount control is available.</p>
+        </div>
+      )}
+      {form.mode === "fixed" && !target && !error && <p className="field-hint">Enter a target to see when it crosses the meridian.</p>}
+      {target && transit && (
+        <div className="helper">
+          <p className="field-hint">Meridian transit</p>
+          <p className="helper-value">
+            el {degrees(transit.elevationDeg, 1)} at az {meridianAzimuthDeg(target.current.decDeg, latitudeDeg)}° (
+            {meridianAzimuthDeg(target.current.decDeg, latitudeDeg) === 180 ? "south" : "north"})
+          </p>
+          <p className="field-hint">
+            {formatDateTime(new Date(transit.unixS * 1000).toISOString())}, local time. Set this elevation on the meridian; the
+            target drifts through the beam then.
+          </p>
+        </div>
+      )}
+    </>
+  );
+}

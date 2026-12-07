@@ -159,6 +159,8 @@ export function SpectrumPlot({
 
   const unitLabel = unit === "kelvin" ? "Temperature (K)" : "Power (raw units)";
   const showRestLine = restFrequencyHz > lowHz && restFrequencyHz < highHz;
+  // HI is only the default line (typed rest frequencies differ by rounding); another one is labelled generically.
+  const hi = Math.abs(restFrequencyHz - HI_REST_HZ) < 1e3;
   const restX = x(restFrequencyHz);
 
   // Cursor snaps to the nearest channel of the primary series.
@@ -354,18 +356,17 @@ export function SpectrumPlot({
                 y={MARGIN.top + 11}
                 textAnchor={restX > MARGIN.left + plotWidth - 130 ? "end" : "start"}
               >
-                HI rest frequency
+                {hi ? "HI rest frequency" : "Rest frequency"}
               </text>
             </g>
           )}
 
-          {/* Context series first, so that the primary series is drawn on top; points outside a zoom are clipped. */}
+          {/* Context, then accent, then primary series, so that the primary is on top; points outside a zoom are clipped. */}
           <g clipPath={`url(#${clipId})`}>
-            {drawn.map((entry, index) =>
-              entry.tone === "context" ? <path key={entry.label} className="series context" d={paths[index]} /> : null,
-            )}
-            {drawn.map((entry, index) =>
-              entry.tone === "primary" ? <path key={entry.label} className="series primary" d={paths[index]} /> : null,
+            {(["context", "accent", "primary"] as const).flatMap((tone) =>
+              drawn.map((entry, index) =>
+                entry.tone === tone ? <path key={entry.label} className={`series ${tone}`} d={paths[index]} /> : null,
+              ),
             )}
           </g>
 
@@ -429,7 +430,7 @@ export function SpectrumPlot({
             </p>
             <p className="tooltip-sub">
               {snappedHz >= restFrequencyHz ? "+" : "−"}
-              {formatNumber(Math.abs(snappedHz - restFrequencyHz) / 1e3, 1)} kHz from HI
+              {formatNumber(Math.abs(snappedHz - restFrequencyHz) / 1e3, 1)} kHz from {hi ? "HI" : "the rest frequency"}
             </p>
             {readout.map(({ entry, value }) => (
               <p className="tooltip-row" key={entry.label}>

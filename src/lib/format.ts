@@ -46,6 +46,15 @@ export function formatDuration(seconds: number): string {
   return `${rest} s`;
 }
 
+/** Duration as a clock, for tight spaces: "0:07", "3:20", "1:05:00". */
+export function formatClock(seconds: number): string {
+  const total = Math.max(0, Math.round(Number.isFinite(seconds) ? seconds : 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = String(total % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+}
+
 /** File size in multiples of 1024: "8 KB", "1.2 MB". */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "";

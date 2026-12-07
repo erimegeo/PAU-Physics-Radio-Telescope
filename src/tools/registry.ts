@@ -32,7 +32,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
   {
     title: "Observation",
     tools: [
-      { id: "observe", title: "Live observation", summary: "Spectrum capture and live plot", component: LivePage },
+      { id: "observe", title: "Live observation", summary: "Spectrum capture and live plot", component: LivePage, layout: "workspace" },
       { id: "mount", title: "Mount control", summary: "Point the dish from the app" },
     ],
   },

@@ -63,9 +63,6 @@ export function TimeSeriesPlot({ times, series, markers = [], description = "Pow
           Time (s)
         </text>
         <g clipPath={`url(#${clipId})`}>
-          {markers.map((t) => (
-            <line key={t} className="burst-line" x1={x(t)} x2={x(t)} y1={MARGIN.top} y2={bottom} />
-          ))}
           {reduced.map(({ entry, d }) => {
             const at = (k: number) => x((times[d.first[k]] + times[d.last[k]]) / 2);
             const dense = d.min.length < n;
@@ -82,6 +79,10 @@ export function TimeSeriesPlot({ times, series, markers = [], description = "Pow
               </g>
             );
           })}
+          {/* Markers on top: a burst is also a spike in the series, which would otherwise hide its marker. */}
+          {markers.map((t) => (
+            <line key={t} className="burst-line" x1={x(t)} x2={x(t)} y1={MARGIN.top} y2={bottom} />
+          ))}
         </g>
       </svg>
     </div>

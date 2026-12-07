@@ -31,6 +31,16 @@ export const HI_REST_HZ = 1_420_405_751.768;
 export const DEFAULT_DISH_DIAMETER_M = 4;
 
 export type HiComponent = { amplitudeK: number; offsetHz: number; fwhmHz: number };
+/** Injected interference of the synthetic source; powers are multiples of the channel noise power. */
+export type RfiInjection = {
+  /** Carrier offset from the center frequency [Hz]; `null` for no carrier. */
+  carrierOffsetHz: number | null;
+  carrierK: number;
+  burstsPerMinute: number;
+  burstDurationS: number;
+  burstWidthHz: number;
+  burstK: number;
+};
 export type SyntheticParams = {
   centerFrequencyHz: number;
   sampleRateHz: number;
@@ -39,6 +49,8 @@ export type SyntheticParams = {
   systemTemperatureK: number;
   components: HiComponent[];
   seed: number;
+  /** `null` or absent leaves the spectra clean. */
+  rfi?: RfiInjection | null;
 };
 
 export type ObservationSetup = {

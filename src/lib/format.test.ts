@@ -66,7 +66,17 @@ describe("formatInput", () => {
   });
 });
 
-import { formatBytes, formatDate, formatDateTime, formatDuration, secondsBetween } from "./format";
+import { formatBytes, formatClock, formatDate, formatDateTime, formatDuration, secondsBetween } from "./format";
+
+describe("formatClock", () => {
+  it("writes minutes and seconds, with hours when needed", () => {
+    expect(formatClock(7)).toBe("0:07");
+    expect(formatClock(200.4)).toBe("3:20");
+    expect(formatClock(3900)).toBe("1:05:00");
+    expect(formatClock(-3)).toBe("0:00");
+    expect(formatClock(Number.NaN)).toBe("0:00");
+  });
+});
 
 describe("formatDuration", () => {
   it("writes seconds, minutes and hours", () => {

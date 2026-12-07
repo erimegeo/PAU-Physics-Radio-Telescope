@@ -1,151 +1,31 @@
-import { useEffect, useState } from "react";
+/**
+ * Live observation screen: a workspace with the recording controls in the toolbar, the spectrum,
+ * waterfall and power against time filling the window, and the rarer settings in the right panel.
+ * The plots show the running recording, or the last one until the next start.
+ */
+
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { describeError } from "../auth/messages";
-import { SelectField, TextAreaField, TextField } from "../components/Field";
-import { SpectrumPlot } from "../components/SpectrumPlot";
+import { HelpTip } from "../components/HelpTip";
+import { SpectrumPlot, type PlotSeries } from "../components/SpectrumPlot";
+import { TimeSeriesPlot } from "../components/TimeSeriesPlot";
+import { WaterfallPlot } from "../components/WaterfallPlot";
+import { Workspace } from "../components/Workspace";
 import { insideTauri } from "../lib/api";
-import { formatBytes, formatDuration, formatInput, formatNumber, parseNumber } from "../lib/format";
-import { DEFAULT_DISH_DIAMETER_M, HI_REST_HZ, MAX_UPLOAD_BYTES, type SyntheticParams } from "../lib/observation";
+import { formatDuration, formatNumber, parseNumber } from "../lib/format";
+import { HI_REST_HZ, type SyntheticParams } from "../lib/observation";
+import { valuesInBand, type FrequencyAxis } from "../lib/plot";
 import { useNav } from "../nav";
-import {
-  observeSettingsGet,
-  observeSyntheticDefaults,
-  type Outcome,
-  type StartInfo,
-  type StartRequest,
-  type Update,
-} from "./api";
+import { observeSettingsGet, observeSyntheticDefaults, type Outcome } from "./api";
+import { LiveInspector, type Cursor } from "./LiveInspector";
+import { LiveToolbar } from "./LiveToolbar";
+import { buildRequest, initialForm, mapServerErrors, TOOLBAR_FIELDS, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
 import { dismissOutcome, initRecorder, startRecording, stopRecording, useRecorder } from "./recorder";
+import { binRange, burstStarts, useLiveRows, useRangePower } from "./useLiveRows";
+import { usePointing } from "./usePointing";
 
-type FormKey =
-  | "source"
-  | "frequency"
-  | "targetName"
-  | "azimuth"
-  | "elevation"
-  | "integration"
-  | "durationMin"
-  | "channels"
-  | "timeScale"
-  | "notes"
-  | "latitude"
-  | "longitude"
-  | "height"
-  | "dish"
-  | "feed"
-  | "lna"
-  | "sdr"
-  | "gain"
-  | "deviceName";
-
-type Form = Record<FormKey, string>;
-type Errors = Partial<Record<FormKey, string>>;
-
-/** Form field for each field name reported in errors from the Rust side. */
-const SERVER_FIELDS: Record<string, FormKey> = {
-  targetName: "targetName",
-  notes: "notes",
-  "pointing.azimuthDeg": "azimuth",
-  "pointing.elevationDeg": "elevation",
-  source: "source",
-  "synthetic.centerFrequencyHz": "frequency",
-  "synthetic.integrationS": "integration",
-  "synthetic.channels": "channels",
-  maxDurationS: "durationMin",
-  timeScale: "timeScale",
-  "site.latitudeDeg": "latitude",
-  "site.longitudeDeg": "longitude",
-  "site.heightM": "height",
-  "hardware.dish": "dish",
-  "hardware.feed": "feed",
-  "hardware.lna": "lna",
-  "hardware.sdr": "sdr",
-  "hardware.gain": "gain",
-  deviceName: "deviceName",
-};
-
-const SITE_AND_HARDWARE: FormKey[] = ["latitude", "longitude", "height", "dish", "feed", "lna", "sdr", "gain", "deviceName"];
-const NUMBER_MESSAGE = "Enter a number (for example 45 or 0.5).";
-
-const SOURCE_OPTIONS = [
-  { value: "synthetic", label: "Synthetic (no hardware)" },
-  { value: "sdr", label: "RTL-SDR" },
-];
-const CHANNEL_OPTIONS =["512", "1024", "2048", "4096"].map((value) => ({ value, label: `${value} channels` }));
-const SPEED_OPTIONS = [
-  { value: "1", label: "Real time" },
-  { value: "10", label: "10× faster" },
-  { value: "60", label: "60× faster" },
-];
-
-const HARDWARE_FIELDS: { key: FormKey; label: string; placeholder: string }[] = [
-  { key: "dish", label: "Dish", placeholder: "3 m, f/D 0.40" },
-  { key: "feed", label: "Feed", placeholder: "cantenna, 150 mm" },
-  { key: "lna", label: "LNA", placeholder: "SAWbird+ H1" },
-  { key: "sdr", label: "SDR", placeholder: "RTL-SDR Blog V4" },
-  { key: "gain", label: "Gain setting", placeholder: "" },
-];
-
-function randomSeed(): number {
-  return crypto.getRandomValues(new Uint32Array(1))[0];
-}
-
-function buildRequest(form: Form, synthetic: SyntheticParams): { request: StartRequest | null; errors: Errors } {
-  const errors: Errors = {};
-  const number = (key: FormKey): number => {
-    const value = parseNumber(form[key]);
-    if (value === null) errors[key] = NUMBER_MESSAGE;
-    return value ?? 0;
-  };
-
-  const sdr = form.source === "sdr";
-  const frequencyMhz = sdr ? number("frequency") : 0;
-  const azimuthDeg = number("azimuth");
-  const elevationDeg = number("elevation");
-  const integrationS = number("integration");
-  const latitudeDeg = number("latitude");
-  const longitudeDeg = number("longitude");
-  const heightM = number("height");
-
-  let maxDurationS: number | null = null;
-  if (form.durationMin.trim() !== "") {
-    const minutes = parseNumber(form.durationMin);
-    if (minutes === null) errors.durationMin = NUMBER_MESSAGE;
-    else maxDurationS = minutes * 60;
-  }
-  if (Object.keys(errors).length > 0) return { request: null, errors };
-
-  return {
-    errors,
-    request: {
-      setup: {
-        targetName: form.targetName.trim(),
-        notes: form.notes.trim(),
-        site: { latitudeDeg, longitudeDeg, heightM },
-        pointing: { mode: "fixed", azimuthDeg, elevationDeg, target: null },
-        hardware: {
-          dish: form.dish.trim(),
-          dishDiameterM: DEFAULT_DISH_DIAMETER_M,
-          feed: form.feed.trim(),
-          lna: form.lna.trim(),
-          sdr: form.sdr.trim(),
-          gain: form.gain.trim(),
-        },
-        deviceName: form.deviceName.trim(),
-      },
-      source: sdr ? "sdr" : "synthetic",
-      synthetic: {
-        ...synthetic,
-        centerFrequencyHz: sdr ? Math.round(frequencyMhz * 1e6) : synthetic.centerFrequencyHz,
-        channels: Number(form.channels),
-        integrationS,
-        seed: randomSeed(),
-      },
-      timeScale: sdr ? 1 : Number(form.timeScale),
-      maxDurationS,
-      restFrequencyHz: HI_REST_HZ,
-    },
-  };
-}
+/** The form outlives the page, so returning to it during a recording shows the settings in use. */
+let remembered: { form: LiveForm; synthetic: SyntheticParams } | null = null;
 
 function OutcomeBanner({ outcome }: { outcome: Outcome }) {
   const nav = useNav();
@@ -169,15 +49,15 @@ function OutcomeBanner({ outcome }: { outcome: Outcome }) {
   }
 
   return (
-    <div className={`banner${failed ? " error" : saved ? " ok" : ""}`} role={failed ? "alert" : "status"}>
+    <div className={`banner live-banner${failed ? " error" : saved ? " ok" : ""}`} role={failed ? "alert" : "status"}>
       <p>{text}</p>
       <div className="actions">
         {saved && (
-          <button type="button" className="btn" onClick={() => nav("dashboard")}>
+          <button type="button" className="btn compact" onClick={() => nav("dashboard")}>
             Open the dashboard
           </button>
         )}
-        <button type="button" className="btn" onClick={dismissOutcome}>
+        <button type="button" className="btn compact" onClick={dismissOutcome}>
           Close
         </button>
       </div>
@@ -185,119 +65,55 @@ function OutcomeBanner({ outcome }: { outcome: Outcome }) {
   );
 }
 
-function LivePanel({ info, latest }: { info: StartInfo; latest: Update | null }) {
-  const [stopping, setStopping] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const count = latest?.spectrumCount ?? 0;
-  const goal = info.plannedSpectra ?? info.sizeLimitSpectra;
-  const axis = {
-    centerFrequencyHz: info.format.centerFrequencyHz,
-    sampleRateHz: info.format.sampleRateHz,
-    channels: info.format.channels,
-  };
-
-  const stop = async () => {
-    setStopping(true);
-    setFailure(await stopRecording());
-    setStopping(false);
-  };
-
+/** Pressed/unpressed button in a pane header; `tone` adds the series' line key. */
+function Toggle({ pressed, onClick, tone, children }: { pressed: boolean; onClick: () => void; tone?: PlotSeries["tone"]; children: ReactNode }) {
   return (
-    <section className="panel" aria-labelledby="live-title">
-      <div className="table-head">
-        <div>
-          <h2 id="live-title">
-            <span className="live-dot" aria-hidden="true" /> Recording: {info.setup.targetName || "untitled observation"}
-          </h2>
-          <p className="muted">
-            Spectra are written to this computer as they arrive. You can switch pages; recording continues.
-          </p>
-        </div>
-        <button type="button" className="btn primary" onClick={stop} disabled={stopping}>
-          {stopping ? "Stopping…" : "Stop and save"}
-        </button>
-      </div>
-
-      {failure && (
-        <p className="banner error" role="alert">
-          {failure}
-        </p>
+    <button type="button" className="pane-toggle" aria-pressed={pressed} onClick={onClick}>
+      {tone && (
+        <svg className="key" viewBox="0 0 14 8" width="14" height="8" aria-hidden="true">
+          <line className={`series ${tone}`} x1="1" y1="4" x2="13" y2="4" />
+        </svg>
       )}
-
-      <SpectrumPlot
-        axis={axis}
-        unit={info.format.unit}
-        series={
-          latest
-            ? [
-                { label: "Latest spectrum", values: latest.last, tone: "context" },
-                { label: "Average", values: latest.mean, tone: "primary" },
-              ]
-            : []
-        }
-        description={`Live spectrum: average of ${count} spectra and the latest spectrum.`}
-        placeholder={`Waiting for the first spectrum (${formatDuration(info.format.integrationS / info.timeScale)}).`}
-      />
-
-      <div
-        className="meter"
-        role="progressbar"
-        aria-label={info.plannedSpectra ? "Progress towards the planned duration" : "Progress towards the 50 MB file limit"}
-        aria-valuemin={0}
-        aria-valuemax={goal}
-        aria-valuenow={count}
-      >
-        <span style={{ width: `${Math.min(100, (count / goal) * 100)}%` }} />
-      </div>
-
-      <dl className="counters">
-        <div>
-          <dt>Spectra</dt>
-          <dd>
-            {count}
-            {info.plannedSpectra !== null && <span className="out-unit"> / {info.plannedSpectra}</span>}
-          </dd>
-        </div>
-        <div>
-          <dt>Total integration</dt>
-          <dd>{formatDuration(latest?.elapsedS ?? 0)}</dd>
-        </div>
-        <div>
-          <dt>File size</dt>
-          <dd>
-            {formatBytes(latest?.bytesWritten ?? 0)}
-            <span className="out-unit"> / {formatBytes(MAX_UPLOAD_BYTES)}</span>
-          </dd>
-        </div>
-        <div>
-          <dt>Expected relative noise</dt>
-          <dd>
-            {latest ? `${formatNumber(latest.relativeNoise * 100, 3)} %` : "…"}
-            <span className="out-formula">
-              <code>1/√(Δν·t)</code>
-              <span className="tag tag-k">S21</span>
-            </span>
-          </dd>
-        </div>
-      </dl>
-      {info.timeScale > 1 && (
-        <p className="muted">
-          Speed {formatNumber(info.timeScale, 0)}×: each integration of {formatDuration(info.format.integrationS)} is produced in{" "}
-          {formatDuration(info.format.integrationS / info.timeScale)}. Timestamps in the recording follow the integration
-          time.
-        </p>
-      )}
-    </section>
+      {children}
+    </button>
   );
 }
 
+function Key({ tone, children }: { tone: PlotSeries["tone"] | "burst"; children: ReactNode }) {
+  return (
+    <span className="pane-key">
+      <svg className="key" viewBox="0 0 14 8" width="14" height="8" aria-hidden="true">
+        {tone === "burst" ? (
+          <line className="burst-line" x1="7" y1="0" x2="7" y2="8" />
+        ) : (
+          <line className={`series ${tone}`} x1="1" y1="4" x2="13" y2="4" />
+        )}
+      </svg>
+      {children}
+    </span>
+  );
+}
+
+const SERIES = [
+  { id: "mean", label: "Mean", tone: "primary" },
+  { id: "maxHold", label: "Max hold", tone: "accent" },
+  { id: "last", label: "Last", tone: "context" },
+] as const;
+
 export function LivePage() {
   const recorder = useRecorder();
-  const [form, setForm] = useState<Form | null>(null);
-  const [synthetic, setSynthetic] = useState<SyntheticParams | null>(null);
-  const [errors, setErrors] = useState<Errors>({});
+  const [form, setForm] = useState<LiveForm | null>(remembered?.form ?? null);
+  const [synthetic, setSynthetic] = useState<SyntheticParams | null>(remembered?.synthetic ?? null);
+  const [errors, setErrors] = useState<FormErrors>({});
+  const [reveal, setReveal] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [visible, setVisible] = useState({ mean: true, maxHold: true, last: false });
+  const [xAxis, setXAxis] = useState<"frequency" | "velocity">("frequency");
+  const [showFlags, setShowFlags] = useState(true);
+  /** Frequency window of the spectrum plot [Hz]; `null` is the full band. */
+  const [zoom, setZoom] = useState<[number, number] | null>(null);
 
   useEffect(() => {
     if (!insideTauri()) {
@@ -306,34 +122,45 @@ export function LivePage() {
     }
     Promise.all([observeSettingsGet(), observeSyntheticDefaults(), initRecorder()])
       .then(([settings, defaults]) => {
-        setSynthetic(defaults);
-        setForm({
-          source: "synthetic",
-          frequency: formatInput(defaults.centerFrequencyHz / 1e6),
-          targetName: "",
-          azimuth: "180",
-          elevation: "45",
-          integration: formatInput(defaults.integrationS),
-          durationMin: "5",
-          channels: String(defaults.channels),
-          timeScale: "1",
-          notes: "",
-          latitude: formatInput(settings.site.latitudeDeg),
-          longitude: formatInput(settings.site.longitudeDeg),
-          height: formatInput(settings.site.heightM),
-          dish: settings.hardware.dish,
-          feed: settings.hardware.feed,
-          lna: settings.hardware.lna,
-          sdr: settings.hardware.sdr,
-          gain: settings.hardware.gain,
-          deviceName: settings.deviceName,
-        });
+        setSynthetic((current) => current ?? defaults);
+        setForm((current) => current ?? initialForm(settings, defaults));
       })
       .catch((error: unknown) => setFailure(`Could not load observation settings: ${describeError(error)}`));
   }, []);
 
+  useEffect(() => {
+    if (form && synthetic) remembered = { form, synthetic };
+  }, [form, synthetic]);
+
   const recording = recorder.recording;
+  const shown = recorder.lastRecording;
+  const latest = shown?.latest ?? null;
   const locked = recording !== null || starting;
+  const pointing = usePointing(form);
+  const live = useLiveRows(shown?.info.id ?? null, latest?.rows ?? 0);
+  const rows = live.rows;
+
+  // Axis of the shown recording; before the first one, the band in the form (or the defaults while it is being typed).
+  const formCenter = form ? parseNumber(form.frequency) : null;
+  const formRate = form ? parseNumber(form.sampleRate) : null;
+  const axis: FrequencyAxis = shown
+    ? shown.info.format
+    : formCenter && formRate && form
+      ? { centerFrequencyHz: formCenter * 1e6, sampleRateHz: formRate * 1e6, channels: Number(form.channels) }
+      : {
+          centerFrequencyHz: synthetic?.centerFrequencyHz ?? HI_REST_HZ,
+          sampleRateHz: synthetic?.sampleRateHz ?? 2.4e6,
+          channels: synthetic?.channels ?? 2048,
+        };
+  const formRest = form ? parseNumber(form.restFrequency) : null;
+  const restFrequencyHz = shown?.restFrequencyHz ?? (formRest ? formRest * 1e6 : HI_REST_HZ);
+  const integrationS = shown?.info.format.integrationS ?? 1;
+
+  const range = binRange(axis, rows.bins, zoom);
+  const rangeValues = useRangePower(rows, range);
+  const times = useMemo(() => Float32Array.from({ length: rows.count }, (_, i) => i * integrationS), [rows.count, integrationS]);
+  const markers = useMemo(() => burstStarts(rows, integrationS), [rows, integrationS]);
+
   const set = (key: FormKey) => (value: string) => {
     setForm((current) => (current ? { ...current, [key]: value } : current));
     setErrors((current) => ({ ...current, [key]: undefined }));
@@ -341,23 +168,25 @@ export function LivePage() {
 
   const start = async () => {
     if (!form || !synthetic) return;
-    const built = buildRequest(form, synthetic);
+    const tracking =
+      form.mode === "tracking" && pointing.target
+        ? { azimuthDeg: pointing.target.current.azDeg, elevationDeg: pointing.target.current.elDeg }
+        : null;
+    const built = buildRequest(form, synthetic, tracking);
     setErrors(built.errors);
     setFailure(null);
-    if (!built.request) return;
+    if (!built.request) {
+      setReveal((n) => n + 1);
+      return;
+    }
 
     setStarting(true);
     try {
       const fieldErrors = await startRecording(built.request);
       if (fieldErrors) {
-        const mapped: Errors = {};
-        const other: string[] = [];
-        for (const error of fieldErrors) {
-          const key = SERVER_FIELDS[error.field];
-          if (key) mapped[key] ??= error.message;
-          else other.push(error.message);
-        }
-        setErrors(mapped);
+        const { fields, other } = mapServerErrors(fieldErrors);
+        setErrors(fields);
+        setReveal((n) => n + 1);
         if (other.length > 0) setFailure(other.join(" "));
       }
     } catch (error) {
@@ -367,233 +196,223 @@ export function LivePage() {
     }
   };
 
-  const siteHasError = SITE_AND_HARDWARE.some((key) => errors[key]);
-  // A recording started before this page was opened decides the note, not the fresh form.
-  const sdr = (recording?.info.source ?? form?.source) === "sdr";
+  const stop = async () => {
+    setStopping(true);
+    // The rows of a recording can be read only while it runs, so the last ones are fetched first.
+    await live.flush();
+    setFailure(await stopRecording());
+    setStopping(false);
+  };
+
+  if (!form || !synthetic) {
+    return (
+      <div className="live-loading">
+        {failure ? (
+          <p className="banner error" role="alert">
+            {failure}
+          </p>
+        ) : (
+          <p className="muted">Loading the observation settings…</p>
+        )}
+      </div>
+    );
+  }
+
+  const series: PlotSeries[] = latest
+    ? SERIES.filter((entry) => visible[entry.id]).map((entry) => ({ label: entry.label, values: latest[entry.id], tone: entry.tone }))
+    : [];
+  const fullBand: [number, number] = [axis.centerFrequencyHz - axis.sampleRateHz / 2, axis.centerFrequencyHz + axis.sampleRateHz / 2];
+  const [lowHz, highHz] = zoom ?? fullBand;
+  const inWindow = latest ? valuesInBand(latest.mean, axis, lowHz, highHz) : [];
+  const cursor: Cursor | null = latest
+    ? {
+        lowHz,
+        highHz,
+        full: zoom === null,
+        restFrequencyHz,
+        meanPower: inWindow.length > 0 ? inWindow.reduce((sum, value) => sum + value, 0) / inWindow.length : null,
+        unit: shown?.info.format.unit ?? "raw",
+      }
+    : null;
+
+  const fieldMessages = (Object.keys(TOOLBAR_FIELDS) as FormKey[])
+    .filter((key) => errors[key])
+    .map((key) => `${TOOLBAR_FIELDS[key]}: ${errors[key]}`);
+  const panelHasErrors = (Object.keys(errors) as FormKey[]).some((key) => errors[key] && !(key in TOOLBAR_FIELDS));
+  const powerSeries = zoom
+    ? [
+        { label: "Whole band", values: rows.bandPower, tone: "context" as const },
+        { label: "Visible range", values: rangeValues, tone: "primary" as const },
+      ]
+    : [{ label: "Whole band", values: rows.bandPower, tone: "primary" as const }];
+  const placeholder = recording
+    ? `Waiting for the first spectrum (${formatDuration(recording.info.format.integrationS / recording.info.timeScale)}).`
+    : "Start a recording to see the spectrum here.";
 
   return (
-    <div className="tool">
-      <header className="tool-head">
-        <h1>Live observation</h1>
-        <p className="lead">
-          The source produces an averaged spectrum at a fixed interval; the plot shows the latest spectrum and the running
-          average. When you stop, the observation is saved on this computer.
-        </p>
-      </header>
-
-      {failure && (
-        <p className="banner error" role="alert">
-          {failure}
-        </p>
-      )}
-
-      {form && synthetic && (
-        <div className="tool-body">
-          <form className="panel form" onSubmit={(event) => event.preventDefault()} noValidate>
-            <h2>Observation</h2>
-            <SelectField
-              id="live-source"
-              label="Source"
-              value={form.source}
-              onChange={set("source")}
-              error={errors.source}
-              disabled={locked}
-              options={SOURCE_OPTIONS}
-            />
-            {sdr && (
-              <TextField
-                id="live-frequency"
-                label="Center frequency"
-                kind="decimal"
-                unit="MHz"
-                value={form.frequency}
-                onChange={set("frequency")}
-                error={errors.frequency}
-                disabled={locked}
-                hint="1420.405 is the hydrogen line; an FM station near 100 MHz is an easy first test"
-              />
-            )}
-            <TextField
-              id="live-target"
-              label="Target name"
-              value={form.targetName}
-              onChange={set("targetName")}
-              error={errors.targetName}
-              disabled={locked}
-              placeholder="Cygnus, l = 80°"
-            />
-            <TextField
-              id="live-azimuth"
-              label="Azimuth"
-              kind="decimal"
-              unit="°"
-              value={form.azimuth}
-              onChange={set("azimuth")}
-              error={errors.azimuth}
-              disabled={locked}
-              hint="From north towards east; south is 180°"
-            />
-            <TextField
-              id="live-elevation"
-              label="Elevation"
-              kind="decimal"
-              unit="°"
-              value={form.elevation}
-              onChange={set("elevation")}
-              error={errors.elevation}
-              disabled={locked}
-              hint="Above the horizon, 0 to 90"
-            />
-            <TextField
-              id="live-integration"
-              label="Integration per spectrum"
-              kind="decimal"
-              unit="s"
-              value={form.integration}
-              onChange={set("integration")}
-              error={errors.integration}
-              disabled={locked}
-              hint={sdr ? "0.1 s or more; a shorter time updates the plot more often, each spectrum noisier" : undefined}
-            />
-            <TextField
-              id="live-duration"
-              label="Total duration"
-              kind="decimal"
-              unit="min"
-              value={form.durationMin}
-              onChange={set("durationMin")}
-              error={errors.durationMin}
-              disabled={locked}
-              hint="Leave empty to record until you stop or the file reaches 50 MB"
-            />
-            <SelectField
-              id="live-channels"
-              label="Channels"
-              value={form.channels}
-              onChange={set("channels")}
-              error={errors.channels}
-              disabled={locked}
-              options={CHANNEL_OPTIONS}
-            />
-            {!sdr && (
-              <SelectField
-                id="live-speed"
-                label="Speed"
-                value={form.timeScale}
-                onChange={set("timeScale")}
-                error={errors.timeScale}
-                disabled={locked}
-                options={SPEED_OPTIONS}
-                hint="Synthetic source only: shortens a test run"
-              />
-            )}
-            <TextAreaField
-              id="live-notes"
-              label="Notes"
-              value={form.notes}
-              onChange={set("notes")}
-              error={errors.notes}
-              disabled={locked}
-              maxLength={4000}
-            />
-
-            <details className="fold" open={siteHasError || undefined}>
-              <summary>Site and hardware</summary>
-              <div className="fold-body">
-                <TextField
-                  id="live-latitude"
-                  label="Latitude"
-                  kind="decimal"
-                  unit="°"
-                  value={form.latitude}
-                  onChange={set("latitude")}
-                  error={errors.latitude}
-                  disabled={locked}
-                  hint="North positive"
-                />
-                <TextField
-                  id="live-longitude"
-                  label="Longitude"
-                  kind="decimal"
-                  unit="°"
-                  value={form.longitude}
-                  onChange={set("longitude")}
-                  error={errors.longitude}
-                  disabled={locked}
-                  hint="East positive"
-                />
-                <TextField
-                  id="live-height"
-                  label="Height"
-                  kind="decimal"
-                  unit="m"
-                  value={form.height}
-                  onChange={set("height")}
-                  error={errors.height}
-                  disabled={locked}
-                />
-                <p className="field-hint">
-                  The default is Denizli, Türkiye; longitude and height are approximate. <span className="tag">U</span> Enter
-                  your own site; it is remembered for the next observation.
-                </p>
-                {HARDWARE_FIELDS.map((field) => (
-                  <TextField
-                    key={field.key}
-                    id={`live-${field.key}`}
-                    label={field.label}
-                    value={form[field.key]}
-                    onChange={set(field.key)}
-                    error={errors[field.key]}
-                    disabled={locked}
-                    placeholder={field.placeholder}
-                  />
-                ))}
-                <TextField
-                  id="live-device"
-                  label="Device name"
-                  value={form.deviceName}
-                  onChange={set("deviceName")}
-                  error={errors.deviceName}
-                  disabled={locked}
-                  hint="The computer that records the observation"
-                />
-              </div>
-            </details>
-
-            <button type="button" className="btn primary" onClick={start} disabled={locked}>
-              {starting ? "Starting…" : recording ? "Recording" : "Start recording"}
-            </button>
-          </form>
-
-          <div className="results">
-            {sdr ? (
-              <p className="banner" role="note">
-                <strong>Source: RTL-SDR.</strong> The app reads raw samples through rtl_sdr (librtlsdr) and averages
-                their FFT spectra, as uncalibrated power. A raised region at the band center is the receiver's own DC
-                offset, not a signal; it moves with the center frequency. Tuner
-                gain is the number in Gain setting under Site and hardware, in dB; leave it empty for automatic gain.
-              </p>
-            ) : (
-              <p className="banner" role="note">
-                <strong>Source: synthetic.</strong> This data is generated on the computer, not received from the sky; it
-                exercises the pipeline until an SDR is connected. Model: system temperature{" "}
-                {formatNumber(synthetic.systemTemperatureK, 0)} K, {synthetic.components.length} Gaussian HI components, an
-                uncorrected bandpass and noise that follows the radiometer equation. <span className="tag">T</span>
-              </p>
-            )}
-
-            {recorder.lastOutcome && !recording && <OutcomeBanner outcome={recorder.lastOutcome} />}
-
-            {recording ? (
-              <LivePanel info={recording.info} latest={recording.latest} />
-            ) : (
-              <section className="panel empty" aria-label="Live spectrum">
-                <p>Start a recording to see the spectrum here.</p>
-              </section>
-            )}
-          </div>
+    <Workspace
+      toolbar={
+        <LiveToolbar
+          form={form}
+          set={set}
+          errors={errors}
+          locked={locked}
+          shown={shown}
+          running={recording !== null}
+          starting={starting}
+          stopping={stopping}
+          components={synthetic.components.length}
+          onStart={start}
+          onStop={stop}
+        />
+      }
+      inspector={
+        <LiveInspector
+          form={form}
+          set={set}
+          errors={errors}
+          locked={locked}
+          reveal={reveal}
+          shown={shown}
+          pointing={pointing}
+          cursor={cursor}
+        />
+      }
+    >
+      <div className="live-plots">
+        <div className="live-messages">
+          {failure && (
+            <p className="banner error live-banner" role="alert">
+              {failure}
+            </p>
+          )}
+          {fieldMessages.length > 0 && (
+            <p className="banner error live-banner" role="alert">
+              {fieldMessages.join(" ")}
+            </p>
+          )}
+          {panelHasErrors && (
+            <p className="banner error live-banner" role="alert">
+              Check the settings marked in the panel on the right.
+            </p>
+          )}
+          {recorder.lastOutcome && !recording && <OutcomeBanner outcome={recorder.lastOutcome} />}
         </div>
-      )}
-    </div>
+
+        <section className="live-pane live-spectrum" aria-labelledby="live-spectrum-title">
+          <div className="pane-head">
+            <h2 id="live-spectrum-title">Spectrum</h2>
+            <div className="pane-tools">
+              {SERIES.map((entry) => (
+                <Toggle
+                  key={entry.id}
+                  tone={entry.tone}
+                  pressed={visible[entry.id]}
+                  onClick={() => setVisible((current) => ({ ...current, [entry.id]: !current[entry.id] }))}
+                >
+                  {entry.label}
+                </Toggle>
+              ))}
+              <span className="pane-sep" aria-hidden="true" />
+              <Toggle pressed={xAxis === "frequency"} onClick={() => setXAxis("frequency")}>
+                MHz
+              </Toggle>
+              <Toggle pressed={xAxis === "velocity"} onClick={() => setXAxis("velocity")}>
+                km/s
+              </Toggle>
+              <HelpTip label="About the spectrum">
+                <p>
+                  The source produces an averaged spectrum at a fixed interval; the plot shows the latest spectrum and the
+                  running average. When you stop, the observation is saved on this computer.
+                </p>
+                <p>Mean: average of all spectra so far. Max hold: the highest value in each channel during the latest integration. Last: the latest spectrum.</p>
+                <p>km/s is the radio-convention velocity about the rest frequency in Receiver; frequency still increases to the right.</p>
+                <p>Scroll over the plot to zoom in, or drag across it to pick a frequency range; 0 returns to the full band.</p>
+              </HelpTip>
+            </div>
+          </div>
+          <div className="pane-body">
+            <SpectrumPlot
+              fill
+              axis={axis}
+              unit={shown?.info.format.unit ?? "raw"}
+              series={series}
+              xAxis={xAxis}
+              restFrequencyHz={restFrequencyHz}
+              onWindowChange={setZoom}
+              description={`Live spectrum: ${series.map((entry) => entry.label).join(", ") || "no series"} of ${latest?.spectrumCount ?? 0} spectra.`}
+              placeholder={placeholder}
+            />
+          </div>
+        </section>
+
+        <section className="live-pane live-waterfall" aria-labelledby="live-waterfall-title">
+          <div className="pane-head">
+            <h2 id="live-waterfall-title">Waterfall</h2>
+            <span className="pane-meta">
+              {rows.count} {rows.count === 1 ? "row" : "rows"}, oldest at the top
+            </span>
+            <div className="pane-tools">
+              <Toggle pressed={showFlags} onClick={() => setShowFlags(!showFlags)}>
+                Interference overlay
+              </Toggle>
+              <HelpTip label="About the waterfall">
+                <p>One row per spectrum, time downward; the frequency axis follows the spectrum above, zoom included.</p>
+                <p>
+                  Overlay: the strip at the right edge shows the share of flagged channels in each row (amber) and burst rows
+                  (red); dashed lines mark steady interference lines.
+                </p>
+              </HelpTip>
+            </div>
+          </div>
+          <div className="pane-body">
+            <WaterfallPlot
+              rows={rows.values}
+              rowCount={rows.count}
+              bins={rows.bins}
+              axis={axis}
+              window={zoom}
+              flagged={rows.flagged}
+              burst={rows.burst}
+              lineMarkersHz={latest?.rfi.steadyLinesHz}
+              showFlags={showFlags}
+            />
+            {rows.count === 0 && <p className="pane-empty">{live.error ?? "No spectra yet."}</p>}
+          </div>
+          {live.error && rows.count > 0 && (
+            <p className="field-error" role="alert">
+              Waterfall rows: {live.error}
+            </p>
+          )}
+        </section>
+
+        <section className="live-pane live-power" aria-labelledby="live-power-title">
+          <div className="pane-head">
+            <h2 id="live-power-title">Power vs time</h2>
+            <span className="pane-meta">
+              {powerSeries.map((entry) => (
+                <Key key={entry.label} tone={entry.tone}>
+                  {entry.label}
+                  {entry.label === "Visible range" && ` ${formatNumber(lowHz / 1e6, 3)}–${formatNumber(highHz / 1e6, 3)} MHz`}
+                </Key>
+              ))}
+              <Key tone="burst">Burst</Key>
+            </span>
+            <div className="pane-tools">
+              <HelpTip label="About power against time">
+                <p>
+                  Mean channel power of each spectrum: over the whole band, and over the range visible in the spectrum once you
+                  zoom in. Red lines mark the start of each burst. Time is recording time.
+                </p>
+              </HelpTip>
+            </div>
+          </div>
+          <div className="pane-body">
+            <TimeSeriesPlot times={times} series={powerSeries} markers={markers} description="Mean channel power against recording time" />
+            {rows.count === 0 && <p className="pane-empty">No spectra yet.</p>}
+          </div>
+        </section>
+      </div>
+    </Workspace>
   );
 }

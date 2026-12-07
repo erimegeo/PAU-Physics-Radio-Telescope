@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from "react";
 import { describeError } from "../auth/messages";
 import type { FieldError } from "../lib/api";
+import { HI_REST_HZ } from "../lib/observation";
 import {
   observeStart,
   observeStatus,
@@ -18,16 +19,20 @@ import {
   type Update,
 } from "./api";
 
+export type LiveRecording = { info: StartInfo; latest: Update | null; restFrequencyHz: number };
+
 export type RecorderState = {
   /** True once the first status query has completed. */
   ready: boolean;
-  recording: { info: StartInfo; latest: Update | null } | null;
+  recording: LiveRecording | null;
+  /** The running recording or, once it has ended, the last one; the live plots show it until the next start. */
+  lastRecording: LiveRecording | null;
   lastOutcome: Outcome | null;
   /** Number of completed recordings; observed to refresh the local list. */
   finishedCount: number;
 };
 
-let state: RecorderState = { ready: false, recording: null, lastOutcome: null, finishedCount: 0 };
+let state: RecorderState = { ready: false, recording: null, lastRecording: null, lastOutcome: null, finishedCount: 0 };
 const listeners = new Set<() => void>();
 let listening: Promise<unknown> | null = null;
 let initialization: Promise<void> | null = null;
@@ -54,13 +59,22 @@ export function initRecorder(): Promise<void> {
     // Listeners are registered once; a failed status query is retried on the next call.
     listening ??= Promise.all([
       onObserveUpdate((update) => {
-        if (state.recording) publish({ ...state, recording: { ...state.recording, latest: update } });
+        if (state.recording) {
+          const recording = { ...state.recording, latest: update };
+          publish({ ...state, recording, lastRecording: recording });
+        } else if (state.lastRecording) {
+          // The final update can arrive after the stop response; it still belongs to the last recording.
+          publish({ ...state, lastRecording: { ...state.lastRecording, latest: update } });
+        }
       }),
       onObserveFinished(finish),
     ]);
     await listening;
     const status = await observeStatus();
-    publish({ ...state, ready: true, recording: status.recording, lastOutcome: status.lastOutcome });
+    // shortcut: the status does not carry the rest frequency, so a recording found here (after a page reload) assumes HI;
+    // add it to StartInfo when the IPC contract next changes.
+    const recording = status.recording ? { ...status.recording, restFrequencyHz: HI_REST_HZ } : null;
+    publish({ ...state, ready: true, recording, lastRecording: recording ?? state.lastRecording, lastOutcome: status.lastOutcome });
   })().catch((error: unknown) => {
     initialization = null;
     throw error;
@@ -84,7 +98,8 @@ export function useRecorder(): RecorderState {
 export async function startRecording(request: StartRequest): Promise<FieldError[] | null> {
   const result = await observeStart(request);
   if (!result.ok) return result.errors;
-  publish({ ...state, recording: { info: result.value, latest: null }, lastOutcome: null });
+  const recording = { info: result.value, latest: null, restFrequencyHz: request.restFrequencyHz };
+  publish({ ...state, recording, lastRecording: recording, lastOutcome: null });
   return null;
 }
 
