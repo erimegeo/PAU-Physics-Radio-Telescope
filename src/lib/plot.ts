@@ -124,3 +124,34 @@ export function zoomAbout(
   const low = Math.min(Math.max(anchorHz - fraction * width, full[0]), full[1] - width);
   return [low, low + width];
 }
+
+/**
+ * Reduces `values` to at most `columns` groups of consecutive points, keeping each group's minimum
+ * and maximum (NaN when it has no finite value), so a single high point is never lost. With fewer
+ * points than columns every point is its own group.
+ */
+export function decimateMinMax(values: ArrayLike<number>, columns: number) {
+  const n = values.length;
+  const count = Math.max(0, Math.min(n, Math.floor(columns)));
+  const min = new Float32Array(count);
+  const max = new Float32Array(count);
+  const first = new Int32Array(count);
+  const last = new Int32Array(count);
+  for (let k = 0; k < count; k += 1) {
+    const from = Math.floor((k * n) / count);
+    const to = Math.floor(((k + 1) * n) / count) - 1;
+    let low = Number.NaN;
+    let high = Number.NaN;
+    for (let i = from; i <= to; i += 1) {
+      const v = values[i];
+      if (!Number.isFinite(v)) continue;
+      if (!(v >= low)) low = v;
+      if (!(v <= high)) high = v;
+    }
+    min[k] = low;
+    max[k] = high;
+    first[k] = from;
+    last[k] = to;
+  }
+  return { min, max, first, last };
+}

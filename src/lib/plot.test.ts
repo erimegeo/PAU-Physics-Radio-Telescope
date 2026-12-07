@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { binFrequencyHz, clampWindow, linePath, niceTicks, paddedRange, valuesInBand, zoomAbout } from "./plot";
+import { binFrequencyHz, clampWindow, decimateMinMax, linePath, niceTicks, paddedRange, valuesInBand, zoomAbout } from "./plot";
 
 describe("niceTicks", () => {
   it("picks round steps on multiples of 1, 2 and 5", () => {
@@ -109,5 +109,33 @@ describe("zoomAbout", () => {
     expect(zoomAbout([80, 100], 99, 2, [0, 100], 4)).toEqual([60, 100]);
     expect(zoomAbout([48, 52], 50, 0.1, [0, 100], 4)).toEqual([48, 52]);
     expect(zoomAbout([20, 80], 50, 2, [0, 100], 4)).toBeNull();
+  });
+});
+
+describe("decimateMinMax", () => {
+  it("keeps one point per column when there are fewer points than columns", () => {
+    const d = decimateMinMax(Float32Array.from([1, 5, 2]), 10);
+    expect(Array.from(d.min)).toEqual([1, 5, 2]);
+    expect(Array.from(d.max)).toEqual([1, 5, 2]);
+  });
+
+  it("never loses a single high value: each column keeps its min and max", () => {
+    const values = new Float32Array(1000).fill(1);
+    values[503] = 50;
+    values[10] = -4;
+    const d = decimateMinMax(values, 10);
+    expect(d.min.length).toBe(10);
+    expect(Math.max(...d.max)).toBe(50);
+    expect(Math.min(...d.min)).toBe(-4);
+    // columns tile the input: first of column k+1 is last of column k plus one
+    for (let k = 1; k < 10; k += 1) expect(d.first[k]).toBe(d.last[k - 1] + 1);
+    expect(d.last[9]).toBe(999);
+  });
+
+  it("ignores non-finite values", () => {
+    const d = decimateMinMax(Float32Array.from([Number.NaN, 2, 3, Number.NaN]), 2);
+    expect(d.min[0]).toBe(2);
+    expect(d.max[1]).toBe(3);
+    expect(d.max[1]).toBe(3);
   });
 });

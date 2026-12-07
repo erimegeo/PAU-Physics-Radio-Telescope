@@ -8,9 +8,9 @@
  * listed in the table view.
  */
 
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { formatNumber } from "../lib/format";
-import type { Unit } from "../lib/observation";
+import { HI_REST_HZ, type Unit } from "../lib/observation";
 import {
   binFrequencyHz,
   clampWindow,
@@ -22,15 +22,14 @@ import {
   zoomAbout,
   type FrequencyAxis,
 } from "../lib/plot";
-
-/** Rest frequency of the HI 21 cm hyperfine transition [Hz] (Hellwig et al. 1970; S32). Same value as in `rt-core`. */
-export const HI_REST_HZ = 1_420_405_751.768;
+import { frequencyHz, velocityKms } from "../lib/velocity";
+import { useElementSize } from "./useElementSize";
 
 export type PlotSeries = {
   label: string;
   values: ArrayLike<number>;
   /** `primary` is the series under study; `context` is a reference series drawn behind it. */
-  tone: "primary" | "context";
+  tone: "primary" | "context" | "accent";
 };
 
 type Props = {
@@ -41,29 +40,21 @@ type Props = {
   description: string;
   /** Placeholder shown while there is nothing to draw. */
   placeholder?: string;
+  /** Horizontal axis: frequency in MHz or Doppler velocity in km/s about `restFrequencyHz`. */
+  xAxis?: "frequency" | "velocity";
+  /** Rest frequency [Hz] for the velocity axis, the rest line and the offset readout. */
+  restFrequencyHz?: number;
+  /** Take the height from the container instead of the fixed height. */
+  fill?: boolean;
+  /** Reports the zoom window in Hz (whatever `xAxis` is), `null` when fully zoomed out. */
+  onWindowChange?: (window: [number, number] | null) => void;
 };
 
-const HEIGHT = 300;
+const FIXED_HEIGHT = 300;
 const MARGIN = { top: 26, right: 18, bottom: 40, left: 60 };
 const TABLE_ROWS = 256;
 /** Narrowest zoom, in channels. */
 const MIN_ZOOM_CHANNELS = 8;
-
-function useWidth(ref: RefObject<HTMLDivElement | null>): number {
-  const [width, setWidth] = useState(720);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    setWidth(Math.round(element.clientWidth) || 720);
-    const observer = new ResizeObserver((entries) => {
-      const measured = entries[0]?.contentRect.width;
-      if (measured) setWidth(Math.round(measured));
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [ref]);
-  return width;
-}
 
 /** Index of the point nearest to the given frequency. */
 function nearestIndex(axis: FrequencyAxis, points: number, hz: number): number {
@@ -101,9 +92,22 @@ function megahertz(hz: number, digits = 3): string {
   return formatNumber(hz / 1e6, digits);
 }
 
-export function SpectrumPlot({ axis, unit, series, description, placeholder }: Props) {
+export function SpectrumPlot({
+  axis,
+  unit,
+  series,
+  description,
+  placeholder,
+  xAxis = "frequency",
+  restFrequencyHz = HI_REST_HZ,
+  fill = false,
+  onWindowChange,
+}: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
-  const width = useWidth(wrapRef);
+  const size = useElementSize(wrapRef);
+  const width = size.width;
+  const HEIGHT = fill ? Math.max(size.height, 120) : FIXED_HEIGHT;
+  const velocity = xAxis === "velocity";
   const [hoverHz, setHoverHz] = useState<number | null>(null);
   const [tableOpen, setTableOpen] = useState(false);
   /** Zoomed frequency window [Hz]; `null` shows the full band. */
@@ -122,6 +126,12 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
   const plotHeight = HEIGHT - MARGIN.top - MARGIN.bottom;
   const bottom = MARGIN.top + plotHeight;
 
+  const windowChange = useRef(onWindowChange);
+  useEffect(() => {
+    windowChange.current = onWindowChange;
+  });
+  useEffect(() => windowChange.current?.(view), [view]);
+
   // A zoom belongs to one band; another observation starts from the full band.
   useEffect(() => setView(null), [axis.centerFrequencyHz, axis.sampleRateHz]);
 
@@ -133,7 +143,11 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
   const y = (value: number) => MARGIN.top + (1 - (value - yLow) / (yHigh - yLow)) * plotHeight;
 
   // Tick labels are about 45 px wide; one tick per 60 px avoids overlap.
-  const xTicks = niceTicks(lowHz / 1e6, highHz / 1e6, Math.max(4, Math.floor(plotWidth / 60)));
+  // Velocity is linear in frequency, so its ticks sit at the frequencies of round velocities.
+  const xTicks = velocity
+    ? niceTicks(velocityKms(highHz, restFrequencyHz), velocityKms(lowHz, restFrequencyHz), Math.max(4, Math.floor(plotWidth / 60)))
+    : niceTicks(lowHz / 1e6, highHz / 1e6, Math.max(4, Math.floor(plotWidth / 60)));
+  const tickX = (tick: number) => x(velocity ? frequencyHz(tick, restFrequencyHz) : tick * 1e6);
   const yTicks = niceTicks(yLow, yHigh, 5);
   const xDigits = tickDecimals(xTicks);
   const yDigits = tickDecimals(yTicks);
@@ -144,8 +158,8 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
   );
 
   const unitLabel = unit === "kelvin" ? "Temperature (K)" : "Power (raw units)";
-  const showRestLine = HI_REST_HZ > lowHz && HI_REST_HZ < highHz;
-  const restX = x(HI_REST_HZ);
+  const showRestLine = restFrequencyHz > lowHz && restFrequencyHz < highHz;
+  const restX = x(restFrequencyHz);
 
   // Cursor snaps to the nearest channel of the primary series.
   const snappedHz =
@@ -259,7 +273,7 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
   const tooltipOnLeft = snappedHz !== null && x(snappedHz) > MARGIN.left + plotWidth * 0.62;
 
   return (
-    <figure className="plot">
+    <figure className={fill ? "plot fill" : "plot"}>
       {drawn.length >= 2 && (
         <ul className="plot-legend">
           {drawn.map((entry) => (
@@ -321,14 +335,14 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
           <line className="baseline" x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={bottom} y2={bottom} />
           {xTicks.map((tick) => (
             <g key={tick}>
-              <line className="baseline" x1={x(tick * 1e6)} x2={x(tick * 1e6)} y1={bottom} y2={bottom + 5} />
-              <text className="tick" x={x(tick * 1e6)} y={bottom + 18} textAnchor="middle">
+              <line className="baseline" x1={tickX(tick)} x2={tickX(tick)} y1={bottom} y2={bottom + 5} />
+              <text className="tick" x={tickX(tick)} y={bottom + 18} textAnchor="middle">
                 {formatNumber(tick, xDigits)}
               </text>
             </g>
           ))}
           <text className="axis-title" x={MARGIN.left + plotWidth} y={HEIGHT - 4} textAnchor="end">
-            Frequency (MHz)
+            {velocity ? "Velocity (km/s)" : "Frequency (MHz)"}
           </text>
 
           {showRestLine && (
@@ -408,10 +422,14 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
                 : { left: x(snappedHz) + 12, top: MARGIN.top + 6 }
             }
           >
-            <p className="tooltip-x">{megahertz(snappedHz)} MHz</p>
+            <p className="tooltip-x">
+              {velocity
+                ? `${formatNumber(velocityKms(snappedHz, restFrequencyHz), 2)} km/s`
+                : `${megahertz(snappedHz)} MHz`}
+            </p>
             <p className="tooltip-sub">
-              {snappedHz >= HI_REST_HZ ? "+" : "−"}
-              {formatNumber(Math.abs(snappedHz - HI_REST_HZ) / 1e3, 1)} kHz from HI
+              {snappedHz >= restFrequencyHz ? "+" : "−"}
+              {formatNumber(Math.abs(snappedHz - restFrequencyHz) / 1e3, 1)} kHz from HI
             </p>
             {readout.map(({ entry, value }) => (
               <p className="tooltip-row" key={entry.label}>
