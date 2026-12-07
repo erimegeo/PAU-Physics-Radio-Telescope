@@ -1874,6 +1874,14 @@ tbody tr:hover td {
   min-width: 0;
 }
 
+/* Below 1200 px with the panel open the status would be clipped; the progress bar and the status
+   tooltip still give the planned total. A container query would contain the help popover. */
+@media (max-width: 1199px) {
+  .live-status-total {
+    display: none;
+  }
+}
+
 .tb-field {
   display: flex;
   flex: none;

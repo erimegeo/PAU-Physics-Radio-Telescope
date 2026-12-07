@@ -91,7 +91,7 @@ function Status({ shown, running }: { shown: LiveRecording | null; running: bool
         </span>
         <span>
           <strong>{count}</strong>
-          {info.plannedSpectra !== null ? ` / ${info.plannedSpectra}` : " spectra"}
+          <span className="live-status-total">{info.plannedSpectra !== null ? ` / ${info.plannedSpectra}` : " spectra"}</span>
         </span>
         <span>σ {noise}</span>
         <span>{leftText}</span>
