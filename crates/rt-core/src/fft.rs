@@ -92,16 +92,22 @@ pub fn sk_sigma(m: u64) -> f64 {
     sk_variance(m as f64).sqrt()
 }
 
-/// Number of simulated integrations behind the null table of one block count.
-const NULL_TRIALS: usize = 1 << 18;
+/// Largest M with a simulated null table; above it the Cornish-Fisher quantile is used.
+const TABLE_MAX_M: u64 = 4096;
 
-/// Sorted SK values of [`NULL_TRIALS`] simulated clean integrations, per block count M.
+/// Simulated integrations behind the null table of M: 2^25/M, clamped to [2^13, 2^18], which bounds
+/// the build at about 2^25 ln calls.
+fn null_trials(m: u64) -> usize {
+    ((1u64 << 25) / m).clamp(1 << 13, 1 << 18) as usize
+}
+
+/// Sorted SK values of simulated clean integrations, per block count M ≤ [`TABLE_MAX_M`].
 fn null_table(m: u64) -> Arc<Vec<f64>> {
     static TABLES: OnceLock<Mutex<HashMap<u64, Arc<Vec<f64>>>>> = OnceLock::new();
     let mut tables = TABLES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     Arc::clone(tables.entry(m).or_insert_with(|| {
         let mut rng = Rng::new(0x5EED_5C00 ^ m as u32);
-        let mut table: Vec<f64> = (0..NULL_TRIALS)
+        let mut table: Vec<f64> = (0..null_trials(m))
             .map(|_| {
                 let (mut s1, mut s2) = (0.0, 0.0);
                 for _ in 0..m {
@@ -117,13 +123,69 @@ fn null_table(m: u64) -> Arc<Vec<f64>> {
     }))
 }
 
-/// Inverse CDF of SK for Gaussian noise (M ≥ 2 blocks of one exponential power each), `u` in [0, 1):
-/// linear interpolation in a cached, sorted table of 2^18 simulated SK values (fixed seed, built on
-/// first use per M, about 0.2 s at M = 117). The synthetic source draws clean-channel SK values from
-/// this too, so detector and simulator share one distribution. Returns 1 for M < 2.
+/// Inverse of the standard normal CDF (Acklam's rational approximation, relative error ~1e-9).
+fn normal_quantile(p: f64) -> f64 {
+    const A: [f64; 6] = [
+        -3.969_683_028_665_376e1,
+        2.209_460_984_245_205e2,
+        -2.759_285_104_469_687e2,
+        1.383_577_518_672_69e2,
+        -3.066_479_806_614_716e1,
+        2.506_628_277_459_239,
+    ];
+    const B: [f64; 5] = [
+        -5.447_609_879_822_406e1,
+        1.615_858_368_580_409e2,
+        -1.556_989_798_598_866e2,
+        6.680_131_188_771_972e1,
+        -1.328_068_155_288_572e1,
+    ];
+    const C: [f64; 6] = [
+        -7.784_894_002_430_293e-3,
+        -3.223_964_580_411_365e-1,
+        -2.400_758_277_161_838,
+        -2.549_732_539_343_734,
+        4.374_664_141_464_968,
+        2.938_163_982_698_783,
+    ];
+    const D: [f64; 4] =
+        [7.784_695_709_041_462e-3, 3.224_671_290_700_398e-1, 2.445_134_137_142_996, 3.754_408_661_907_416];
+    const P_LOW: f64 = 0.024_25;
+    let tail = |q: f64| {
+        (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
+            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+    };
+    if p < P_LOW {
+        tail((-2.0 * p.ln()).sqrt())
+    } else if p > 1.0 - P_LOW {
+        -tail((-2.0 * (1.0 - p).ln()).sqrt())
+    } else {
+        let q = p - 0.5;
+        let r = q * q;
+        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
+            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
+    }
+}
+
+/// Inverse CDF of SK for Gaussian noise (M blocks of one exponential power each), `u` in [0, 1).
+/// Two regimes behind one function so they cannot drift apart: for M ≤ 4096, linear interpolation in
+/// a cached, sorted table of simulated SK values (fixed seed, built on first use per M, at most
+/// about 0.2 s; the table build cost grows with M, hence the cap); above that SK is nearly normal and
+/// a table would be slow, so first-order Cornish-Fisher from the exact moments of Nita & Gary 2010:
+/// q(u) = 1 + σ·(z + (z² − 1)·γ/6), z = Φ⁻¹(u), σ = √μ2, γ = μ3/μ2^1.5,
+/// μ3 = 16M³(5M−7) / ((M−1)²(M+2)(M+3)(M+4)(M+5)). The synthetic source draws clean-channel SK values
+/// from this too, so detector and simulator share one distribution. Returns 1 for M < 2.
 pub fn sk_null_sample(m: u64, u: f64) -> f64 {
     if m < 2 {
         return 1.0;
+    }
+    if m > TABLE_MAX_M {
+        let mf = m as f64;
+        let mu2 = sk_variance(mf);
+        let mu3 = 16.0 * mf.powi(3) * (5.0 * mf - 7.0)
+            / ((mf - 1.0).powi(2) * (mf + 2.0) * (mf + 3.0) * (mf + 4.0) * (mf + 5.0));
+        let z = normal_quantile(u.clamp(1e-12, 1.0 - 1e-12));
+        return 1.0 + mu2.sqrt() * (z + (z * z - 1.0) * mu3 / mu2.powf(1.5) / 6.0);
     }
     let table = null_table(m);
     let position = u.clamp(0.0, 1.0) * (table.len() - 1) as f64;

@@ -1,4 +1,6 @@
 use super::*;
+use crate::spectrum::{flag_at, flagged_count, pack_flags};
+use crate::synthetic::Rng;
 
 /// Direct O(N²) DFT for comparison.
 fn dft(re: &[f32], im: &[f32]) -> (Vec<f64>, Vec<f64>) {
@@ -66,9 +68,6 @@ fn take_averages_blocks_and_starts_over() {
     assert!(second[n / 2 - 3] < 1e-3);
 }
 
-use crate::spectrum::{flag_at, flagged_count, pack_flags};
-use crate::synthetic::Rng;
-
 /// Gaussian IQ block (σ = 30 per component); with `burst_bin`, a complex Gaussian amplitude is added
 /// to that FFT bin with 4× the noise power there, so the bin carries 5× power in total.
 // A constant-amplitude (CW) burst is invisible to SK at this power and duty cycle (SK − 1 ≈ 1.4); the
@@ -98,6 +97,7 @@ fn sk_is_one_for_gaussian_noise() {
     let mut sk_sum = 0.0;
     let integrations: usize = 5;
     let mut spectrometer = Spectrometer::new(n);
+    let fft = Fft::new(n);
     for _ in 0..integrations {
         let (mut s1, mut s2) = (vec![0.0f64; n], vec![0.0f64; n]);
         for _ in 0..m {
@@ -106,7 +106,7 @@ fn sk_is_one_for_gaussian_noise() {
             // Independent S1, S2 of the same block, to check the mean SK without the flag logic.
             let (mut re, mut im): (Vec<f32>, Vec<f32>) =
                 block.chunks(2).map(|p| ((f32::from(p[0]) - 127.5) / 127.5, (f32::from(p[1]) - 127.5) / 127.5)).unzip();
-            Fft::new(n).transform(&mut re, &mut im);
+            fft.transform(&mut re, &mut im);
             for k in 0..n {
                 let p = f64::from(re[k] * re[k] + im[k] * im[k]);
                 s1[k] += p;
@@ -120,7 +120,6 @@ fn sk_is_one_for_gaussian_noise() {
     }
     let mean_sk = sk_sum / integrations as f64;
     let rate = flagged as f64 / (integrations * n) as f64;
-    println!("mean SK {mean_sk}, flagged rate {rate}");
     assert!((mean_sk - 1.0).abs() < 0.01, "mean SK {mean_sk}");
     assert!(rate <= 0.005, "flagged rate {rate}");
 }
@@ -135,6 +134,7 @@ fn sk_flags_a_burst() {
         spectrometer.add_block(&noise_block(&mut rng, n, (i % 10 < 3).then_some(bin)));
     }
     let integration = spectrometer.take();
+    // The seed is load-bearing: per-trial detection at 5× power in 30% of blocks is only about 83%.
     assert!(flag_at(&integration.flags, n / 2 + bin), "burst channel must be flagged");
     assert!(flagged_count(&integration.flags, n) <= 3, "only the burst channel and a few stragglers");
 }
@@ -182,4 +182,32 @@ fn sk_is_all_clear_with_fewer_than_two_blocks() {
     let integration = spectrometer.take();
     assert_eq!(integration.flags, vec![0]);
     assert!(integration.mean.iter().all(|v| v.is_finite()));
+}
+
+// 0.2σ, not 0.1σ: a 2^13-trial table has a 0.00135-quantile error of about 0.09σ.
+#[test]
+fn thresholds_are_continuous_across_the_table_switch() {
+    let (lo, hi) = sk_thresholds(4096);
+    let (lo2, hi2) = sk_thresholds(4097);
+    let sigma = sk_sigma(4096);
+    assert!((lo - lo2).abs() < 0.2 * sigma, "lo {lo} {lo2}");
+    assert!((hi - hi2).abs() < 0.2 * sigma, "hi {hi} {hi2}");
+}
+
+#[test]
+fn thresholds_for_a_huge_block_count_are_finite_and_instant() {
+    let started = std::time::Instant::now();
+    let (lo, hi) = sk_thresholds(100_000);
+    assert!(started.elapsed() < std::time::Duration::from_millis(50));
+    let sigma = sk_sigma(100_000);
+    assert!(lo.is_finite() && hi.is_finite() && lo < 1.0 && hi > 1.0);
+    assert!(1.0 - lo > 2.5 * sigma && 1.0 - lo < 3.5 * sigma, "lo {lo}");
+    assert!(hi - 1.0 > 2.5 * sigma && hi - 1.0 < 3.5 * sigma, "hi {hi}");
+}
+
+#[test]
+fn normal_quantile_matches_known_values() {
+    assert!((normal_quantile(0.001_349_9) + 3.0).abs() < 1e-4);
+    assert!(normal_quantile(0.5).abs() < 1e-9);
+    assert!((normal_quantile(0.975) - 1.959_964).abs() < 1e-5);
 }
