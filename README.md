@@ -384,6 +384,8 @@ from whatever repository its `.env` names.
 | `pnpm test:rls` | Row-level security with two ordinary accounts and, if its code is given, an admin: reading, writing, invalidation and restoration |
 | `pnpm test:integration` | End-to-end upload of an observation produced by the Rust code |
 
+The astronomy tests compare against `crates/rt-core/tests/fixtures/astro.json`; regenerate it with `python3 scripts/astro-fixtures.py` in a virtualenv that has `astropy` (developer machines only, no network needed).
+
 The last two need a running Supabase. A local stack for them uses ports 55321 (API) and 55322
 (database):
 

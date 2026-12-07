@@ -3,6 +3,7 @@
 //!
 //! All functions are pure; the crate does no I/O and does not read the clock.
 
+pub mod astro;
 pub mod constants;
 pub mod dish;
 pub mod fft;
