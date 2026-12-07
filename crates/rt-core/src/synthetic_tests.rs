@@ -319,6 +319,8 @@ fn rfi_defaults_and_validation() {
         RfiInjection { carrier_k: -1.0, ..rfi(None) },
         RfiInjection { bursts_per_minute: f64::NAN, ..rfi(None) },
         RfiInjection { carrier_offset_hz: Some(f64::INFINITY), ..rfi(None) },
+        RfiInjection { carrier_offset_hz: Some(1_300_000.0), ..rfi(None) },
+        RfiInjection { bursts_per_minute: 601.0, ..rfi(None) },
     ] {
         let errors = SyntheticParams { rfi: Some(bad), ..SyntheticParams::default() }.validate();
         assert_eq!(fields(&errors), ["synthetic.rfi"]);

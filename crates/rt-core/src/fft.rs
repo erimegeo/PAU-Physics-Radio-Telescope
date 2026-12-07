@@ -204,6 +204,11 @@ pub fn sk_thresholds(m: u64) -> (f64, f64) {
     (sk_null_sample(m, 0.001_349_9), sk_null_sample(m, 0.998_650_1))
 }
 
+/// Whether a channel with kurtosis `sk` is flagged: outside the (lo, hi) of [`sk_thresholds`].
+pub fn sk_is_flagged(sk: f64, (lo, hi): (f64, f64)) -> bool {
+    sk < lo || sk > hi
+}
+
 /// Averages the power spectra of consecutive N-sample blocks of unsigned 8-bit IQ (bytes I, Q,
 /// I, Q, …; 127.5 is zero).
 pub struct Spectrometer {
@@ -263,11 +268,11 @@ impl Spectrometer {
             vec![false; n]
         } else {
             let m = self.blocks;
-            let (lo, hi) = sk_thresholds(m);
+            let thresholds = sk_thresholds(m);
             (0..n)
                 .map(|k| {
                     let sk = spectral_kurtosis(self.sum[order(k)], self.sum_sq[order(k)], m);
-                    sk < lo || sk > hi
+                    sk_is_flagged(sk, thresholds)
                 })
                 .collect()
         };

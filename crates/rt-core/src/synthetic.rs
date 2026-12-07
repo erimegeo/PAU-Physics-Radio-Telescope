@@ -11,12 +11,15 @@
 use serde::{Deserialize, Serialize};
 
 use crate::constants::HI_REST_HZ;
-use crate::fft::{sk_null_sample, sk_thresholds, spectral_kurtosis};
+use crate::fft::{sk_is_flagged, sk_null_sample, sk_thresholds, spectral_kurtosis};
 use crate::spectrum::{Integration, SourceKind, SpectrumFormat, SpectrumSource, Unit, pack_flags};
 use crate::validation::FieldError;
 
 /// Lower limit on Δν·t; below it the radiometer noise is not well approximated as Gaussian.
 const MIN_TIME_BANDWIDTH: f64 = 100.0;
+
+/// Upper limit on the injected burst rate; keeps the burst list and scheduling loop bounded.
+const MAX_BURSTS_PER_MINUTE: f64 = 600.0;
 
 /// Maximum number of Gaussian HI components.
 pub const MAX_COMPONENTS: usize = 8;
@@ -143,15 +146,15 @@ impl SyntheticParams {
 
         if let Some(r) = &self.rfi {
             let ok = r.carrier_offset_hz.is_none_or(f64::is_finite)
-                && [r.carrier_k, r.bursts_per_minute, r.burst_duration_s, r.burst_k]
-                    .iter()
-                    .all(|v| v.is_finite() && *v >= 0.0)
+                && r.carrier_offset_hz.is_none_or(|o| o.abs() <= self.sample_rate_hz / 2.0)
+                && (0.0..=MAX_BURSTS_PER_MINUTE).contains(&r.bursts_per_minute)
+                && [r.carrier_k, r.burst_duration_s, r.burst_k].iter().all(|v| v.is_finite() && *v >= 0.0)
                 && r.burst_width_hz.is_finite()
                 && r.burst_width_hz > 0.0;
             if !ok {
                 errors.push(FieldError::new(
                     "synthetic.rfi",
-                    "Interference values must be finite and zero or more, and the burst width greater than zero.",
+                    "Interference values must be finite and zero or more, the burst width greater than zero, the carrier within the band and at most 600 bursts per minute.",
                 ));
             }
         }
@@ -264,7 +267,7 @@ impl SyntheticSource {
             .collect();
 
         let blocks =
-            ((params.integration_s * params.sample_rate_hz / f64::from(params.channels)).round() as u64).max(2);
+            ((params.integration_s * params.sample_rate_hz / f64::from(params.channels)).round() as u64).max(1);
         let channels = params.channels as usize;
         let carrier_channel = params.rfi.and_then(|r| r.carrier_offset_hz).and_then(|offset| {
             let k = (offset / format.channel_width_hz()).round() + f64::from(params.channels / 2);
@@ -298,7 +301,8 @@ impl SyntheticSource {
     }
 
     /// Spectral kurtosis per channel of the last integration (tests only).
-    pub fn last_sk(&self) -> &[f64] {
+    #[cfg(test)]
+    pub(crate) fn last_sk(&self) -> &[f64] {
         &self.last_sk
     }
 
@@ -410,7 +414,8 @@ impl SpectrumSource for SyntheticSource {
                 }
             };
             self.last_sk[k] = sk;
-            flagged[k] = sk < self.thresholds.0 || sk > self.thresholds.1;
+            // Fewer than two blocks: SK is undefined, all clear, as in the FFT path.
+            flagged[k] = m >= 2 && sk_is_flagged(sk, self.thresholds);
         }
         Ok(Integration { mean, max_hold, flags: pack_flags(&flagged) })
     }
