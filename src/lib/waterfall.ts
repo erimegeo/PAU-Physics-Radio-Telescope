@@ -4,7 +4,8 @@ import { binFrequencyHz, type FrequencyAxis } from "./plot";
 
 /**
  * Averages `rows` rows of `bins` values into `targetRows` rows. Each source row belongs to exactly one
- * output row, so nothing is skipped. With fewer rows than the target the input is returned as it is.
+ * output row, so nothing is skipped. With fewer rows than the target the input is returned as it is
+ * (a view, `subarray`, of `values`: callers must not mutate the result).
  */
 export function timeBin(values: Float32Array, rows: number, bins: number, targetRows: number): Float32Array {
   if (rows <= targetRows || targetRows < 1) return values.subarray(0, rows * bins);
@@ -54,14 +55,16 @@ export function percentileRange(values: ArrayLike<number>, lo = 0.02, hi = 0.98)
   return low === high ? [low, low + 1] : [low, high];
 }
 
-/** First and one-past-last bin covered by a frequency window (`null` is the full band); at least one bin. */
+/**
+ * The frequency window (`null` is the full band) in bin coordinates, where bin k spans [k, k + 1] and
+ * is centred on `binFrequencyHz(axis, bins, k)`. Fractional, so the image covers exactly the window
+ * the spectrum plot shows; the span may reach past [0, bins] by up to half a bin.
+ */
 export function columnSpan(axis: FrequencyAxis, bins: number, window: [number, number] | null): [number, number] {
-  if (!window) return [0, bins];
-  const width = axis.sampleRateHz / bins;
-  const edge = binFrequencyHz(axis, bins, 0) - width / 2;
-  const start = Math.min(bins - 1, Math.max(0, Math.floor((window[0] - edge) / width)));
-  const end = Math.min(bins, Math.max(start + 1, Math.ceil((window[1] - edge) / width)));
-  return [start, end];
+  const first = binFrequencyHz(axis, bins, 0);
+  const width = bins > 1 ? binFrequencyHz(axis, bins, 1) - first : axis.sampleRateHz;
+  const [lo, hi] = window ?? [axis.centerFrequencyHz - axis.sampleRateHz / 2, axis.centerFrequencyHz + axis.sampleRateHz / 2];
+  return [(lo - first) / width + 0.5, (hi - first) / width + 0.5];
 }
 
 /**
@@ -84,8 +87,11 @@ export function paintWaterfall(
   const starts = new Int32Array(width);
   const ends = new Int32Array(width);
   for (let px = 0; px < width; px += 1) {
-    starts[px] = b0 + Math.floor((px * (b1 - b0)) / width);
-    ends[px] = Math.min(b1, Math.max(starts[px] + 1, b0 + Math.ceil(((px + 1) * (b1 - b0)) / width)));
+    // Pixel column px covers bin coordinates [a, b); it touches every bin that interval overlaps.
+    const a = b0 + (px * (b1 - b0)) / width;
+    const b = b0 + ((px + 1) * (b1 - b0)) / width;
+    starts[px] = Math.min(bins - 1, Math.max(0, Math.floor(a)));
+    ends[px] = Math.min(bins, Math.max(starts[px] + 1, Math.ceil(b)));
   }
   for (let py = 0; py < height; py += 1) {
     const rowBase = Math.min(rowsOut - 1, Math.floor((py * rowsOut) / height)) * bins;

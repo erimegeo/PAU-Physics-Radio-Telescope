@@ -10,6 +10,12 @@ import { binRowCounts, columnSpan, paintWaterfall, percentileRange, timeBin } fr
 import type { FrequencyAxis } from "../lib/plot";
 import { useElementSize } from "./useElementSize";
 
+/**
+ * Redraw contract: the image is recomputed when the `rows` array identity, `rowCount`, `bins`, the
+ * size, `axis` or `window` change. The live screen appends rows into a growing buffer and raises
+ * `rowCount` with every append; a new recording gets a new array. Rows beyond `rowCount` are ignored.
+ * Editing existing rows in place (or wrapping a ring buffer at constant `rowCount`) is not detected.
+ */
 type Props = {
   rows: Float32Array;
   rowCount: number;
@@ -50,7 +56,7 @@ export function WaterfallPlot({ rows, rowCount, bins, axis, window, flagged, bur
   const binned = useMemo(() => {
     const n = Math.min(rowCount, Math.floor(rows.length / Math.max(bins, 1)));
     const out = timeBin(rows, n, bins, ph);
-    return { values: out, rows: n === 0 ? 0 : out.length / bins, range: percentileRange(sample(out)) };
+    return { n, values: out, rows: n === 0 ? 0 : out.length / bins, range: percentileRange(sample(out)) };
   }, [rows, rowCount, bins, ph]);
 
   const image = useMemo(() => {
@@ -87,8 +93,8 @@ export function WaterfallPlot({ rows, rowCount, bins, axis, window, flagged, bur
       context.globalAlpha = 1;
     };
     // Flag strip on the right edge of the image, burst strip next to it.
-    if (flagged) strip(binRowCounts(flagged.subarray(0, rowCount), ph, "mean"), style.getPropertyValue("--series-1") || "#e3a44a", left + pw - stripW);
-    if (burst) strip(binRowCounts(burst.subarray(0, rowCount), ph, "any"), style.getPropertyValue("--warn") || "#f08a7e", left + pw - 2 * stripW - 1);
+    if (flagged) strip(binRowCounts(flagged.subarray(0, binned.n), ph, "mean"), style.getPropertyValue("--series-1") || "#e3a44a", left + pw - stripW);
+    if (burst) strip(binRowCounts(burst.subarray(0, binned.n), ph, "any"), style.getPropertyValue("--warn") || "#f08a7e", left + pw - 2 * stripW - 1);
 
     if (lineMarkersHz?.length) {
       const [lowHz, highHz] = window ?? [axis.centerFrequencyHz - axis.sampleRateHz / 2, axis.centerFrequencyHz + axis.sampleRateHz / 2];
@@ -105,7 +111,7 @@ export function WaterfallPlot({ rows, rowCount, bins, axis, window, flagged, bur
       }
       context.setLineDash([]);
     }
-  }, [image, showFlags, flagged, burst, rowCount, lineMarkersHz, window, axis, width, ph, pw, dpr]);
+  }, [image, binned, showFlags, flagged, burst, lineMarkersHz, window, axis, width, ph, pw, dpr]);
 
   return (
     <div className="waterfall" ref={wrapRef}>

@@ -57,10 +57,44 @@ describe("COLORMAP", () => {
 });
 
 describe("columnSpan", () => {
-  it("maps a frequency window to a bin range", () => {
-    const axis = { centerFrequencyHz: 100, sampleRateHz: 10, channels: 10 };
-    expect(columnSpan(axis, 10, null)).toEqual([0, 10]);
-    expect(columnSpan(axis, 10, [100, 104])).toEqual([5, 10]);
+  const axis = { centerFrequencyHz: 100, sampleRateHz: 10, channels: 10 };
+  // bin k is centred on binFrequencyHz = 95 + k and spans [k, k + 1] in bin coordinates
+  it("is fractional and uses bin-centre conventions", () => {
+    expect(columnSpan(axis, 10, null)).toEqual([0.5, 10.5]);
+    expect(columnSpan(axis, 10, [100, 104.5])).toEqual([5.5, 10]);
+  });
+});
+
+describe("waterfall and spectrum share one frequency mapping", () => {
+  const axis = { centerFrequencyHz: 1000, sampleRateHz: 100, channels: 100 };
+  const W = 50;
+  const paintSpike = (k: number, window: [number, number] | null) => {
+    const binned = new Float32Array(100);
+    binned[k] = 1;
+    const rgba = new Uint8ClampedArray(W * 4);
+    paintWaterfall(rgba, W, 1, binned, 100, 1, columnSpan(axis, 100, window), 0, 1);
+    const lit: number[] = [];
+    for (let px = 0; px < W; px += 1) if (rgba[px * 4] !== COLORMAP[0]) lit.push(px);
+    return lit;
+  };
+  const low = 1000 - 50;
+
+  it("full band: first and last bins land in the first and last columns", () => {
+    expect(paintSpike(0, null)).toContain(0);
+    expect(paintSpike(99, null)).toContain(W - 1);
+    expect(paintSpike(0, null)).not.toContain(W - 1);
+  });
+
+  it("a bin centred at f lands in the column whose interval contains f (full band and zoomed, mid-bin edges)", () => {
+    for (const window of [null, [1003.3, 1021.7], [951.25, 990.5]] as ([number, number] | null)[]) {
+      const [lo, hi] = window ?? [low, low + 100];
+      for (const k of [3, 10, 40, 55, 70]) {
+        const f = low + k; // binFrequencyHz(axis, 100, k)
+        if (f < lo || f > hi) continue;
+        const column = Math.min(W - 1, Math.floor(((f - lo) / (hi - lo)) * W));
+        expect(paintSpike(k, window), `k=${k} window=${window}`).toContain(column);
+      }
+    }
   });
 });
 

@@ -136,6 +136,5 @@ describe("decimateMinMax", () => {
     const d = decimateMinMax(Float32Array.from([Number.NaN, 2, 3, Number.NaN]), 2);
     expect(d.min[0]).toBe(2);
     expect(d.max[1]).toBe(3);
-    expect(d.max[1]).toBe(3);
   });
 });
