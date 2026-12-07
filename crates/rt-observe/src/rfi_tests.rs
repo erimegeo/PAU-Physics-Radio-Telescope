@@ -234,6 +234,22 @@ fn injected_carrier_is_one_steady_line() {
 }
 
 #[test]
+fn bursts_do_not_make_steady_lines() {
+    // The live page's example interference. Bursts raise the scatter of the channels they hit for a
+    // whole minute; judged against the radiometer noise alone, 19 false lines appeared in 8 minutes.
+    let rfi = RfiInjection {
+        carrier_offset_hz: Some(300_000.0),
+        carrier_k: 2.0,
+        bursts_per_minute: 30.0,
+        burst_duration_s: 0.3,
+        burst_width_hz: 100_000.0,
+        burst_k: 10.0,
+    };
+    let (format, lines) = synthetic_lines(SyntheticParams { rfi: Some(rfi), ..SyntheticParams::default() }, 180.0);
+    assert_eq!(lines, vec![format.center_frequency_hz + 300_000.0], "{lines:?}");
+}
+
+#[test]
 fn clean_recordings_rarely_start_with_a_burst() {
     // 100 clean 10 s recordings. With MIN_SAMPLES = 10, four start with a false burst; with 30 only
     // seed 16 does, a real 5σ̂ excursion at spectrum 58 that 50 samples would not prevent either.

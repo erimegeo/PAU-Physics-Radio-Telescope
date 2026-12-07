@@ -78,6 +78,8 @@ pub struct RfiTracker {
     flag_counts: Vec<u32>,
     /// Per channel: sum of the means in the window.
     mean_sums: Vec<f64>,
+    /// Per channel: sum of the squared means in the window.
+    square_sums: Vec<f64>,
     flagged_total: u64,
     spectra_total: u64,
     bursts: u32,
@@ -101,6 +103,7 @@ impl RfiTracker {
             window: VecDeque::new(),
             flag_counts: vec![0; channels],
             mean_sums: vec![0.0; channels],
+            square_sums: vec![0.0; channels],
             flagged_total: 0,
             spectra_total: 0,
             bursts: 0,
@@ -140,6 +143,7 @@ impl RfiTracker {
         for k in 0..channels {
             self.flag_counts[k] += u32::from(flag_at(&integration.flags, k));
             self.mean_sums[k] += f64::from(integration.mean[k]);
+            self.square_sums[k] += f64::from(integration.mean[k]).powi(2);
         }
         self.window.push_back(Entry {
             t_s,
@@ -152,6 +156,7 @@ impl RfiTracker {
                 for k in 0..channels {
                     self.flag_counts[k] -= u32::from(flag_at(&old.flags, k));
                     self.mean_sums[k] -= f64::from(old.mean[k]);
+                    self.square_sums[k] -= f64::from(old.mean[k]).powi(2);
                 }
             }
         }
@@ -182,7 +187,10 @@ impl RfiTracker {
             buffer.clear();
             buffer.extend_from_slice(&means[k.saturating_sub(half)..(k + half + 1).min(channels)]);
             let baseline = median(&mut buffer);
-            let sigma = baseline.abs() * relative_noise;
+            // Bursts raise a channel's scatter well above the radiometer noise for the whole window, and
+            // its noise peaks then pass for narrow lines; judge against whichever is larger.
+            let scatter = (self.square_sums[k] / n as f64 - means[k].powi(2)).max(0.0).sqrt() / (n as f64).sqrt();
+            let sigma = (baseline.abs() * relative_noise).max(scatter);
             let height = means[k] - baseline;
             let (low, high) = (means[k.saturating_sub(shoulder)], means[(k + shoulder).min(channels - 1)]);
             // Height alone flags the HI line, which the median cannot follow; a line must also be narrow,
