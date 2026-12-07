@@ -8,6 +8,7 @@ pub mod constants;
 pub mod dish;
 pub mod fft;
 pub mod observation;
+pub mod pack;
 pub mod spectrum;
 pub mod synthetic;
 pub mod validation;
