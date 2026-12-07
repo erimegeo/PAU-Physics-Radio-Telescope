@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COLORMAP, binRowCounts, columnSpan, paintWaterfall, percentileRange, timeBin } from "./waterfall";
+import { COLORMAP, binRowCounts, columnSpan, paintWaterfall, percentileRange, timeBin, visibleRange } from "./waterfall";
 
 describe("timeBin", () => {
   it("averages 5 rows into 2 without skipping any", () => {
@@ -45,6 +45,23 @@ describe("percentileRange", () => {
   it("handles empty and constant input", () => {
     expect(percentileRange([])).toEqual([0, 1]);
     expect(percentileRange([3, 3, 3])).toEqual([3, 4]);
+  });
+});
+
+describe("visibleRange", () => {
+  // 2 rows of 8 bins: a bright band edge (bins 0 and 7) around faint structure in bins 2 to 5.
+  const binned = Float32Array.from([100, 9, 1, 2, 3, 4, 9, 100, 100, 9, 5, 6, 7, 8, 9, 100]);
+
+  it("takes the percentiles of the bins in view only", () => {
+    expect(visibleRange(binned, 8, 2, [2, 6])).toEqual([1, 8]);
+    expect(visibleRange(binned, 8, 2, [2.5, 5.5])).toEqual([1, 8]);
+    expect(visibleRange(binned, 8, 2, [0, 8])).toEqual([1, 100]);
+  });
+
+  it("clamps a span reaching past the band and ignores rows beyond `rows`", () => {
+    expect(visibleRange(binned, 8, 2, [-0.5, 8.5])).toEqual([1, 100]);
+    expect(visibleRange(binned, 8, 1, [2, 6])).toEqual([1, 4]);
+    expect(visibleRange(binned, 8, 0, [2, 6])).toEqual([0, 1]);
   });
 });
 

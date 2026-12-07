@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useMemo, useRef } from "react";
-import { binRowCounts, columnSpan, paintWaterfall, percentileRange, timeBin } from "../lib/waterfall";
+import { binRowCounts, columnSpan, paintWaterfall, timeBin, visibleRange } from "../lib/waterfall";
 import type { FrequencyAxis } from "../lib/plot";
 import { useElementSize } from "./useElementSize";
 
@@ -37,12 +37,6 @@ const LEFT = 60;
 const RIGHT = 18;
 const STRIP = 5;
 
-/** Every k-th value, at most about 50 000, so the quantiles stay cheap for large images. */
-function sample(values: Float32Array): ArrayLike<number> {
-  const step = Math.ceil(values.length / 50_000);
-  return step <= 1 ? values : values.filter((_, i) => i % step === 0);
-}
-
 export function WaterfallPlot({ rows, rowCount, bins, axis, window, flagged, burst, lineMarkersHz, showFlags }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -52,20 +46,23 @@ export function WaterfallPlot({ rows, rowCount, bins, axis, window, flagged, bur
   const pw = Math.max(1, Math.round(plotWidth * dpr));
   const ph = Math.max(1, Math.round(height * dpr));
 
-  // Row averaging and colour range depend on the data and the height only, not on the zoom.
+  // Row averaging depends on the data and the height only, not on the zoom.
   const binned = useMemo(() => {
     const n = Math.min(rowCount, Math.floor(rows.length / Math.max(bins, 1)));
     const out = timeBin(rows, n, bins, ph);
-    return { n, values: out, rows: n === 0 ? 0 : out.length / bins, range: percentileRange(sample(out)) };
+    return { n, values: out, rows: n === 0 ? 0 : out.length / bins };
   }, [rows, rowCount, bins, ph]);
+
+  // The colour scale comes from the bins in view, so it follows the zoom.
+  const range = useMemo(() => visibleRange(binned.values, bins, binned.rows, columnSpan(axis, bins, window)), [binned, bins, axis, window]);
 
   const image = useMemo(() => {
     if (binned.rows === 0) return null;
     const data = new ImageData(pw, ph);
     const span = columnSpan(axis, bins, window);
-    paintWaterfall(data.data, pw, ph, binned.values, bins, binned.rows, span, binned.range[0], binned.range[1]);
+    paintWaterfall(data.data, pw, ph, binned.values, bins, binned.rows, span, range[0], range[1]);
     return data;
-  }, [binned, pw, ph, axis, bins, window]);
+  }, [binned, range, pw, ph, axis, bins, window]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

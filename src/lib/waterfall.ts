@@ -56,6 +56,21 @@ export function percentileRange(values: ArrayLike<number>, lo = 0.02, hi = 0.98)
 }
 
 /**
+ * Colour range of the bins inside `span` (bin coordinates, as from `columnSpan`; clamped to the band)
+ * over `rows` rows of `binned`, so zooming onto faint structure spreads it over the whole colour scale.
+ * Every k-th visible value is used, at most about 50 000, so the quantiles stay cheap.
+ */
+export function visibleRange(binned: Float32Array, bins: number, rows: number, span: [number, number]): [number, number] {
+  const first = Math.min(bins - 1, Math.max(0, Math.floor(span[0])));
+  const columns = Math.min(bins, Math.max(first + 1, Math.ceil(span[1]))) - first;
+  const total = rows * columns;
+  const step = Math.max(1, Math.ceil(total / 50_000));
+  const values: number[] = [];
+  for (let i = 0; i < total; i += step) values.push(binned[Math.floor(i / columns) * bins + first + (i % columns)]);
+  return percentileRange(values);
+}
+
+/**
  * The frequency window (`null` is the full band) in bin coordinates, where bin k spans [k, k + 1] and
  * is centred on `binFrequencyHz(axis, bins, k)`. Fractional, so the image covers exactly the window
  * the spectrum plot shows; the span may reach past [0, bins] by up to half a bin.
