@@ -391,6 +391,19 @@ fn live_rows_and_flags_are_binary() {
     let bins = u32::from_le_bytes(rows[12..16].try_into().unwrap()) as usize;
     assert_eq!((from, bins), (0, 1024));
     assert_eq!(rows.len(), 16 + count * (bins * 4 + 4 + 2 + 1));
+    assert!(count > 0);
+    // Sections at the offsets `decodeRowBatch` uses: values, band power, flagged, burst.
+    let values_end = 16 + count * bins * 4;
+    let power_end = values_end + count * 4;
+    let flagged_end = power_end + count * 2;
+    let f32s = |b: &[u8]| b.chunks(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<_>>();
+    assert!(f32s(&rows[16..values_end]).iter().all(|v| v.is_finite() && *v > 0.0));
+    assert!(f32s(&rows[values_end..power_end]).iter().all(|v| v.is_finite() && *v > 0.0));
+    // Flagged counts are small u16 values (at most the 2048 channels), so a swap with the f32
+    // band power or the u8 burst bytes would break one of these checks.
+    let flagged: Vec<u16> = rows[power_end..flagged_end].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    assert!(flagged.iter().all(|f| *f <= 2048));
+    assert!(rows[flagged_end..].iter().all(|b| *b <= 1));
 
     // Past the end: a header with no rows.
     let past = raw_bytes(harness.raw("observe_live_rows", json!({ "from": 1_000_000 })).unwrap());
@@ -447,7 +460,7 @@ fn astro_pointing_answers_and_rejects_malformed_input() {
     let info = harness.ok("astro_pointing");
     assert!(info["lstDeg"].as_f64().unwrap() >= 0.0);
     assert!(info["current"]["lDeg"].is_number() && info["current"]["decDeg"].is_number());
-    assert_eq!(info["current"]["azDeg"], info["current"]["azDeg"].as_f64().unwrap());
+    assert!(info["current"]["azDeg"].is_number());
 
     let mut body = harness.body("astro_pointing");
     body["request"]["elevationDeg"] = json!(95);

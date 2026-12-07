@@ -81,6 +81,10 @@ describe("fromRow", () => {
     expect(fromRow(row).hardware).toEqual({ dish: "3 m", dishDiameterM: 4, feed: "", lna: "", sdr: "", gain: "" });
     const sized = { ...toRow(sampleMeta(), USER), hardware: { dishDiameterM: 3.5 } as unknown as never };
     expect(fromRow(sized).hardware.dishDiameterM).toBe(3.5);
+    for (const bad of [0, -2, 150, NaN, "3"]) {
+      const row = { ...toRow(sampleMeta(), USER), hardware: { dishDiameterM: bad } as unknown as never };
+      expect(fromRow(row).hardware.dishDiameterM).toBe(4);
+    }
   });
 });
 

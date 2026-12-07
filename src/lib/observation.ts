@@ -240,7 +240,7 @@ function cleanHardware(value: unknown): Hardware {
   const source = value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const text = (key: string) => (typeof source[key] === "string" ? (source[key] as string) : "");
   const diameter = source.dishDiameterM;
-  const dishDiameterM = typeof diameter === "number" && Number.isFinite(diameter) ? diameter : DEFAULT_DISH_DIAMETER_M;
+  const dishDiameterM = typeof diameter === "number" && diameter >= 0.3 && diameter <= 100 ? diameter : DEFAULT_DISH_DIAMETER_M;
   return { dish: text("dish"), dishDiameterM, feed: text("feed"), lna: text("lna"), sdr: text("sdr"), gain: text("gain") };
 }
 
