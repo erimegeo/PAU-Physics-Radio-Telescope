@@ -1,6 +1,6 @@
 /**
  * Power against time. Long series are reduced to one min-max column per pixel, so a single high
- * spectrum stays visible; `markers` are times (s) drawn as vertical lines (bursts).
+ * spectrum stays visible; `markers` are times (s) drawn as vertical lines (bursts), at most one per pixel column.
  */
 
 import { useId, useRef } from "react";
@@ -38,6 +38,8 @@ export function TimeSeriesPlot({ times, series, markers = [], description = "Pow
   const yTicks = niceTicks(yLow, yHigh, Math.max(2, Math.floor(plotHeight / 40)));
   const xDigits = tickDecimals(xTicks);
   const yDigits = tickDecimals(yTicks);
+  // One line per pixel column, so thousands of bursts never become thousands of nodes.
+  const markerXs = [...new Set(markers.map((t) => Math.round(x(t))))];
 
   return (
     <div className="plot plot-fill" ref={wrapRef}>
@@ -80,8 +82,8 @@ export function TimeSeriesPlot({ times, series, markers = [], description = "Pow
             );
           })}
           {/* Markers on top: a burst is also a spike in the series, which would otherwise hide its marker. */}
-          {markers.map((t) => (
-            <line key={t} className="burst-line" x1={x(t)} x2={x(t)} y1={MARGIN.top} y2={bottom} />
+          {markerXs.map((px) => (
+            <line key={px} className="burst-line" x1={px} x2={px} y1={MARGIN.top} y2={bottom} />
           ))}
         </g>
       </svg>
