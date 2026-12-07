@@ -75,6 +75,7 @@ export function App() {
   const updater = useUpdater(useUpdaterSource());
   const active = TOOL_GROUPS.flatMap((group) => group.tools).find((tool) => tool.id === activeId);
   const ActiveTool = remote && activeId === ACCOUNT_ID ? AccountPage : active?.component;
+  const activeLayout = ActiveTool === active?.component ? active?.layout : undefined;
 
   // Recording state is tracked independently of the open page.
   useEffect(() => {
@@ -130,7 +131,7 @@ export function App() {
           )}
         </aside>
 
-        <main className="main">{ActiveTool ? <ActiveTool /> : null}</main>
+        <main className={activeLayout === "workspace" ? "main main-workspace" : "main"}>{ActiveTool ? <ActiveTool /> : null}</main>
       </div>
       {updater.enabled && <UpdateModal updater={updater} />}
     </NavContext.Provider>

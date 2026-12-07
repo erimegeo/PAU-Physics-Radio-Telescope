@@ -9,6 +9,8 @@ export type ToolEntry = {
   summary: string;
   /** Tools without a component are listed in the menu as "coming soon". */
   component?: ComponentType;
+  /** "workspace" pages fill the main area (no padding, no page scroll) and lay themselves out. */
+  layout?: "workspace";
 };
 
 export type ToolGroup = { title: string; tools: ToolEntry[] };
@@ -24,14 +26,28 @@ export const TOOL_GROUPS: ToolGroup[] = [
         summary: "Observations on this computer and on the server, and the team",
         component: DashboardPage,
       },
+      { id: "packs", title: "Data packs", summary: "Bundles of recorded observations to share and download" },
     ],
   },
   {
     title: "Observation",
     tools: [
       { id: "observe", title: "Live observation", summary: "Spectrum capture and live plot", component: LivePage },
-      { id: "processing", title: "Data processing", summary: "Calibration and analysis of recorded observations" },
+      { id: "mount", title: "Mount control", summary: "Point the dish from the app" },
     ],
+  },
+  {
+    title: "Analysis",
+    tools: [
+      { id: "processing", title: "Data processing", summary: "Calibration and analysis of recorded observations" },
+      { id: "continuum", title: "Continuum", summary: "Broadband source flux from drift scans" },
+      { id: "rfi", title: "RFI survey", summary: "Map interference across the band and over time" },
+      { id: "pulsar", title: "Pulsar", summary: "Fold and time pulsar observations" },
+    ],
+  },
+  {
+    title: "Planning",
+    tools: [{ id: "planner", title: "Sky planner", summary: "Plan what to observe and when it is visible" }],
   },
   {
     title: "Antenna design",
