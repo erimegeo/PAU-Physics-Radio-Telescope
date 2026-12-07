@@ -6,6 +6,21 @@ All notable changes to PAU Radio Telescope are recorded here, following
 the recording format, units, calibration or processing. The section of a release is published as
 its release notes and shown to users in the update dialog.
 
+## [0.2.1] - 2026-12-08
+
+### Changed
+
+- The macOS app is signed with a Developer ID certificate and notarized by Apple, so it opens
+  without a Gatekeeper warning.
+- The dish tool starts from the 4 m reference design (was 3 m); the sidebar and the hardware
+  fields say 4 m.
+- The README describes the 4 m dish, the motorized azimuth-elevation mount and the first-open
+  steps on macOS and Windows.
+
+### Recorded data
+
+No change to recorded data.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
