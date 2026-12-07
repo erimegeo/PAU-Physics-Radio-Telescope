@@ -6,7 +6,7 @@ import { HelpTip } from "../components/HelpTip";
 import { InspectorSection } from "../components/InspectorSection";
 import { formatClock, formatDateTime, formatNumber, parseNumber } from "../lib/format";
 import type { Unit } from "../lib/observation";
-import { velocityKms } from "../lib/velocity";
+import { lsrVelocityKms, velocityKms } from "../lib/velocity";
 import { HI_REST_MHZ, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
 import type { LiveRecording } from "./recorder";
 import { meridianAzimuthDeg, pointingNotes, type PointingState } from "./usePointing";
@@ -97,6 +97,7 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
   const field = (key: FormKey) => ({ value: form[key], onChange: set(key), error: errors[key], disabled: locked });
   // Sections are remounted after each failed start (`key`), opening those that hold an error.
   const opens = (keys: FormKey[], byDefault = true) => byDefault || keys.some((key) => errors[key]);
+  const lsr = pointing.dish?.lsrCorrectionKms ?? null;
 
   return (
     <>
@@ -152,13 +153,22 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
                   `${formatNumber(cursor.lowHz / 1e6, 4)}–${formatNumber(cursor.highHz / 1e6, 4)} MHz`,
                 ],
                 [
-                  "Velocity",
+                  "Topocentric velocity",
                   `${formatNumber(velocityKms(cursor.lowHz, cursor.restFrequencyHz), 1)} to ${formatNumber(velocityKms(cursor.highHz, cursor.restFrequencyHz), 1)} km/s`,
+                ],
+                [
+                  "LSR velocity",
+                  lsr === null
+                    ? "—"
+                    : `${formatNumber(lsrVelocityKms(cursor.lowHz, cursor.restFrequencyHz, lsr), 1)} to ${formatNumber(lsrVelocityKms(cursor.highHz, cursor.restFrequencyHz, lsr), 1)} km/s`,
                 ],
                 ["Mean power", cursor.meanPower === null ? "…" : formatPower(cursor.meanPower, cursor.unit)],
               ]}
             />
-            <p className="field-hint">Zoom the spectrum to choose the range; point at it to read single channels.</p>
+            <p className="field-hint">
+              Zoom the spectrum to choose the range; point at it to read single channels. The LSR velocity is for where the dish
+              points now.
+            </p>
           </>
         ) : (
           <p className="muted">Shown once a spectrum is plotted.</p>

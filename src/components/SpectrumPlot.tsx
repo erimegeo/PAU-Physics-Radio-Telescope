@@ -22,7 +22,7 @@ import {
   zoomAbout,
   type FrequencyAxis,
 } from "../lib/plot";
-import { frequencyHz, velocityKms } from "../lib/velocity";
+import { frequencyHz, lsrVelocityKms, velocityKms } from "../lib/velocity";
 import { useElementSize } from "./useElementSize";
 
 export type PlotSeries = {
@@ -44,6 +44,8 @@ type Props = {
   xAxis?: "frequency" | "velocity";
   /** Rest frequency [Hz] for the velocity axis, the rest line and the offset readout. */
   restFrequencyHz?: number;
+  /** LSR correction [km/s] of the dish direction; when set, the tooltip adds v_LSR. The axis stays topocentric. */
+  lsrCorrectionKms?: number | null;
   /** Take the height from the container instead of the fixed height. */
   fill?: boolean;
   /** Reports the zoom window in Hz (whatever `xAxis` is), `null` when fully zoomed out. */
@@ -100,6 +102,7 @@ export function SpectrumPlot({
   placeholder,
   xAxis = "frequency",
   restFrequencyHz = HI_REST_HZ,
+  lsrCorrectionKms = null,
   fill = false,
   onWindowChange,
 }: Props) {
@@ -432,6 +435,11 @@ export function SpectrumPlot({
               {snappedHz >= restFrequencyHz ? "+" : "−"}
               {formatNumber(Math.abs(snappedHz - restFrequencyHz) / 1e3, 1)} kHz from {hi ? "HI" : "the rest frequency"}
             </p>
+            {lsrCorrectionKms !== null && (
+              <p className="tooltip-sub">
+                v<sub>LSR</sub> {formatNumber(lsrVelocityKms(snappedHz, restFrequencyHz, lsrCorrectionKms), 2)} km/s
+              </p>
+            )}
             {readout.map(({ entry, value }) => (
               <p className="tooltip-row" key={entry.label}>
                 <svg className="key" viewBox="0 0 14 8" width="14" height="8" aria-hidden="true">

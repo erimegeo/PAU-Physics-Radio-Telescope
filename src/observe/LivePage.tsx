@@ -328,7 +328,10 @@ export function LivePage() {
                   running average. When you stop, the observation is saved on this computer.
                 </p>
                 <p>Mean: average of all spectra so far. Max hold: the highest value in each channel during the latest integration. Last: the latest spectrum.</p>
-                <p>km/s is the radio-convention velocity about the rest frequency in Receiver; frequency still increases to the right.</p>
+                <p>
+                  km/s is the topocentric radio-convention velocity about the rest frequency in Receiver; frequency still increases
+                  to the right. The tooltip also gives v<sub>LSR</sub> for where the dish points now.
+                </p>
                 <p>Scroll over the plot to zoom in, or drag across it to pick a frequency range; 0 returns to the full band.</p>
               </HelpTip>
             </div>
@@ -341,6 +344,7 @@ export function LivePage() {
               series={series}
               xAxis={xAxis}
               restFrequencyHz={restFrequencyHz}
+              lsrCorrectionKms={pointing.dish?.lsrCorrectionKms ?? null}
               onWindowChange={setZoom}
               description={`Live spectrum: ${series.map((entry) => entry.label).join(", ") || "no series"} of ${latest?.spectrumCount ?? 0} spectra.`}
               placeholder={placeholder}
