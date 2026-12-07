@@ -5,6 +5,7 @@ import {
   missingPlatforms,
   repoNameFromRemote,
   setWorkspaceVersion,
+  updaterJson,
   workspaceVersion,
 } from "./release.mjs";
 
@@ -120,5 +121,48 @@ describe("missingPlatforms", () => {
 
   it("does not confuse architectures sharing a prefix", () => {
     expect(missingPlatforms({ platforms: { "linux-x86_64v2": entry } })).toContain("linux-x86_64");
+  });
+});
+
+describe("updaterJson", () => {
+  const base = "https://github.com/o/r/releases/download/v0.2.1";
+  // The asset names of release 0.2.0, whose latest.json tauri-action wrote.
+  const signatures = Object.fromEntries(
+    [
+      "PAU.Radio.Telescope_aarch64.app.tar.gz",
+      "PAU.Radio.Telescope_x64.app.tar.gz",
+      "PAU.Radio.Telescope_0.2.0_x64-setup.exe",
+      "PAU.Radio.Telescope_0.2.0_x64_en-US.msi",
+      "PAU.Radio.Telescope_0.2.0_amd64.AppImage",
+      "PAU.Radio.Telescope_0.2.0_amd64.deb",
+      "PAU.Radio.Telescope-0.2.0-1.x86_64.rpm",
+    ].map((name, i) => [name, `sig${i}`]),
+  );
+  const json = updaterJson({ version: "0.2.1", notes: "n", pubDate: "2026-12-08T00:00:00.000Z", baseUrl: base, signatures });
+
+  it("gives the same platform keys as tauri-action did for 0.2.0", () => {
+    expect(Object.keys(json.platforms).sort()).toEqual([
+      "darwin-aarch64", "darwin-aarch64-app", "darwin-x86_64", "darwin-x86_64-app",
+      "linux-x86_64", "linux-x86_64-appimage", "linux-x86_64-deb", "linux-x86_64-rpm",
+      "windows-x86_64", "windows-x86_64-msi", "windows-x86_64-nsis",
+    ]);
+    expect(missingPlatforms(json)).toEqual([]);
+    expect(json).toMatchObject({ version: "0.2.1", notes: "n", pub_date: "2026-12-08T00:00:00.000Z" });
+  });
+
+  it("points the plain keys at the NSIS installer and the AppImage", () => {
+    expect(json.platforms["windows-x86_64"]).toEqual({ signature: "sig2", url: `${base}/PAU.Radio.Telescope_0.2.0_x64-setup.exe` });
+    expect(json.platforms["linux-x86_64"].url).toBe(`${base}/PAU.Radio.Telescope_0.2.0_amd64.AppImage`);
+    expect(json.platforms["darwin-x86_64"].signature).toBe("sig1");
+  });
+
+  it("ignores assets the updater cannot install", () => {
+    const only = updaterJson({ version: "1", notes: "", pubDate: "", baseUrl: base, signatures: { "x_0.1_aarch64.dmg": "s" } });
+    expect(only.platforms).toEqual({});
+  });
+
+  it("rejects two packages for the same platform", () => {
+    const twice = { "a_x64-setup.exe": "s", "b_x64-setup.exe": "t" };
+    expect(() => updaterJson({ version: "1", notes: "", pubDate: "", baseUrl: base, signatures: twice })).toThrow(/windows-x86_64/);
   });
 });
