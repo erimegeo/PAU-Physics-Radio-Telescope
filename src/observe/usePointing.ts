@@ -68,15 +68,20 @@ export type PointingState = {
 
 const NONE: PointingState = { dish: null, target: null, error: null };
 
-/** Pointing summaries for the form, refreshed every second. */
+/** `next`, or `current` when equal, so an unchanged result does not re-render. */
+function unlessSame(next: PointingState) {
+  return (current: PointingState) => (JSON.stringify(current) === JSON.stringify(next) ? current : next);
+}
+
+/** Pointing summaries for the form, refreshed every second while the window is visible. */
 export function usePointing(form: LiveForm | null): PointingState {
   const [state, setState] = useState<PointingState>(NONE);
   const requests = form ? pointingRequests(form) : null;
   const key = JSON.stringify(requests);
 
   useEffect(() => {
-    if (!requests || !insideTauri()) return setState(NONE);
-    if ("error" in requests) return setState({ ...NONE, error: requests.error });
+    if (!requests || !insideTauri()) return setState(unlessSame(NONE));
+    if ("error" in requests) return setState(unlessSame({ ...NONE, error: requests.error }));
     let cancelled = false;
     let busy = false;
     const tick = async () => {
@@ -91,22 +96,37 @@ export function usePointing(form: LiveForm | null): PointingState {
         if (cancelled) return;
         const errors = [dish, target].flatMap((result) => (result && !result.ok ? result.errors.map((e) => e.message) : []));
         const dishInfo = dish.ok ? dish.value : null;
-        setState({
-          dish: dishInfo,
-          target: target ? (target.ok ? target.value : null) : requests.dish.mode === "tracking" ? dishInfo : null,
-          error: errors.length > 0 ? errors.join(" ") : null,
-        });
+        setState(
+          unlessSame({
+            dish: dishInfo,
+            target: target ? (target.ok ? target.value : null) : requests.dish.mode === "tracking" ? dishInfo : null,
+            error: errors.length > 0 ? errors.join(" ") : null,
+          }),
+        );
       } catch (error) {
-        if (!cancelled) setState({ ...NONE, error: describeError(error) });
+        if (!cancelled) setState(unlessSame({ ...NONE, error: describeError(error) }));
       } finally {
         busy = false;
       }
     };
-    void tick();
-    const timer = setInterval(() => void tick(), 1000);
+    // The timer stops while the window is hidden and restarts, with an immediate tick, when it shows.
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const run = () => {
+      if (timer !== undefined || document.hidden) return;
+      void tick();
+      timer = setInterval(() => void tick(), 1000);
+    };
+    const pause = () => {
+      clearInterval(timer);
+      timer = undefined;
+    };
+    const visibility = () => (document.hidden ? pause() : run());
+    run();
+    document.addEventListener("visibilitychange", visibility);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      pause();
+      document.removeEventListener("visibilitychange", visibility);
     };
   }, [key]); // `key` stands for `requests`, which is rebuilt on every render.
 

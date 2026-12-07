@@ -45,7 +45,7 @@ const LATEST: Update = {
   rfi: { flaggedFraction: 0.004, bursts: 3, lastBurstS: 30, steadyLinesHz: [1_420_705_000] },
   rows: 42,
 };
-const RECORDING: LiveRecording = { info: INFO, latest: LATEST, restFrequencyHz: 1_420_405_751.768 };
+const RECORDING: LiveRecording = { info: INFO, latest: LATEST, restFrequencyHz: 1_420_405_751.768, savedSpectra: null };
 
 function toolbar(overrides: Partial<Parameters<typeof LiveToolbar>[0]> = {}) {
   return renderToStaticMarkup(

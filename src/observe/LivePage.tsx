@@ -21,7 +21,7 @@ import { LiveInspector, type Cursor } from "./LiveInspector";
 import { LiveToolbar } from "./LiveToolbar";
 import { buildRequest, initialForm, mapServerErrors, TOOLBAR_FIELDS, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
 import { dismissOutcome, initRecorder, startRecording, stopRecording, useRecorder } from "./recorder";
-import { binRange, burstStarts, useLiveRows, useRangePower } from "./useLiveRows";
+import { binRange, burstStarts, rowTarget, useLiveRows, useRangePower } from "./useLiveRows";
 import { usePointing } from "./usePointing";
 
 /** The form outlives the page, so returning to it during a recording shows the settings in use. */
@@ -137,7 +137,7 @@ export function LivePage() {
   const latest = shown?.latest ?? null;
   const locked = recording !== null || starting;
   const pointing = usePointing(form);
-  const live = useLiveRows(shown?.info.id ?? null, latest?.rows ?? 0);
+  const live = useLiveRows(shown?.info.id ?? null, rowTarget(shown));
   const rows = live.rows;
 
   // Axis of the shown recording; before the first one, the band in the form (or the defaults while it is being typed).
@@ -156,8 +156,7 @@ export function LivePage() {
   const restFrequencyHz = shown?.restFrequencyHz ?? (formRest ? formRest * 1e6 : HI_REST_HZ);
   const integrationS = shown?.info.format.integrationS ?? 1;
 
-  const range = binRange(axis, rows.bins, zoom);
-  const rangeValues = useRangePower(rows, range);
+  const rangeValues = useRangePower(rows, zoom ? binRange(axis, rows.bins, zoom) : null);
   const times = useMemo(() => Float32Array.from({ length: rows.count }, (_, i) => i * integrationS), [rows.count, integrationS]);
   const markers = useMemo(() => burstStarts(rows, integrationS), [rows, integrationS]);
 
@@ -196,10 +195,9 @@ export function LivePage() {
     }
   };
 
+  // The rows saved after the last update are pulled once the recording has ended (`rowTarget`).
   const stop = async () => {
     setStopping(true);
-    // The rows of a recording can be read only while it runs, so the last ones are fetched first.
-    await live.flush();
     setFailure(await stopRecording());
     setStopping(false);
   };
@@ -239,12 +237,16 @@ export function LivePage() {
     .filter((key) => errors[key])
     .map((key) => `${TOOLBAR_FIELDS[key]}: ${errors[key]}`);
   const panelHasErrors = (Object.keys(errors) as FormKey[]).some((key) => errors[key] && !(key in TOOLBAR_FIELDS));
-  const powerSeries = zoom
-    ? [
-        { label: "Whole band", values: rows.bandPower, tone: "context" as const },
-        { label: "Visible range", values: rangeValues, tone: "primary" as const },
-      ]
-    : [{ label: "Whole band", values: rows.bandPower, tone: "primary" as const }];
+  // Once the recording has ended, a waterfall short of the saved spectra says so instead of failing silently.
+  const savedRows = recording === null ? (shown?.savedSpectra ?? null) : null;
+  const missingRows = savedRows !== null && rows.count < savedRows;
+  const powerSeries =
+    zoom && rangeValues
+      ? [
+          { label: "Whole band", values: rows.bandPower, tone: "context" as const },
+          { label: "Visible range", values: rangeValues, tone: "primary" as const },
+        ]
+      : [{ label: "Whole band", values: rows.bandPower, tone: "primary" as const }];
   const placeholder = recording
     ? `Waiting for the first spectrum (${formatDuration(recording.info.format.integrationS / recording.info.timeScale)}).`
     : "Start a recording to see the spectrum here.";
@@ -350,7 +352,14 @@ export function LivePage() {
           <div className="pane-head">
             <h2 id="live-waterfall-title">Waterfall</h2>
             <span className="pane-meta">
-              {rows.count} {rows.count === 1 ? "row" : "rows"}, oldest at the top
+              {/* One text node: `.pane-meta` is a flex row with gaps. */}
+              <span
+                className={missingRows ? "pane-warn" : undefined}
+                title={missingRows ? "Some spectra of this recording did not reach the waterfall." : undefined}
+              >
+                {missingRows ? `${rows.count} of ${savedRows} rows` : `${rows.count} ${rows.count === 1 ? "row" : "rows"}`}, oldest at
+                the top
+              </span>
             </span>
             <div className="pane-tools">
               <Toggle pressed={showFlags} onClick={() => setShowFlags(!showFlags)}>

@@ -2119,6 +2119,10 @@ tbody tr:hover td {
   text-overflow: ellipsis;
 }
 
+.pane-warn {
+  color: var(--warn);
+}
+
 .pane-key {
   display: inline-flex;
   align-items: center;

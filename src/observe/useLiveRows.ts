@@ -3,13 +3,15 @@
  * buffer that grows by doubling, which is the waterfall's redraw contract: a row never changes once
  * written and `count` rises with every append. One recording's rows are kept, at module level so a
  * page change does not refetch them: a new recording id starts an empty buffer, and the rows of a
- * stopped recording stay until then.
+ * stopped recording stay until then. Rust keeps serving the last recording's rows after it ends, so
+ * a final pull brings the buffer to the saved spectrum count.
  */
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { describeError } from "../auth/messages";
 import { binFrequencyHz, type FrequencyAxis } from "../lib/plot";
 import { observeLiveRows, type RowBatch } from "./api";
+import type { LiveRecording } from "./recorder";
 
 /** `count` rows of `bins` values; the arrays may be longer (spare capacity), entries past `count` are unused. */
 export type LiveRows = {
@@ -118,10 +120,12 @@ export function createRowStore(fetchRows: (from: number) => Promise<RowBatch | n
 
 const shared = createRowStore(observeLiveRows);
 
-/**
- * Rows of the recording `recordingId` (the running one or the last one); `rows` is the row count of
- * its latest update. `flush` fetches whatever has been recorded so far, for example before a stop.
- */
+/** Rows the buffer should reach: those of the latest update, or the saved spectra once the recording has ended. */
+export function rowTarget(recording: LiveRecording | null): number {
+  return Math.max(recording?.latest?.rows ?? 0, recording?.savedSpectra ?? 0);
+}
+
+/** Rows of the recording `recordingId` (the running one or the last one), pulled until there are `rows`. */
 export function useLiveRows(recordingId: string | null, rows: number) {
   const state = useSyncExternalStore(shared.subscribe, shared.get);
   useEffect(() => {
@@ -132,7 +136,7 @@ export function useLiveRows(recordingId: string | null, rows: number) {
   }, [recordingId, rows]);
   // Until the new id is selected, the previous recording's rows must not show.
   const current = state.id === recordingId;
-  return { rows: current ? state.rows : EMPTY_ROWS, error: current ? state.error : null, flush: shared.pull };
+  return { rows: current ? state.rows : EMPTY_ROWS, error: current ? state.error : null };
 }
 
 /** Inclusive range of the bins whose centers lie in `window` (all bins for `null`); the nearest bin if none does. */
@@ -173,9 +177,10 @@ export function rangePower(rows: LiveRows, range: [number, number], previous: Ra
   return { values, count: rows.count, range, source: rows.values };
 }
 
-/** `rangePower` kept across renders. */
-export function useRangePower(rows: LiveRows, range: [number, number]): Float32Array {
+/** `rangePower` kept across renders; nothing is computed (and the cache is kept) while `range` is `null`. */
+export function useRangePower(rows: LiveRows, range: [number, number] | null): Float32Array | null {
   const cache = useRef<RangePower | null>(null);
+  if (range === null) return null;
   // Idempotent for equal inputs, so a repeated render only re-checks the cache.
   cache.current = rangePower(rows, range, cache.current);
   return cache.current.values;

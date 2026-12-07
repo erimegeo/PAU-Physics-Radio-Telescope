@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { FrequencyAxis } from "../lib/plot";
 import type { RowBatch } from "./api";
-import { appendRows, binRange, burstStarts, createRowStore, EMPTY_ROWS, rangePower, type LiveRows } from "./useLiveRows";
+import type { LiveRecording } from "./recorder";
+import { appendRows, binRange, burstStarts, createRowStore, EMPTY_ROWS, rangePower, rowTarget, type LiveRows } from "./useLiveRows";
 
 const BINS = 4;
 
@@ -128,6 +129,23 @@ describe("createRowStore", () => {
     available = 2;
     await Promise.all([store.pull(), fake.release()]);
     expect(store.get()).toMatchObject({ id: "b", rows: { count: 2 }, error: null });
+  });
+
+  it("reaches the saved spectrum count with one more pull after the recording ends", async () => {
+    let available = 5;
+    const store = createRowStore(async (from) => batch(from, Math.max(0, available - from)));
+    const running = { latest: { rows: 5 }, savedSpectra: null } as unknown as LiveRecording;
+    store.select("a");
+    if (rowTarget(running) > store.get().rows.count) await store.pull();
+    expect(store.get().rows.count).toBe(5);
+
+    // Stopped: three spectra were saved after the last update, and Rust still serves the rows.
+    available = 8;
+    const ended = { ...running, savedSpectra: 8 } as LiveRecording;
+    expect(rowTarget(ended)).toBe(8);
+    if (rowTarget(ended) > store.get().rows.count) await store.pull();
+    expect(store.get().rows.count).toBe(8);
+    expect(rowTarget(null)).toBe(0);
   });
 
   it("keeps the rows and reports the error when a request fails", async () => {

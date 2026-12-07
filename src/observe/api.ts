@@ -181,7 +181,7 @@ export function decodeRowBatch(buffer: ArrayBuffer): RowBatch {
   };
 }
 
-/** Rows of the running recording from index `from` on; `null` when nothing is recording. */
+/** Rows of the running or last recording from index `from` on; `null` before the first recording since launch. */
 export async function observeLiveRows(from: number): Promise<RowBatch | null> {
   const buffer = await invoke<ArrayBuffer>("observe_live_rows", { from });
   return buffer.byteLength === 0 ? null : decodeRowBatch(buffer);
