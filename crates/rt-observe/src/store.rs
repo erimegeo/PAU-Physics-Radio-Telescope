@@ -556,7 +556,13 @@ impl Store {
         drop(file);
         // Flags are written before their spectrum, so after a crash they are never shorter.
         let flags_kept = count * u64::from(meta.format.channels.div_ceil(8));
-        match fs::OpenOptions::new().write(true).open(partial_dir.join(FLAGS_FILE)) {
+        let flags_path = partial_dir.join(FLAGS_FILE);
+        match fs::OpenOptions::new().write(true).open(&flags_path) {
+            // A shorter mask would be zero-padded, which reads as "unflagged": drop it instead.
+            Ok(flags) if flags.metadata()?.len() < flags_kept => {
+                drop(flags);
+                fs::remove_file(&flags_path)?;
+            }
             Ok(flags) => flags.set_len(flags_kept)?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
@@ -676,6 +682,8 @@ impl Writer {
         }
 
         self.file.sync_all()?;
+        // A failed spectrum write can leave the mask one spectrum longer.
+        self.flags_file.set_len(count * u64::from(self.meta.format.channels.div_ceil(8)))?;
         self.flags_file.sync_all()?;
         self.meta.max_hold = Some(std::mem::take(&mut self.max_hold));
         self.meta.rfi = self.rfi.take();

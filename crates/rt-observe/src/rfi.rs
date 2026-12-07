@@ -3,10 +3,14 @@
 //! All windows are measured in recording time (the `t_s` passed to `push`), never wall-clock time,
 //! so accelerated synthetic runs and tests behave like a real-time recording.
 //!
-//! * Burst: the band power deviates from the median of the preceding 60 s by more than 5 MAD, or
-//!   more than 10 % of the channels are flagged. Consecutive burst spectra count as one burst.
-//!   Needs at least [`MIN_SAMPLES`] spectra in the window; the MAD has a floor of 1e-6 of the
-//!   median so a noiseless history does not turn rounding noise into bursts.
+//! * Burst: the band power deviates, in either direction, from the median of the preceding 60 s by
+//!   more than 5σ̂, with σ̂ = 1.4826 × MAD the normalized MAD. A raw 5 MAD is only about 3.37σ for
+//!   Gaussian noise, which would give about 0.075 % false bursts per spectrum (one every two
+//!   minutes at 0.1 s integration). The band-power rule needs at least [`MIN_SAMPLES`] spectra in
+//!   the window; the MAD has a floor of 1e-6 of the median so a noiseless history does not turn
+//!   rounding noise into bursts. More than 10 % of the channels flagged is also a burst, and that
+//!   rule needs no history, so it applies from the first spectrum. Consecutive burst spectra
+//!   count as one burst.
 //! * Steady line: a channel flagged in at least half of the window, or whose mean over the window
 //!   exceeds a running-median baseline (width [`BASELINE_WIDTH`] channels) by more than five times
 //!   the expected radiometer noise of that mean, baseline × 1/√(Δν·t) (S21), t being the time
@@ -22,8 +26,10 @@ use rt_core::spectrum::{Integration, SpectrumFormat, flag_at, flagged_count};
 const WINDOW_S: f64 = 60.0;
 /// Spectra needed in the window before bursts and steady lines are judged.
 pub const MIN_SAMPLES: usize = 10;
-/// Burst threshold in MAD of the band power.
-const BURST_MAD: f64 = 5.0;
+/// Burst threshold in normalized MADs (σ̂) of the band power.
+const BURST_SIGMA: f64 = 5.0;
+/// Converts a MAD to a standard deviation for Gaussian data.
+const MAD_TO_SIGMA: f64 = 1.4826;
 /// Flagged channel fraction above which a spectrum is a burst.
 const BURST_FLAGGED_FRACTION: f64 = 0.10;
 /// Width of the running-median baseline (channels, odd).
@@ -104,7 +110,7 @@ impl RfiTracker {
             let center = median(&mut powers);
             let mut deviations: Vec<f64> = powers.iter().map(|p| (p - center).abs()).collect();
             let mad = median(&mut deviations).max(1e-6 * center.abs()).max(f64::MIN_POSITIVE);
-            burst |= (band_power - center).abs() > BURST_MAD * mad;
+            burst |= (band_power - center).abs() > BURST_SIGMA * MAD_TO_SIGMA * mad;
         }
         if burst {
             if !self.in_burst {

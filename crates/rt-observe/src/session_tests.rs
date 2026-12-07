@@ -265,3 +265,25 @@ fn rows_average_wide_spectra_into_1024_bins() {
     assert_eq!(batch.values, (0..1024).map(|b| b as f32).collect::<Vec<_>>());
     assert_eq!((batch.flagged, batch.burst), (vec![3], vec![1]));
 }
+
+#[test]
+fn rows_with_uneven_groups_cover_every_channel_once() {
+    let mut log = RowLog::new(1500);
+    // Channel k holds the value k, so each bin must equal the mean of its own channel group.
+    let mean: Vec<f32> = (0..1500).map(|k| k as f32).collect();
+    log.push(&mean, &RowStats { band_power: 0.0, flagged: 0, burst: false });
+    let batch = log.batch(0);
+    assert_eq!((batch.bins, batch.values.len()), (1024, 1024));
+    let mut sizes = Vec::new();
+    let mut start = 0;
+    for bin in 0..1024 {
+        let end = (bin + 1) * 1500 / 1024;
+        let expected = (start..end).map(|k| k as f64).sum::<f64>() / (end - start) as f64;
+        assert!((f64::from(batch.values[bin]) - expected).abs() < 1e-3, "bin {bin}");
+        sizes.push(end - start);
+        start = end;
+    }
+    assert_eq!(start, 1500);
+    assert!(sizes.iter().all(|n| *n >= 1));
+    assert_eq!(sizes.iter().sum::<usize>(), 1500);
+}

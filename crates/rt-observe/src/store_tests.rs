@@ -603,3 +603,32 @@ fn recovery_truncates_flags() {
     assert_eq!(store.recover_partials(), vec![id.clone()]);
     assert_eq!(store.read_flags(&id).unwrap(), Some(vec![1, 2]));
 }
+
+#[test]
+fn recovery_drops_a_short_flags_file() {
+    let (_dir, store) = store();
+    let id = {
+        let mut writer = store.begin(draft()).unwrap();
+        writer.append(&flagged_integration(0.0, 1)).unwrap();
+        writer.append(&flagged_integration(1.0, 2)).unwrap();
+        writer.id().to_string()
+    };
+    let partial = store.root().join(format!("{id}.partial"));
+    fs::OpenOptions::new().write(true).open(partial.join(FLAGS_FILE)).unwrap().set_len(1).unwrap();
+
+    assert_eq!(store.recover_partials(), vec![id.clone()]);
+    assert_eq!(store.read_flags(&id).unwrap(), None);
+    assert_eq!(store.get(&id).unwrap().meta.spectrum_count, 2);
+}
+
+#[test]
+fn finish_truncates_flags_left_by_a_failed_spectrum_write() {
+    let (_dir, store) = store();
+    let mut writer = store.begin(draft()).unwrap();
+    writer.append(&flagged_integration(0.0, 1)).unwrap();
+    // As after a failed spectrum write: the mask of a spectrum that was never stored.
+    let partial = store.root().join(format!("{}.partial", writer.id())).join(FLAGS_FILE);
+    fs::OpenOptions::new().append(true).open(partial).unwrap().write_all(&[4]).unwrap();
+    let meta = writer.finish().unwrap();
+    assert_eq!(store.read_flags(&meta.id).unwrap(), Some(vec![1]));
+}
