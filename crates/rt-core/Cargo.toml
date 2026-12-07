@@ -7,6 +7,9 @@ authors.workspace = true
 
 [dependencies]
 serde = { workspace = true }
-
-[dev-dependencies]
 serde_json = { workspace = true }
+
+# `test = true` makes `cargo test` run the generator's unit tests, not only build it.
+[[example]]
+name = "hi4pi_pack"
+test = true
