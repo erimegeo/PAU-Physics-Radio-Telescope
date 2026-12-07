@@ -17,6 +17,8 @@ import {
 import { dismissOutcome, initRecorder, startRecording, stopRecording, useRecorder } from "./recorder";
 
 type FormKey =
+  | "source"
+  | "frequency"
   | "targetName"
   | "azimuth"
   | "elevation"
@@ -44,6 +46,8 @@ const SERVER_FIELDS: Record<string, FormKey> = {
   notes: "notes",
   "pointing.azimuthDeg": "azimuth",
   "pointing.elevationDeg": "elevation",
+  source: "source",
+  "synthetic.centerFrequencyHz": "frequency",
   "synthetic.integrationS": "integration",
   "synthetic.channels": "channels",
   maxDurationS: "durationMin",
@@ -62,7 +66,11 @@ const SERVER_FIELDS: Record<string, FormKey> = {
 const SITE_AND_HARDWARE: FormKey[] = ["latitude", "longitude", "height", "dish", "feed", "lna", "sdr", "gain", "deviceName"];
 const NUMBER_MESSAGE = "Enter a number (for example 45 or 0.5).";
 
-const CHANNEL_OPTIONS = ["512", "1024", "2048", "4096"].map((value) => ({ value, label: `${value} channels` }));
+const SOURCE_OPTIONS = [
+  { value: "synthetic", label: "Synthetic (no hardware)" },
+  { value: "sdr", label: "RTL-SDR" },
+];
+const CHANNEL_OPTIONS =["512", "1024", "2048", "4096"].map((value) => ({ value, label: `${value} channels` }));
 const SPEED_OPTIONS = [
   { value: "1", label: "Real time" },
   { value: "10", label: "10× faster" },
@@ -89,6 +97,8 @@ function buildRequest(form: Form, synthetic: SyntheticParams): { request: StartR
     return value ?? 0;
   };
 
+  const sdr = form.source === "sdr";
+  const frequencyMhz = sdr ? number("frequency") : 0;
   const azimuthDeg = number("azimuth");
   const elevationDeg = number("elevation");
   const integrationS = number("integration");
@@ -121,8 +131,15 @@ function buildRequest(form: Form, synthetic: SyntheticParams): { request: StartR
         },
         deviceName: form.deviceName.trim(),
       },
-      synthetic: { ...synthetic, channels: Number(form.channels), integrationS, seed: randomSeed() },
-      timeScale: Number(form.timeScale),
+      source: sdr ? "sdr" : "synthetic",
+      synthetic: {
+        ...synthetic,
+        centerFrequencyHz: sdr ? Math.round(frequencyMhz * 1e6) : synthetic.centerFrequencyHz,
+        channels: Number(form.channels),
+        integrationS,
+        seed: randomSeed(),
+      },
+      timeScale: sdr ? 1 : Number(form.timeScale),
       maxDurationS,
     },
   };
@@ -289,6 +306,8 @@ export function LivePage() {
       .then(([settings, defaults]) => {
         setSynthetic(defaults);
         setForm({
+          source: "synthetic",
+          frequency: formatInput(defaults.centerFrequencyHz / 1e6),
           targetName: "",
           azimuth: "180",
           elevation: "45",
@@ -347,6 +366,8 @@ export function LivePage() {
   };
 
   const siteHasError = SITE_AND_HARDWARE.some((key) => errors[key]);
+  // A recording started before this page was opened decides the note, not the fresh form.
+  const sdr = (recording?.info.source ?? form?.source) === "sdr";
 
   return (
     <div className="tool">
@@ -368,6 +389,28 @@ export function LivePage() {
         <div className="tool-body">
           <form className="panel form" onSubmit={(event) => event.preventDefault()} noValidate>
             <h2>Observation</h2>
+            <SelectField
+              id="live-source"
+              label="Source"
+              value={form.source}
+              onChange={set("source")}
+              error={errors.source}
+              disabled={locked}
+              options={SOURCE_OPTIONS}
+            />
+            {sdr && (
+              <TextField
+                id="live-frequency"
+                label="Center frequency"
+                kind="decimal"
+                unit="MHz"
+                value={form.frequency}
+                onChange={set("frequency")}
+                error={errors.frequency}
+                disabled={locked}
+                hint="1420.405 is the hydrogen line; an FM station near 100 MHz is an easy first test"
+              />
+            )}
             <TextField
               id="live-target"
               label="Target name"
@@ -408,6 +451,7 @@ export function LivePage() {
               onChange={set("integration")}
               error={errors.integration}
               disabled={locked}
+              hint={sdr ? "0.1 s or more; a shorter time updates the plot more often, each spectrum noisier" : undefined}
             />
             <TextField
               id="live-duration"
@@ -429,16 +473,18 @@ export function LivePage() {
               disabled={locked}
               options={CHANNEL_OPTIONS}
             />
-            <SelectField
-              id="live-speed"
-              label="Speed"
-              value={form.timeScale}
-              onChange={set("timeScale")}
-              error={errors.timeScale}
-              disabled={locked}
-              options={SPEED_OPTIONS}
-              hint="Synthetic source only: shortens a test run"
-            />
+            {!sdr && (
+              <SelectField
+                id="live-speed"
+                label="Speed"
+                value={form.timeScale}
+                onChange={set("timeScale")}
+                error={errors.timeScale}
+                disabled={locked}
+                options={SPEED_OPTIONS}
+                hint="Synthetic source only: shortens a test run"
+              />
+            )}
             <TextAreaField
               id="live-notes"
               label="Notes"
@@ -518,12 +564,21 @@ export function LivePage() {
           </form>
 
           <div className="results">
-            <p className="banner" role="note">
-              <strong>Source: synthetic.</strong> This data is generated on the computer, not received from the sky; it
-              exercises the pipeline until an SDR is connected. Model: system temperature{" "}
-              {formatNumber(synthetic.systemTemperatureK, 0)} K, {synthetic.components.length} Gaussian HI components, an
-              uncorrected bandpass and noise that follows the radiometer equation. <span className="tag">T</span>
-            </p>
+            {sdr ? (
+              <p className="banner" role="note">
+                <strong>Source: RTL-SDR.</strong> The app reads raw samples through rtl_sdr (librtlsdr) and averages
+                their FFT spectra, as uncalibrated power. A raised region at the band center is the receiver's own DC
+                offset, not a signal; it moves with the center frequency. Tuner
+                gain is the number in Gain setting under Site and hardware, in dB; leave it empty for automatic gain.
+              </p>
+            ) : (
+              <p className="banner" role="note">
+                <strong>Source: synthetic.</strong> This data is generated on the computer, not received from the sky; it
+                exercises the pipeline until an SDR is connected. Model: system temperature{" "}
+                {formatNumber(synthetic.systemTemperatureK, 0)} K, {synthetic.components.length} Gaussian HI components, an
+                uncorrected bandpass and noise that follows the radiometer equation. <span className="tag">T</span>
+              </p>
+            )}
 
             {recorder.lastOutcome && !recording && <OutcomeBanner outcome={recorder.lastOutcome} />}
 

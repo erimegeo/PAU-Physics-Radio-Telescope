@@ -19,6 +19,7 @@
         "hardware": { "dish": "", "feed": "", "lna": "", "sdr": "", "gain": "" },
         "deviceName": "lab-mac"
       },
+      "source": "synthetic",
       "synthetic": {
         "centerFrequencyHz": 1420405000,
         "sampleRateHz": 2400000,

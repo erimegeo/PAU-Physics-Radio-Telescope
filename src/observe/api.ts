@@ -21,6 +21,8 @@ export type Settings = { site: Site; hardware: Hardware; deviceName: string };
 
 export type StartRequest = {
   setup: ObservationSetup;
+  /** `sdr` records from an RTL-SDR (rtl_sdr) with the band, channels and integration of `synthetic`. */
+  source: Exclude<SourceKind, "file">;
   synthetic: SyntheticParams;
   /** Speed relative to real time (1 = real time). */
   timeScale: number;

@@ -5,6 +5,7 @@
 
 pub mod constants;
 pub mod dish;
+pub mod fft;
 pub mod observation;
 pub mod spectrum;
 pub mod synthetic;

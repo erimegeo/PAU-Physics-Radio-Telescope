@@ -3,14 +3,25 @@
  *
  * The primary series (the average) is drawn in colour with a heavy line, the context series (the
  * latest spectrum) in grey with a thin line. The cursor snaps to the nearest channel and reads out
- * every series; the arrow keys move it from the keyboard. All values are also listed in the table
- * view.
+ * every series; the arrow keys move it from the keyboard. Scrolling or dragging across the plot, or + and −,
+ * zooms to a frequency range, and the value axis then fits that range only. All values are also
+ * listed in the table view.
  */
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import { formatNumber } from "../lib/format";
 import type { Unit } from "../lib/observation";
-import { binFrequencyHz, linePath, niceTicks, paddedRange, tickDecimals, type FrequencyAxis } from "../lib/plot";
+import {
+  binFrequencyHz,
+  clampWindow,
+  linePath,
+  niceTicks,
+  paddedRange,
+  tickDecimals,
+  valuesInBand,
+  zoomAbout,
+  type FrequencyAxis,
+} from "../lib/plot";
 
 /** Rest frequency of the HI 21 cm hyperfine transition [Hz] (Hellwig et al. 1970; S32). Same value as in `rt-core`. */
 export const HI_REST_HZ = 1_420_405_751.768;
@@ -35,6 +46,8 @@ type Props = {
 const HEIGHT = 300;
 const MARGIN = { top: 26, right: 18, bottom: 40, left: 60 };
 const TABLE_ROWS = 256;
+/** Narrowest zoom, in channels. */
+const MIN_ZOOM_CHANNELS = 8;
 
 function useWidth(ref: RefObject<HTMLDivElement | null>): number {
   const [width, setWidth] = useState(720);
@@ -73,6 +86,17 @@ function reduce(values: ArrayLike<number>, rows: number): number[] {
   return reduced;
 }
 
+/**
+ * Value label. Values that need more than four decimals (raw SDR power is around 1e-7) are written
+ * as 6.1e-8; `step`, the tick spacing, sets how many mantissa digits a tick label needs.
+ */
+function formatValue(value: number, digits: number, step?: number): string {
+  if (digits <= 4) return formatNumber(value, digits);
+  if (value === 0) return "0";
+  const mantissa = step ? Math.floor(Math.log10(Math.abs(value))) - Math.floor(Math.log10(step)) : 2;
+  return value.toExponential(Math.min(3, Math.max(0, mantissa)));
+}
+
 function megahertz(hz: number, digits = 3): string {
   return formatNumber(hz / 1e6, digits);
 }
@@ -82,17 +106,29 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
   const width = useWidth(wrapRef);
   const [hoverHz, setHoverHz] = useState<number | null>(null);
   const [tableOpen, setTableOpen] = useState(false);
+  /** Zoomed frequency window [Hz]; `null` shows the full band. */
+  const [view, setView] = useState<[number, number] | null>(null);
+  const [drag, setDrag] = useState<{ start: number; end: number } | null>(null);
+  const clipId = `plot-clip-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   const drawn = series.filter((entry) => entry.values.length > 0);
   const lead = drawn.find((entry) => entry.tone === "primary") ?? drawn[0];
 
-  const lowHz = axis.centerFrequencyHz - axis.sampleRateHz / 2;
-  const highHz = lowHz + axis.sampleRateHz;
+  const fullLowHz = axis.centerFrequencyHz - axis.sampleRateHz / 2;
+  const fullHighHz = fullLowHz + axis.sampleRateHz;
+  const minZoomHz = (axis.sampleRateHz / axis.channels) * MIN_ZOOM_CHANNELS;
+  const [lowHz, highHz] = view ?? [fullLowHz, fullHighHz];
   const plotWidth = Math.max(width - MARGIN.left - MARGIN.right, 40);
   const plotHeight = HEIGHT - MARGIN.top - MARGIN.bottom;
   const bottom = MARGIN.top + plotHeight;
 
-  const [yLow, yHigh] = useMemo(() => paddedRange(drawn.map((entry) => entry.values)), [drawn]);
+  // A zoom belongs to one band; another observation starts from the full band.
+  useEffect(() => setView(null), [axis.centerFrequencyHz, axis.sampleRateHz]);
+
+  const [yLow, yHigh] = useMemo(
+    () => paddedRange(drawn.map((entry) => (view ? valuesInBand(entry.values, axis, view[0], view[1]) : entry.values))),
+    [drawn, view, axis],
+  );
   const x = (hz: number) => MARGIN.left + ((hz - lowHz) / (highHz - lowHz)) * plotWidth;
   const y = (value: number) => MARGIN.top + (1 - (value - yLow) / (yHigh - yLow)) * plotHeight;
 
@@ -121,11 +157,73 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
       ? []
       : drawn.map((entry) => ({ entry, value: entry.values[nearestIndex(axis, entry.values.length, snappedHz)] }));
 
-  const pointerMove = (event: PointerEvent<SVGRectElement>) => {
+  const hzAt = (event: PointerEvent<SVGRectElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
     const fraction = (event.clientX - bounds.left) / bounds.width;
-    setHoverHz(lowHz + Math.min(1, Math.max(0, fraction)) * (highHz - lowHz));
+    return lowHz + Math.min(1, Math.max(0, fraction)) * (highHz - lowHz);
   };
+
+  const pointerDown = (event: PointerEvent<SVGRectElement>) => {
+    if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const hz = hzAt(event);
+    setDrag({ start: hz, end: hz });
+  };
+
+  const pointerMove = (event: PointerEvent<SVGRectElement>) => {
+    const hz = hzAt(event);
+    setHoverHz(hz);
+    setDrag((current) => (current ? { ...current, end: hz } : current));
+  };
+
+  // A drag narrower than the minimum zoom is a click and leaves the view as it is.
+  const pointerUp = () => {
+    if (drag && Math.abs(drag.end - drag.start) >= minZoomHz) {
+      setView([Math.min(drag.start, drag.end), Math.max(drag.start, drag.end)]);
+    }
+    setDrag(null);
+  };
+
+  /** Scales the visible width by `factor` about `anchorHz`; reaching the full band ends the zoom. */
+  const zoomBy = (factor: number, anchorHz = snappedHz ?? (lowHz + highHz) / 2) =>
+    setView(zoomAbout([lowHz, highHz], anchorHz, factor, [fullLowHz, fullHighHz], minZoomHz));
+
+  // Scrolling up over the plot (or a trackpad pinch, which arrives with ctrlKey) zooms in about the
+  // pointer, scrolling down zooms out, scrolling sideways moves the window.
+  const wheel = (event: WheelEvent) => {
+    const element = wrapRef.current;
+    if (drawn.length === 0 || !element) return;
+    event.preventDefault();
+    const box = element.getBoundingClientRect();
+    const fraction = Math.min(1, Math.max(0, (event.clientX - box.left - MARGIN.left) / plotWidth));
+    const scale = event.deltaMode === 1 ? 16 : 1; // Firefox reports lines instead of pixels.
+    const zoomed = zoomAbout(
+      [lowHz, highHz],
+      lowHz + fraction * (highHz - lowHz),
+      Math.exp(event.deltaY * scale * (event.ctrlKey ? 0.01 : 0.0015)),
+      [fullLowHz, fullHighHz],
+      minZoomHz,
+    );
+    if (!zoomed || event.deltaX === 0) {
+      setView(zoomed);
+      return;
+    }
+    const span = zoomed[1] - zoomed[0];
+    const shiftHz = ((event.deltaX * scale) / plotWidth) * span;
+    setView(clampWindow(zoomed[0] + span / 2 + shiftHz, span, [fullLowHz, fullHighHz], minZoomHz));
+  };
+  // React registers wheel listeners as passive, so only a native listener can keep the page from scrolling.
+  const wheelRef = useRef(wheel);
+  useEffect(() => {
+    wheelRef.current = wheel;
+  });
+  useEffect(() => {
+    const element = wrapRef.current;
+    if (!element) return;
+    const listener = (event: WheelEvent) => wheelRef.current(event);
+    element.addEventListener("wheel", listener, { passive: false });
+    return () => element.removeEventListener("wheel", listener);
+  }, []);
 
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!lead) return;
@@ -137,9 +235,15 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
       Home: lowHz,
       End: highHz,
     };
+    const zooms: Record<string, number> = { "+": 0.5, "=": 0.5, "-": 2, _: 2 };
     if (event.key in moves) {
       event.preventDefault();
       setHoverHz(Math.min(highHz, Math.max(lowHz, moves[event.key])));
+    } else if (event.key in zooms) {
+      event.preventDefault();
+      zoomBy(zooms[event.key]);
+    } else if (event.key === "0") {
+      setView(null);
     } else if (event.key === "Escape") {
       setHoverHz(null);
     }
@@ -169,16 +273,38 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
         </ul>
       )}
 
+      {drawn.length > 0 && (
+        <div className="plot-tools">
+          {view ? (
+            <>
+              <span>
+                Showing {megahertz(lowHz, 4)} to {megahertz(highHz, 4)} MHz
+              </span>
+              <button type="button" className="btn" onClick={() => setView(null)}>
+                Show full band
+              </button>
+            </>
+          ) : (
+            <span>Scroll over the plot to zoom in, or drag across it to pick a frequency range.</span>
+          )}
+        </div>
+      )}
+
       <div
         className="plot-area"
         ref={wrapRef}
         tabIndex={drawn.length > 0 ? 0 : undefined}
-        aria-label="Spectrum plot. Use the left and right arrow keys to read values."
+        aria-label="Spectrum plot. Use the left and right arrow keys to read values, plus and minus to zoom, 0 for the full band."
         onKeyDown={keyDown}
         onFocus={() => setHoverHz((current) => current ?? axis.centerFrequencyHz)}
         onBlur={() => setHoverHz(null)}
       >
         <svg viewBox={`0 0 ${width} ${HEIGHT}`} width={width} height={HEIGHT} role="img" aria-label={description}>
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={MARGIN.left} y={MARGIN.top} width={plotWidth} height={plotHeight} />
+            </clipPath>
+          </defs>
           <text className="axis-title" x={MARGIN.left} y={14}>
             {unitLabel}
           </text>
@@ -187,7 +313,7 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
             <g key={tick}>
               <line className="grid" x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={y(tick)} y2={y(tick)} />
               <text className="tick" x={MARGIN.left - 8} y={y(tick) + 4} textAnchor="end">
-                {formatNumber(tick, yDigits)}
+                {formatValue(tick, yDigits, yTicks[1] - yTicks[0])}
               </text>
             </g>
           ))}
@@ -219,12 +345,24 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
             </g>
           )}
 
-          {/* Context series first, so that the primary series is drawn on top. */}
-          {drawn.map((entry, index) =>
-            entry.tone === "context" ? <path key={entry.label} className="series context" d={paths[index]} /> : null,
-          )}
-          {drawn.map((entry, index) =>
-            entry.tone === "primary" ? <path key={entry.label} className="series primary" d={paths[index]} /> : null,
+          {/* Context series first, so that the primary series is drawn on top; points outside a zoom are clipped. */}
+          <g clipPath={`url(#${clipId})`}>
+            {drawn.map((entry, index) =>
+              entry.tone === "context" ? <path key={entry.label} className="series context" d={paths[index]} /> : null,
+            )}
+            {drawn.map((entry, index) =>
+              entry.tone === "primary" ? <path key={entry.label} className="series primary" d={paths[index]} /> : null,
+            )}
+          </g>
+
+          {drag && (
+            <rect
+              className="selection"
+              x={x(Math.min(drag.start, drag.end))}
+              y={MARGIN.top}
+              width={Math.abs(x(drag.end) - x(drag.start))}
+              height={plotHeight}
+            />
           )}
 
           {drawn.length === 0 && (
@@ -251,7 +389,10 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
               y={MARGIN.top}
               width={plotWidth}
               height={plotHeight}
+              onPointerDown={pointerDown}
               onPointerMove={pointerMove}
+              onPointerUp={pointerUp}
+              onPointerCancel={() => setDrag(null)}
               onPointerLeave={() => setHoverHz(null)}
             />
           )}
@@ -277,7 +418,7 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
                 <svg className="key" viewBox="0 0 14 8" width="14" height="8" aria-hidden="true">
                   <line className={`series ${entry.tone}`} x1="1" y1="4" x2="13" y2="4" />
                 </svg>
-                <strong>{Number.isFinite(value) ? formatNumber(value, valueDigits) : "n/a"}</strong>
+                <strong>{Number.isFinite(value) ? formatValue(value, valueDigits) : "n/a"}</strong>
                 <span>{entry.label}</span>
               </p>
             ))}
@@ -313,7 +454,7 @@ export function SpectrumPlot({ axis, unit, series, description, placeholder }: P
                         <td>{megahertz(binFrequencyHz(axis, table.rows, row), 4)}</td>
                         {table.reduced.map((values, column) => (
                           <td key={drawn[column].label}>
-                            {Number.isFinite(values[row]) ? formatNumber(values[row], valueDigits) : ""}
+                            {Number.isFinite(values[row]) ? formatValue(values[row], valueDigits) : ""}
                           </td>
                         ))}
                       </tr>

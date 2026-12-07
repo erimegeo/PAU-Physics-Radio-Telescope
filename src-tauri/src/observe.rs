@@ -12,9 +12,10 @@ use rt_core::observation::{ObservationMeta, ObservationSetup};
 use rt_core::spectrum::{SourceKind, SpectrumFormat, SpectrumSource};
 use rt_core::synthetic::{SyntheticParams, SyntheticSource};
 use rt_core::validation::FieldError;
+use rt_observe::rtl_sdr::{MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
 use rt_observe::{
-    Draft, Event, Limits, LocalList, LocalObservation, MAX_UPLOAD_BYTES, Outcome, Session, Settings, Store, StoreError,
-    SyncState, Update, settings,
+    Draft, Event, Limits, LocalList, LocalObservation, MAX_UPLOAD_BYTES, Outcome, RtlSdrParams, RtlSdrSource, Session,
+    Settings, Store, StoreError, SyncState, Update, settings,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Runtime, State};
@@ -52,6 +53,9 @@ impl From<StoreError> for CommandError {
 #[serde(rename_all = "camelCase")]
 pub struct StartRequest {
     pub setup: ObservationSetup,
+    /// `sdr` records from an RTL-SDR through rtl_sdr, using the band, channel count and
+    /// integration time of `synthetic`; `synthetic` generates the spectra.
+    pub source: SourceKind,
     pub synthetic: SyntheticParams,
     /// Time compression factor; 1 is real time.
     pub time_scale: f64,
@@ -147,6 +151,26 @@ impl ObserveState {
 fn validate_request(request: &StartRequest) -> Vec<FieldError> {
     let mut errors = request.setup.validate();
     errors.extend(request.synthetic.validate());
+    match request.source {
+        SourceKind::Synthetic => {}
+        SourceKind::Sdr => {
+            // Integration time and channel count are already checked by `synthetic.validate()`.
+            let band = &request.synthetic;
+            if !(MIN_SAMPLE_RATE_HZ..=MAX_SAMPLE_RATE_HZ).contains(&band.sample_rate_hz) {
+                errors.push(FieldError::new(
+                    "synthetic.sampleRateHz",
+                    "With the RTL-SDR, sample rate must be 1 to 2.8 MHz.",
+                ));
+            }
+            if !band.channels.is_power_of_two() {
+                errors.push(FieldError::new(
+                    "synthetic.channels",
+                    "With the RTL-SDR, channel count must be a power of two.",
+                ));
+            }
+        }
+        SourceKind::File => errors.push(FieldError::new("source", "Recording from a file is not supported.")),
+    }
 
     if !(request.time_scale.is_finite() && (1.0..=MAX_TIME_SCALE).contains(&request.time_scale)) {
         errors.push(FieldError::new("timeScale", "Speed-up must be between 1x and 100x."));
@@ -165,6 +189,12 @@ fn validate_request(request: &StartRequest) -> Vec<FieldError> {
         }
     }
     errors
+}
+
+/// Tuner gain from the hardware form ("29", "29 dB"); anything else, such as an empty field or
+/// "auto", leaves the tuner on automatic gain.
+fn gain_db(text: &str) -> Option<f64> {
+    text.trim().trim_end_matches("dB").trim().replace(',', ".").parse().ok().filter(|gain: &f64| gain.is_finite())
 }
 
 /// Number of spectra in the planned duration T, ⌈T/t⌉ and at least one. The 1e-9 margin keeps
@@ -248,12 +278,31 @@ pub fn observe_start<R: Runtime>(
         return Err(CommandError::Fields(errors));
     }
 
-    let source = SyntheticSource::new(request.synthetic.clone()).map_err(CommandError::Fields)?;
+    let hardware = request.source == SourceKind::Sdr;
+    let source: Box<dyn SpectrumSource> = if hardware {
+        let band = &request.synthetic;
+        Box::new(
+            RtlSdrSource::start(RtlSdrParams {
+                center_frequency_hz: band.center_frequency_hz,
+                sample_rate_hz: band.sample_rate_hz,
+                channels: band.channels,
+                integration_s: band.integration_s,
+                gain_db: gain_db(&request.setup.hardware.gain),
+            })
+            .map_err(CommandError::Message)?,
+        )
+    } else {
+        Box::new(SyntheticSource::new(request.synthetic.clone()).map_err(CommandError::Fields)?)
+    };
     let format = source.format();
+    let kind = source.kind();
+    let time_scale = if hardware { 1.0 } else { request.time_scale };
     let planned = request.max_duration_s.map(|duration| planned_spectra(duration, format.integration_s));
-    let limits = Limits { time_scale: request.time_scale, max_spectra: planned, max_bytes: MAX_UPLOAD_BYTES };
-    let draft =
-        Draft::starting_now(request.setup.clone(), format, source.kind(), Some(request.synthetic.clone()), APP_VERSION);
+    // A hardware source blocks for its own integration time, so the session must not wait as well (0).
+    let wait_scale = if hardware { 0.0 } else { time_scale };
+    let limits = Limits { time_scale: wait_scale, max_spectra: planned, max_bytes: MAX_UPLOAD_BYTES };
+    let synthetic = (!hardware).then(|| request.synthetic.clone());
+    let draft = Draft::starting_now(request.setup.clone(), format, kind, synthetic, APP_VERSION);
 
     *lock(&state.last_outcome) = None;
     let forwarder = Forwarder {
@@ -261,7 +310,7 @@ pub fn observe_start<R: Runtime>(
         last_outcome: Arc::clone(&state.last_outcome),
         throttle: Mutex::new(Throttle { last_sent: None, pending: None }),
     };
-    let session = Session::start(&state.store, Box::new(source), draft, limits, move |event| forwarder.handle(event))?;
+    let session = Session::start(&state.store, source, draft, limits, move |event| forwarder.handle(event))?;
 
     // Site, hardware and device name are kept as defaults for the next observation.
     let remembered = Settings {
@@ -275,9 +324,9 @@ pub fn observe_start<R: Runtime>(
         id: session.id().to_string(),
         started_at: session.started_at().to_string(),
         format,
-        source: SourceKind::Synthetic,
+        source: kind,
         setup: request.setup,
-        time_scale: request.time_scale,
+        time_scale,
         planned_spectra: planned,
         size_limit_spectra: MAX_UPLOAD_BYTES / format.bytes_per_spectrum(),
     };

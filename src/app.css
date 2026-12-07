@@ -865,6 +865,27 @@ tbody tr:hover td {
   gap: 6px;
 }
 
+.plot-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-height: 32px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.plot-tools .btn {
+  padding: 6px 14px;
+  font-size: 0.8125rem;
+}
+
+.plot .selection {
+  fill: var(--accent-soft);
+  pointer-events: none;
+}
+
 .plot-area {
   position: relative;
   min-width: 0;

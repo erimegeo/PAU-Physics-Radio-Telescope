@@ -22,3 +22,8 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# The FFT in rt-core runs at the SDR sample rate (about 1200 transforms per second); unoptimized
+# it falls behind in debug builds.
+[profile.dev.package.rt-core]
+opt-level = 3

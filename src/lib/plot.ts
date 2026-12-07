@@ -86,3 +86,41 @@ export function binFrequencyHz(axis: FrequencyAxis, points: number, index: numbe
   const centerChannel = index * block + (block - 1) / 2;
   return axis.centerFrequencyHz + (centerChannel - middle) * width;
 }
+
+/** Values of the points whose frequency lies in [lowHz, highHz]: the value range of a zoomed plot. */
+export function valuesInBand(values: ArrayLike<number>, axis: FrequencyAxis, lowHz: number, highHz: number): number[] {
+  const inside: number[] = [];
+  for (let i = 0; i < values.length; i += 1) {
+    const hz = binFrequencyHz(axis, values.length, i);
+    if (hz >= lowHz && hz <= highHz) inside.push(values[i]);
+  }
+  return inside;
+}
+
+/**
+ * Frequency window `width` wide around `centerHz`, at least `minWidth` and at most the full band
+ * wide, shifted to lie inside the full band [low, high].
+ */
+export function clampWindow(centerHz: number, width: number, full: [number, number], minWidth: number): [number, number] {
+  const span = Math.min(full[1] - full[0], Math.max(minWidth, width));
+  const low = Math.min(Math.max(centerHz - span / 2, full[0]), full[1] - span);
+  return [low, low + span];
+}
+
+/**
+ * Window scaled by `factor` (below 1 zooms in) about `anchorHz`, which keeps its place on the
+ * axis; at least `minWidth` wide and inside the full band. `null` once it would cover the full band.
+ */
+export function zoomAbout(
+  window: [number, number],
+  anchorHz: number,
+  factor: number,
+  full: [number, number],
+  minWidth: number,
+): [number, number] | null {
+  const width = Math.max(minWidth, (window[1] - window[0]) * factor);
+  if (width >= full[1] - full[0]) return null;
+  const fraction = (anchorHz - window[0]) / (window[1] - window[0]);
+  const low = Math.min(Math.max(anchorHz - fraction * width, full[0]), full[1] - width);
+  return [low, low + width];
+}

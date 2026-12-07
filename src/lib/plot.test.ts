@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { binFrequencyHz, linePath, niceTicks, paddedRange } from "./plot";
+import { binFrequencyHz, clampWindow, linePath, niceTicks, paddedRange, valuesInBand, zoomAbout } from "./plot";
 
 describe("niceTicks", () => {
   it("picks round steps on multiples of 1, 2 and 5", () => {
@@ -72,5 +72,42 @@ describe("binFrequencyHz", () => {
     // 256-point preview: a block is 8 channels, the first block's centre is at channel 3.5.
     expect(binFrequencyHz(format, 256, 0)).toBeCloseTo(1_420_405_000 - 1_200_000 + 3.5 * 1171.875, 6);
     expect(binFrequencyHz(format, 256, 128)).toBeCloseTo(1_420_405_000 + 3.5 * 1171.875, 6);
+  });
+});
+
+describe("valuesInBand", () => {
+  const axis = { centerFrequencyHz: 1000, sampleRateHz: 8, channels: 8 };
+
+  it("keeps the points inside the frequency window", () => {
+    // Channels lie at 996 … 1003 Hz.
+    expect(valuesInBand([0, 1, 2, 3, 4, 5, 6, 7], axis, 999, 1001)).toEqual([3, 4, 5]);
+    expect(valuesInBand([0, 1, 2, 3, 4, 5, 6, 7], axis, 2000, 3000)).toEqual([]);
+  });
+});
+
+describe("clampWindow", () => {
+  it("centres the window and keeps it inside the band", () => {
+    expect(clampWindow(50, 20, [0, 100], 4)).toEqual([40, 60]);
+    expect(clampWindow(5, 20, [0, 100], 4)).toEqual([0, 20]);
+    expect(clampWindow(99, 20, [0, 100], 4)).toEqual([80, 100]);
+  });
+
+  it("limits the width to the minimum and to the band", () => {
+    expect(clampWindow(50, 1, [0, 100], 4)).toEqual([48, 52]);
+    expect(clampWindow(50, 500, [0, 100], 4)).toEqual([0, 100]);
+  });
+});
+
+describe("zoomAbout", () => {
+  it("keeps the anchor at the same place on the axis", () => {
+    // Anchor a quarter of the way in stays a quarter of the way in.
+    expect(zoomAbout([0, 100], 25, 0.5, [0, 100], 4)).toEqual([12.5, 62.5]);
+    expect(zoomAbout([40, 60], 50, 2, [0, 100], 4)).toEqual([30, 70]);
+  });
+
+  it("stays inside the band, respects the minimum and ends at the full band", () => {
+    expect(zoomAbout([80, 100], 99, 2, [0, 100], 4)).toEqual([60, 100]);
+    expect(zoomAbout([48, 52], 50, 0.1, [0, 100], 4)).toEqual([48, 52]);
+    expect(zoomAbout([20, 80], 50, 2, [0, 100], 4)).toBeNull();
   });
 });
