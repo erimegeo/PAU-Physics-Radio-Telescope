@@ -21,6 +21,12 @@ const calls: { [Command in keyof Fixtures]: (body: Fixtures[Command]) => Promise
   observe_status: () => api.observeStatus(),
   observe_list_local: () => api.observeListLocal(),
   observe_read_spectra: (body) => api.observeReadSpectra(body.id),
+  observe_read_flags: (body) => api.observeReadFlags(body.id),
+  observe_live_rows: (body) => {
+    invoke.mockResolvedValue(new ArrayBuffer(0));
+    return api.observeLiveRows(body.from);
+  },
+  astro_pointing: (body) => api.astroPointing(body.request as api.PointingRequest),
   observe_delete_local: (body) => api.observeDeleteLocal(body.id),
   observe_mark_uploaded: (body) => api.observeMarkUploaded(body.id, body.sync),
   observe_clear_uploaded: (body) => api.observeClearUploaded(body.id),
@@ -88,5 +94,45 @@ describe("error shapes", () => {
   it("a successful response returns the value", async () => {
     invoke.mockResolvedValue({ id: "x" });
     expect(await api.observeStart(fixtures.observe_start.request as api.StartRequest)).toEqual({ ok: true, value: { id: "x" } });
+  });
+});
+
+describe("decodeRowBatch", () => {
+  /** Two rows of three bins, as laid out by `observe_live_rows`. */
+  function sample(): ArrayBuffer {
+    const buffer = new ArrayBuffer(16 + 2 * 3 * 4 + 2 * 4 + 2 * 2 + 2);
+    const view = new DataView(buffer);
+    view.setBigUint64(0, 5n, true);
+    view.setUint32(8, 2, true);
+    view.setUint32(12, 3, true);
+    [1, 2, 3, 4, 5, 6].forEach((v, i) => view.setFloat32(16 + i * 4, v, true));
+    [10.5, 20.5].forEach((v, i) => view.setFloat32(40 + i * 4, v, true));
+    [7, 300].forEach((v, i) => view.setUint16(48 + i * 2, v, true));
+    view.setUint8(52, 0);
+    view.setUint8(53, 1);
+    return buffer;
+  }
+
+  it("reads the fields from known bytes", () => {
+    const batch = api.decodeRowBatch(sample());
+    expect(batch.from).toBe(5);
+    expect(batch.count).toBe(2);
+    expect(batch.bins).toBe(3);
+    expect(Array.from(batch.values)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(Array.from(batch.bandPower)).toEqual([10.5, 20.5]);
+    expect(Array.from(batch.flagged)).toEqual([7, 300]);
+    expect(Array.from(batch.burst)).toEqual([0, 1]);
+  });
+
+  it("throws when the length does not match the header", () => {
+    expect(() => api.decodeRowBatch(sample().slice(0, 53))).toThrow(/length/);
+    expect(() => api.decodeRowBatch(new ArrayBuffer(8))).toThrow(/length/);
+  });
+
+  it("observeLiveRows returns null for an empty body and a batch otherwise", async () => {
+    invoke.mockResolvedValueOnce(new ArrayBuffer(0));
+    expect(await api.observeLiveRows(0)).toBeNull();
+    invoke.mockResolvedValueOnce(sample());
+    expect((await api.observeLiveRows(5))?.count).toBe(2);
   });
 });

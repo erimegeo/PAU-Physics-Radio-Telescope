@@ -212,6 +212,7 @@ fn invalid_id_is_refused() {
     let harness = Harness::new();
     for command in [
         "observe_read_spectra",
+        "observe_read_flags",
         "observe_delete_local",
         "observe_mark_uploaded",
         "observe_clear_uploaded",
@@ -360,4 +361,96 @@ fn update_text_changes_only_name_and_notes() {
     body["targetName"] = json!("x".repeat(500));
     let error = harness.call("observe_update_text", body).unwrap_err();
     assert!(error.as_str().unwrap().contains("Target name"), "{error}");
+}
+
+fn raw_bytes(response: InvokeResponseBody) -> Vec<u8> {
+    match response {
+        InvokeResponseBody::Raw(bytes) => bytes,
+        InvokeResponseBody::Json(json) => panic!("expected raw bytes, got JSON: {json}"),
+    }
+}
+
+#[test]
+fn live_rows_and_flags_are_binary() {
+    let harness = Harness::new();
+    assert!(raw_bytes(harness.raw("observe_live_rows", harness.body("observe_live_rows")).unwrap()).is_empty());
+
+    let mut body = harness.body("observe_start");
+    body["request"]["timeScale"] = json!(100);
+    body["request"]["maxDurationS"] = Value::Null;
+    let id = harness.call("observe_start", body).unwrap()["id"].as_str().unwrap().to_string();
+    let rows = loop {
+        let bytes = raw_bytes(harness.raw("observe_live_rows", json!({ "from": 0 })).unwrap());
+        if bytes.len() > 16 {
+            break bytes;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let from = u64::from_le_bytes(rows[0..8].try_into().unwrap());
+    let count = u32::from_le_bytes(rows[8..12].try_into().unwrap()) as usize;
+    let bins = u32::from_le_bytes(rows[12..16].try_into().unwrap()) as usize;
+    assert_eq!((from, bins), (0, 1024));
+    assert_eq!(rows.len(), 16 + count * (bins * 4 + 4 + 2 + 1));
+
+    // Past the end: a header with no rows.
+    let past = raw_bytes(harness.raw("observe_live_rows", json!({ "from": 1_000_000 })).unwrap());
+    assert_eq!(past.len(), 16);
+    assert_eq!(u32::from_le_bytes(past[8..12].try_into().unwrap()), 0);
+
+    let outcome = harness.ok("observe_stop");
+    assert_eq!(outcome["meta"]["id"], id);
+    let spectra = outcome["meta"]["spectrumCount"].as_u64().unwrap() as usize;
+    let flags = raw_bytes(harness.raw("observe_read_flags", harness.body_for("observe_read_flags", &id)).unwrap());
+    assert_eq!(flags.len(), spectra * 2048 / 8);
+    assert!(raw_bytes(harness.raw("observe_live_rows", json!({ "from": 0 })).unwrap()).is_empty());
+}
+
+#[test]
+fn read_flags_is_empty_without_a_flag_file() {
+    let harness = Harness::new();
+    let finished = harness.finished_events();
+    harness.ok("observe_start");
+    let outcome = finished.recv_timeout(Duration::from_secs(10)).expect("recording did not finish");
+    let id = outcome["meta"]["id"].as_str().unwrap();
+    std::fs::remove_file(harness._dir.path().join("observations").join(id).join("flags.u8")).unwrap();
+    assert!(
+        raw_bytes(harness.raw("observe_read_flags", harness.body_for("observe_read_flags", id)).unwrap()).is_empty()
+    );
+}
+
+#[test]
+fn start_request_validates_rest_and_sdr_frequency() {
+    let harness = Harness::new();
+    let mut body = harness.body("observe_start");
+    body["request"]["restFrequencyHz"] = json!(0);
+    body["request"]["source"] = json!("sdr");
+    body["request"]["synthetic"]["centerFrequencyHz"] = json!(10_000_000);
+    let errors = harness.call("observe_start", body).unwrap_err();
+    let fields: Vec<&str> = errors.as_array().unwrap().iter().map(|e| e["field"].as_str().unwrap()).collect();
+    assert_eq!(fields, ["restFrequencyHz", "synthetic.centerFrequencyHz"]);
+}
+
+#[test]
+fn start_without_rest_frequency_defaults_to_hi_and_stores_it() {
+    let harness = Harness::new();
+    let finished = harness.finished_events();
+    let mut body = harness.body("observe_start");
+    body["request"].as_object_mut().unwrap().remove("restFrequencyHz");
+    harness.call("observe_start", body).unwrap();
+    let outcome = finished.recv_timeout(Duration::from_secs(10)).expect("recording did not finish");
+    assert_eq!(outcome["meta"]["restFrequencyHz"], rt_core::constants::HI_REST_HZ);
+}
+
+#[test]
+fn astro_pointing_answers_and_rejects_malformed_input() {
+    let harness = Harness::new();
+    let info = harness.ok("astro_pointing");
+    assert!(info["lstDeg"].as_f64().unwrap() >= 0.0);
+    assert!(info["current"]["lDeg"].is_number() && info["current"]["decDeg"].is_number());
+    assert_eq!(info["current"]["azDeg"], info["current"]["azDeg"].as_f64().unwrap());
+
+    let mut body = harness.body("astro_pointing");
+    body["request"]["elevationDeg"] = json!(95);
+    let errors = harness.call("astro_pointing", body).unwrap_err();
+    assert_eq!(errors[0]["field"], "elevationDeg");
 }

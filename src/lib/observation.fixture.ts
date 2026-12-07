@@ -24,7 +24,7 @@ export function sampleMeta(overrides: Partial<ObservationMeta> = {}): Observatio
       components: [{ amplitudeK: 30, offsetHz: 20_000, fwhmHz: 110_000 }],
       seed: 7,
     },
-    hardware: { dish: "3 m", feed: "", lna: "SAWbird+ H1", sdr: "", gain: "" },
+    hardware: { dish: "3 m", dishDiameterM: 3, feed: "", lna: "SAWbird+ H1", sdr: "", gain: "" },
     deviceName: "lab-mac",
     appVersion: "0.1.0",
     spectraFile: "spectra.f32le",

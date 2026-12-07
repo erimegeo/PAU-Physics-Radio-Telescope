@@ -3,8 +3,19 @@
   "observe_settings_get": {},
   "observe_settings_set": {
     "settings": {
-      "site": { "latitudeDeg": 37.74, "longitudeDeg": 29.1, "heightM": 420.5 },
-      "hardware": { "dish": "3 m, f/D 0,40", "feed": "cantenna 150 mm", "lna": "SAWbird+ H1", "sdr": "RTL-SDR Blog V4", "gain": "40 dB" },
+      "site": {
+        "latitudeDeg": 37.74,
+        "longitudeDeg": 29.1,
+        "heightM": 420.5
+      },
+      "hardware": {
+        "dish": "3 m, f/D 0,40",
+        "feed": "cantenna 150 mm",
+        "lna": "SAWbird+ H1",
+        "sdr": "RTL-SDR Blog V4",
+        "gain": "40 dB",
+        "dishDiameterM": 3.5
+      },
       "deviceName": "lab-mac"
     }
   },
@@ -14,9 +25,25 @@
       "setup": {
         "targetName": "Cygnus, l = 80°",
         "notes": "contract test",
-        "site": { "latitudeDeg": 37.78, "longitudeDeg": 29.09, "heightM": 350 },
-        "pointing": { "mode": "fixed", "azimuthDeg": 180, "elevationDeg": 45, "target": null },
-        "hardware": { "dish": "", "feed": "", "lna": "", "sdr": "", "gain": "" },
+        "site": {
+          "latitudeDeg": 37.78,
+          "longitudeDeg": 29.09,
+          "heightM": 350
+        },
+        "pointing": {
+          "mode": "fixed",
+          "azimuthDeg": 180,
+          "elevationDeg": 45,
+          "target": null
+        },
+        "hardware": {
+          "dish": "",
+          "feed": "",
+          "lna": "",
+          "sdr": "",
+          "gain": "",
+          "dishDiameterM": 3.5
+        },
         "deviceName": "lab-mac"
       },
       "source": "synthetic",
@@ -26,26 +53,66 @@
         "channels": 2048,
         "integrationS": 1,
         "systemTemperatureK": 150,
-        "components": [{ "amplitudeK": 30, "offsetHz": 20000, "fwhmHz": 110000 }],
+        "components": [
+          {
+            "amplitudeK": 30,
+            "offsetHz": 20000,
+            "fwhmHz": 110000
+          }
+        ],
         "seed": 7
       },
       "timeScale": 100,
-      "maxDurationS": 2
+      "maxDurationS": 2,
+      "restFrequencyHz": 1420405751.768
     }
   },
   "observe_stop": {},
   "observe_status": {},
   "observe_list_local": {},
-  "observe_read_spectra": { "id": "00000000-0000-4000-8000-000000000000" },
-  "observe_delete_local": { "id": "00000000-0000-4000-8000-000000000000" },
+  "observe_read_spectra": {
+    "id": "00000000-0000-4000-8000-000000000000"
+  },
+  "observe_delete_local": {
+    "id": "00000000-0000-4000-8000-000000000000"
+  },
   "observe_mark_uploaded": {
     "id": "00000000-0000-4000-8000-000000000000",
-    "sync": { "uploadedAt": "2026-11-27T20:00:00.000Z", "ownerId": "11111111-1111-4111-8111-111111111111" }
+    "sync": {
+      "uploadedAt": "2026-11-27T20:00:00.000Z",
+      "ownerId": "11111111-1111-4111-8111-111111111111"
+    }
   },
-  "observe_clear_uploaded": { "id": "00000000-0000-4000-8000-000000000000" },
+  "observe_clear_uploaded": {
+    "id": "00000000-0000-4000-8000-000000000000"
+  },
   "observe_update_text": {
     "id": "00000000-0000-4000-8000-000000000000",
     "targetName": "Cygnus X",
     "notes": "edited in the cloud"
+  },
+  "observe_live_rows": {
+    "from": 0
+  },
+  "observe_read_flags": {
+    "id": "00000000-0000-4000-8000-000000000000"
+  },
+  "astro_pointing": {
+    "request": {
+      "site": {
+        "latitudeDeg": 37.78,
+        "longitudeDeg": 29.09,
+        "heightM": 350
+      },
+      "mode": "tracking",
+      "azimuthDeg": 180,
+      "elevationDeg": 45,
+      "target": {
+        "frame": "galactic",
+        "lonDeg": 80,
+        "latDeg": 0
+      },
+      "unixS": 1796600000
+    }
   }
 }

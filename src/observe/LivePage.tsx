@@ -4,7 +4,7 @@ import { SelectField, TextAreaField, TextField } from "../components/Field";
 import { SpectrumPlot } from "../components/SpectrumPlot";
 import { insideTauri } from "../lib/api";
 import { formatBytes, formatDuration, formatInput, formatNumber, parseNumber } from "../lib/format";
-import { MAX_UPLOAD_BYTES, type SyntheticParams } from "../lib/observation";
+import { DEFAULT_DISH_DIAMETER_M, HI_REST_HZ, MAX_UPLOAD_BYTES, type SyntheticParams } from "../lib/observation";
 import { useNav } from "../nav";
 import {
   observeSettingsGet,
@@ -124,6 +124,7 @@ function buildRequest(form: Form, synthetic: SyntheticParams): { request: StartR
         pointing: { mode: "fixed", azimuthDeg, elevationDeg, target: null },
         hardware: {
           dish: form.dish.trim(),
+          dishDiameterM: DEFAULT_DISH_DIAMETER_M,
           feed: form.feed.trim(),
           lna: form.lna.trim(),
           sdr: form.sdr.trim(),
@@ -141,6 +142,7 @@ function buildRequest(form: Form, synthetic: SyntheticParams): { request: StartR
       },
       timeScale: sdr ? 1 : Number(form.timeScale),
       maxDurationS,
+      restFrequencyHz: HI_REST_HZ,
     },
   };
 }

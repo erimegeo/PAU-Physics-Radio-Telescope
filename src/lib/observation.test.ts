@@ -78,7 +78,9 @@ describe("fromRow", () => {
 
   it("turns missing hardware fields into empty strings", () => {
     const row = { ...toRow(sampleMeta(), USER), hardware: { dish: "3 m", extra: 5 } as unknown as never };
-    expect(fromRow(row).hardware).toEqual({ dish: "3 m", feed: "", lna: "", sdr: "", gain: "" });
+    expect(fromRow(row).hardware).toEqual({ dish: "3 m", dishDiameterM: 4, feed: "", lna: "", sdr: "", gain: "" });
+    const sized = { ...toRow(sampleMeta(), USER), hardware: { dishDiameterM: 3.5 } as unknown as never };
+    expect(fromRow(sized).hardware.dishDiameterM).toBe(3.5);
   });
 });
 

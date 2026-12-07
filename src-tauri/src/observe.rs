@@ -8,11 +8,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use rt_core::constants::HI_REST_HZ;
 use rt_core::observation::{ObservationMeta, ObservationSetup};
 use rt_core::spectrum::{SourceKind, SpectrumFormat, SpectrumSource};
 use rt_core::synthetic::{SyntheticParams, SyntheticSource};
 use rt_core::validation::FieldError;
-use rt_observe::rtl_sdr::{MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
+use rt_observe::rtl_sdr::{MAX_CENTER_HZ, MAX_SAMPLE_RATE_HZ, MIN_CENTER_HZ, MIN_SAMPLE_RATE_HZ};
 use rt_observe::{
     Draft, Event, Limits, LocalList, LocalObservation, MAX_UPLOAD_BYTES, Outcome, RtlSdrParams, RtlSdrSource, Session,
     Settings, Store, StoreError, SyncState, Update, settings,
@@ -61,6 +62,13 @@ pub struct StartRequest {
     pub time_scale: f64,
     /// Planned total integration time (s); `None` records until stopped.
     pub max_duration_s: Option<f64>,
+    /// Rest frequency of the line being observed (Hz); the HI line when the UI does not send one.
+    #[serde(default = "default_rest_frequency_hz")]
+    pub rest_frequency_hz: f64,
+}
+
+fn default_rest_frequency_hz() -> f64 {
+    HI_REST_HZ
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -151,11 +159,20 @@ impl ObserveState {
 fn validate_request(request: &StartRequest) -> Vec<FieldError> {
     let mut errors = request.setup.validate();
     errors.extend(request.synthetic.validate());
+    if !(request.rest_frequency_hz.is_finite() && request.rest_frequency_hz > 0.0) {
+        errors.push(FieldError::new("restFrequencyHz", "Rest frequency must be greater than zero."));
+    }
     match request.source {
         SourceKind::Synthetic => {}
         SourceKind::Sdr => {
             // Integration time and channel count are already checked by `synthetic.validate()`.
             let band = &request.synthetic;
+            if !(MIN_CENTER_HZ..=MAX_CENTER_HZ).contains(&band.center_frequency_hz) {
+                errors.push(FieldError::new(
+                    "synthetic.centerFrequencyHz",
+                    "With the RTL-SDR, center frequency must be 24 MHz to 2.2 GHz.",
+                ));
+            }
             if !(MIN_SAMPLE_RATE_HZ..=MAX_SAMPLE_RATE_HZ).contains(&band.sample_rate_hz) {
                 errors.push(FieldError::new(
                     "synthetic.sampleRateHz",
@@ -302,7 +319,8 @@ pub fn observe_start<R: Runtime>(
     let wait_scale = if hardware { 0.0 } else { time_scale };
     let limits = Limits { time_scale: wait_scale, max_spectra: planned, max_bytes: MAX_UPLOAD_BYTES };
     let synthetic = (!hardware).then(|| request.synthetic.clone());
-    let draft = Draft::starting_now(request.setup.clone(), format, kind, synthetic, APP_VERSION);
+    let mut draft = Draft::starting_now(request.setup.clone(), format, kind, synthetic, APP_VERSION);
+    draft.rest_frequency_hz = Some(request.rest_frequency_hz);
 
     *lock(&state.last_outcome) = None;
     let forwarder = Forwarder {
@@ -359,6 +377,31 @@ pub fn observe_list_local(state: State<'_, ObserveState>) -> Result<LocalList, C
 #[tauri::command]
 pub fn observe_read_spectra(state: State<'_, ObserveState>, id: String) -> Result<tauri::ipc::Response, CommandError> {
     Ok(tauri::ipc::Response::new(state.store.read_spectra(&id)?))
+}
+
+/// Waterfall rows from index `from` on, as little-endian binary; empty without a recording.
+/// Layout: `from` u64, `count` u32, `bins` u32, then `values` f32 (count × bins), `band_power` f32,
+/// `flagged` u16 and `burst` u8 (count each). The 16-byte header keeps every block aligned.
+#[tauri::command]
+pub fn observe_live_rows(state: State<'_, ObserveState>, from: u64) -> tauri::ipc::Response {
+    let Some(batch) = lock(&state.active).as_ref().map(|a| a.session.rows(from)) else {
+        return tauri::ipc::Response::new(Vec::new());
+    };
+    let mut bytes = Vec::with_capacity(16 + batch.values.len() * 4 + batch.band_power.len() * 7);
+    bytes.extend(batch.from.to_le_bytes());
+    bytes.extend((batch.band_power.len() as u32).to_le_bytes());
+    bytes.extend(batch.bins.to_le_bytes());
+    bytes.extend(batch.values.iter().flat_map(|v| v.to_le_bytes()));
+    bytes.extend(batch.band_power.iter().flat_map(|v| v.to_le_bytes()));
+    bytes.extend(batch.flagged.iter().flat_map(|v| v.to_le_bytes()));
+    bytes.extend(&batch.burst);
+    tauri::ipc::Response::new(bytes)
+}
+
+/// Interference mask file as raw bytes; empty when the observation has none (schema 1).
+#[tauri::command]
+pub fn observe_read_flags(state: State<'_, ObserveState>, id: String) -> Result<tauri::ipc::Response, CommandError> {
+    Ok(tauri::ipc::Response::new(state.store.read_flags(&id)?.unwrap_or_default()))
 }
 
 #[tauri::command]

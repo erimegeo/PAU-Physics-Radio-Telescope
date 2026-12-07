@@ -10,7 +10,10 @@ import type {
   Hardware,
   ObservationMeta,
   ObservationSetup,
+  RfiSummary,
   Site,
+  TargetCoordinate,
+  MountMode,
   SourceKind,
   SpectrumFormat,
   SyncState,
@@ -28,6 +31,8 @@ export type StartRequest = {
   timeScale: number;
   /** Planned total integration time [s]; `null` runs until stopped. */
   maxDurationS: number | null;
+  /** Rest frequency of the observed line [Hz]; 1 420 405 751.768 for HI. */
+  restFrequencyHz: number;
 };
 
 export type StartInfo = {
@@ -48,6 +53,41 @@ export type Update = {
   relativeNoise: number;
   last: number[];
   mean: number[];
+  maxHold: number[];
+  rfi: RfiSummary;
+  /** Rows available from `observeLiveRows`; equals `spectrumCount`. */
+  rows: number;
+};
+
+/** Waterfall rows from `observeLiveRows`; `values` holds `count` rows of `bins` values. */
+export type RowBatch = {
+  from: number;
+  count: number;
+  bins: number;
+  values: Float32Array;
+  bandPower: Float32Array;
+  flagged: Uint16Array;
+  burst: Uint8Array;
+};
+
+export type PointingRequest = {
+  site: Site;
+  mode: MountMode;
+  azimuthDeg: number;
+  elevationDeg: number;
+  target: TargetCoordinate | null;
+  /** Unix time [s]. */
+  unixS: number;
+};
+
+export type PointingInfo = {
+  lstDeg: number;
+  current: { azDeg: number; elDeg: number; lDeg: number; bDeg: number; raDeg: number; decDeg: number };
+  sunSeparationDeg: number;
+  belowHorizon: boolean;
+  /** `null` without a target or when the target never rises from the site. */
+  transit: { unixS: number; elevationDeg: number } | null;
+  lsrCorrectionKms: number;
 };
 
 export type StopReason = "requested" | "durationReached" | "sizeLimit" | "sourceError" | "writeError";
@@ -109,6 +149,47 @@ export function observeListLocal(): Promise<LocalList> {
 /** Raw spectrum file. Size and digest are verified against the metadata on the Rust side. */
 export function observeReadSpectra(id: string): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("observe_read_spectra", { id });
+}
+
+/** Interference mask of a local observation (`ceil(channels / 8)` bytes per spectrum, LSB first); empty if none. */
+export function observeReadFlags(id: string): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("observe_read_flags", { id });
+}
+
+const ROW_HEADER_BYTES = 16;
+
+/** Decodes the body of `observe_live_rows`: header, then values, band power, flagged and burst arrays. */
+export function decodeRowBatch(buffer: ArrayBuffer): RowBatch {
+  if (buffer.byteLength < ROW_HEADER_BYTES) throw new Error(`Row batch length ${buffer.byteLength} is shorter than its header.`);
+  const view = new DataView(buffer);
+  const from = Number(view.getBigUint64(0, true));
+  const count = view.getUint32(8, true);
+  const bins = view.getUint32(12, true);
+  const expected = ROW_HEADER_BYTES + count * (bins * 4 + 4 + 2 + 1);
+  if (buffer.byteLength !== expected) throw new Error(`Row batch length ${buffer.byteLength} does not match its header (${expected}).`);
+  const valuesEnd = ROW_HEADER_BYTES + count * bins * 4;
+  const powerEnd = valuesEnd + count * 4;
+  const flaggedEnd = powerEnd + count * 2;
+  return {
+    from,
+    count,
+    bins,
+    values: new Float32Array(buffer, ROW_HEADER_BYTES, count * bins),
+    bandPower: new Float32Array(buffer, valuesEnd, count),
+    flagged: new Uint16Array(buffer, powerEnd, count),
+    burst: new Uint8Array(buffer, flaggedEnd, count),
+  };
+}
+
+/** Rows of the running recording from index `from` on; `null` when nothing is recording. */
+export async function observeLiveRows(from: number): Promise<RowBatch | null> {
+  const buffer = await invoke<ArrayBuffer>("observe_live_rows", { from });
+  return buffer.byteLength === 0 ? null : decodeRowBatch(buffer);
+}
+
+/** Pointing summary computed in Rust: LST, current direction, Sun separation, transit, LSR correction. */
+export function astroPointing(request: PointingRequest): Promise<CommandResult<PointingInfo>> {
+  return withFieldErrors(invoke<PointingInfo>("astro_pointing", { request }));
 }
 
 export function observeDeleteLocal(id: string): Promise<void> {

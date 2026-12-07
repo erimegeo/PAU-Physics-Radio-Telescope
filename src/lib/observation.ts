@@ -19,7 +19,16 @@ export type SpectrumFormat = {
 export type Site = { latitudeDeg: number; longitudeDeg: number; heightM: number };
 export type TargetCoordinate = { frame: TargetFrame; lonDeg: number; latDeg: number };
 export type Pointing = { mode: MountMode; azimuthDeg: number; elevationDeg: number; target: TargetCoordinate | null };
-export type Hardware = { dish: string; feed: string; lna: string; sdr: string; gain: string };
+export type Hardware = { dish: string; dishDiameterM: number; feed: string; lna: string; sdr: string; gain: string };
+
+/** Interference summary of a recording (local only). */
+export type RfiSummary = { flaggedFraction: number; bursts: number; lastBurstS: number | null; steadyLinesHz: number[] };
+
+/** Rest frequency of the HI line [Hz]; `rt-core::constants::HI_REST_HZ`. */
+export const HI_REST_HZ = 1_420_405_751.768;
+
+/** Dish diameter assumed when a record has none [m]; `rt-core::observation::DEFAULT_DISH_DIAMETER_M`. */
+export const DEFAULT_DISH_DIAMETER_M = 4;
 
 export type HiComponent = { amplitudeK: number; offsetHz: number; fwhmHz: number };
 export type SyntheticParams = {
@@ -61,6 +70,11 @@ export type ObservationMeta = {
   spectraSha256: string;
   preview: number[];
   interrupted: boolean;
+  /** Local-only fields (absent in files written before schema 2 and never uploaded). */
+  restFrequencyHz?: number | null;
+  maxHold?: number[] | null;
+  rfi?: RfiSummary | null;
+  reference?: boolean;
 };
 
 /** Invalidation of an uploaded observation; the data stay in place. `at` is ISO 8601, `by` a user UUID. */
@@ -225,7 +239,9 @@ function cleanPreview(values: unknown): number[] {
 function cleanHardware(value: unknown): Hardware {
   const source = value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const text = (key: string) => (typeof source[key] === "string" ? (source[key] as string) : "");
-  return { dish: text("dish"), feed: text("feed"), lna: text("lna"), sdr: text("sdr"), gain: text("gain") };
+  const diameter = source.dishDiameterM;
+  const dishDiameterM = typeof diameter === "number" && Number.isFinite(diameter) ? diameter : DEFAULT_DISH_DIAMETER_M;
+  return { dish: text("dish"), dishDiameterM, feed: text("feed"), lna: text("lna"), sdr: text("sdr"), gain: text("gain") };
 }
 
 export function fromRow(row: ObservationRow): ObservationSummary {

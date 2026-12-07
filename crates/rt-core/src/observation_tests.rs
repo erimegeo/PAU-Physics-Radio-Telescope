@@ -150,3 +150,16 @@ fn tracking_target_json_shape() {
     assert_eq!(serde_json::to_value(MountMode::Tracking).unwrap(), "tracking");
     assert_eq!(serde_json::to_value(TargetFrame::Galactic).unwrap(), "galactic");
 }
+
+#[test]
+fn dish_diameter_defaults_and_is_validated() {
+    let old: Hardware = serde_json::from_str(r#"{"dish":"3 m","sdr":"x"}"#).unwrap();
+    assert_eq!(old.dish_diameter_m, 4.0);
+    let mut setup = ObservationSetup::default();
+    for bad in [0.29, 100.1, f64::NAN] {
+        setup.hardware.dish_diameter_m = bad;
+        assert_eq!(fields(&setup.validate()), ["hardware.dishDiameterM"]);
+    }
+    setup.hardware.dish_diameter_m = 0.3;
+    assert!(setup.validate().is_empty());
+}

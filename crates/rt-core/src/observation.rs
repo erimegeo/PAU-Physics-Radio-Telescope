@@ -84,14 +84,32 @@ impl Default for Pointing {
 }
 
 /// Free-text description of the receiving chain.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Hardware {
     pub dish: String,
+    /// Dish diameter (m); sets the beam width shown by the live screen.
+    pub dish_diameter_m: f64,
     pub feed: String,
     pub lna: String,
     pub sdr: String,
     pub gain: String,
+}
+
+/// Diameter assumed for files and settings written before the field existed (m).
+pub const DEFAULT_DISH_DIAMETER_M: f64 = 4.0;
+
+impl Default for Hardware {
+    fn default() -> Self {
+        Self {
+            dish: String::new(),
+            dish_diameter_m: DEFAULT_DISH_DIAMETER_M,
+            feed: String::new(),
+            lna: String::new(),
+            sdr: String::new(),
+            gain: String::new(),
+        }
+    }
 }
 
 /// Observation parameters entered before a recording starts.
@@ -186,6 +204,10 @@ impl ObservationSetup {
             if too_long(text, MAX_HARDWARE_FIELD) {
                 errors.push(FieldError::new(field, "This field can be at most 200 characters."));
             }
+        }
+
+        if !in_range(self.hardware.dish_diameter_m, 0.3, 100.0) {
+            errors.push(FieldError::new("hardware.dishDiameterM", "Dish diameter must be between 0.3 and 100 meters."));
         }
 
         if too_long(&self.device_name, MAX_DEVICE_NAME) {

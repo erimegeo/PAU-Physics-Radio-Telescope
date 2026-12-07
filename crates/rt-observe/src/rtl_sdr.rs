@@ -16,6 +16,9 @@ use rt_core::spectrum::{Integration, SourceKind, SpectrumFormat, SpectrumSource,
 /// Sample rates (Hz) the RTL2832U delivers without dropping samples on a typical USB port.
 pub const MIN_SAMPLE_RATE_HZ: f64 = 1_000_000.0;
 pub const MAX_SAMPLE_RATE_HZ: f64 = 2_800_000.0;
+/// Tuning range of the R820T2 tuner.
+pub const MIN_CENTER_HZ: f64 = 24_000_000.0;
+pub const MAX_CENTER_HZ: f64 = 2_200_000_000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RtlSdrParams {

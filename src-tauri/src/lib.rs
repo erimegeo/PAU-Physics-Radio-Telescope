@@ -1,5 +1,6 @@
 //! Tauri layer: the `rt-core` computations and `rt-observe` recording exposed to the UI as commands.
 
+mod astro_cmd;
 mod commands;
 pub mod observe;
 
@@ -12,6 +13,7 @@ pub fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         commands::dish_compute,
         commands::dish_export_csv,
         commands::app_platform,
+        astro_cmd::astro_pointing,
         observe::observe_settings_get,
         observe::observe_settings_set,
         observe::observe_synthetic_defaults,
@@ -20,6 +22,8 @@ pub fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         observe::observe_status,
         observe::observe_list_local,
         observe::observe_read_spectra,
+        observe::observe_read_flags,
+        observe::observe_live_rows,
         observe::observe_delete_local,
         observe::observe_mark_uploaded,
         observe::observe_clear_uploaded,
