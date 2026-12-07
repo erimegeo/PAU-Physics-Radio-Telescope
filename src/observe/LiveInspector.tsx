@@ -298,7 +298,8 @@ function PointingHelper({ form, pointing }: { form: LiveForm; pointing: Pointing
           {note}
         </p>
       ))}
-      {form.mode === "tracking" && target && (
+      {/* Below the horizon (or never rising) the az/el is no instruction; the note above says why. */}
+      {form.mode === "tracking" && target && !target.belowHorizon && (
         <div className="helper">
           <p className="field-hint">Point the dish at</p>
           <p className="helper-value">
