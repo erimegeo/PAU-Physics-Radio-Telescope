@@ -6,6 +6,39 @@ All notable changes to PAU Radio Telescope are recorded here, following
 the recording format, units, calibration or processing. The section of a release is published as
 its release notes and shown to users in the update dialog.
 
+## [0.3.0] - 2026-12-08
+
+### Added
+
+- Live observing workspace: a toolbar for the source, frequency, integration and gain; the
+  spectrum (mean, max hold or last, in MHz or km/s, with the rest-frequency line); the power of
+  the whole band and of the zoomed range over time; a waterfall of every spectrum; and a side panel
+  for interference, cursor, target, pointing, receiver and further settings.
+- Astronomy: Julian date and sidereal time, horizontal, equatorial (J2000) and Galactic
+  coordinates, the Sun's position and the LSR correction (solar motion 20 km/s towards RA 18h,
+  Dec +30° (B1900), as astropy's LSRK). Checked against astropy to 0.05° and 0.05 km/s.
+- The live screen shows the current (l, b), v_LSR at the cursor, the az/el to point at for a
+  tracked target and the meridian elevation and transit times for drift scans.
+- Interference detection: max hold and spectral kurtosis flags in every integration (Nita and
+  Gary 2010), band-power bursts against the last 60 s, and steady lines in the 60 s mean.
+- The synthetic source can add a steady carrier and random bursts to test the detectors.
+- A rest frequency setting (HI preset or any value) and a center frequency from 24 MHz to
+  2.2 GHz; the sidebar groups the tools of the planned observing hub.
+
+### Recorded data
+
+- Observation schema version 2.
+- New file `flags.u8`: the spectral-kurtosis flag mask of every spectrum, ceil(channels/8)
+  bytes per spectrum, in the order of `spectra.f32le`. It stays on the computer and is not
+  uploaded.
+- `meta.json` gains, on the computer only: the rest frequency, the max-hold spectrum of the
+  recording, an interference summary (flagged fraction, bursts, steady lines) and a reference
+  flag (always false for now).
+- The hardware record gains a numeric dish diameter (default 4 m), which is uploaded with the
+  other hardware fields. Synthetic recordings store their interference settings with the
+  synthetic parameters.
+- Spectrum values and units are unchanged; schema 1 observations still open.
+
 ## [0.2.1] - 2026-12-08
 
 ### Changed

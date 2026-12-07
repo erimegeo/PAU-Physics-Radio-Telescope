@@ -147,11 +147,13 @@ flowchart LR
 ```
 
 - **`rt-core`** (Rust): pure computation without I/O. Dish geometry, the spectrum format and source
-  interface, the synthetic source and observation metadata with validation.
-- **`rt-observe`** (Rust): recording sessions on a separate thread, the on-disk store, recovery of
-  interrupted recordings.
+  interface, the FFT spectrometer with spectral-kurtosis flags, the synthetic source, astronomy
+  (time, coordinate frames, LSR correction) and observation metadata with validation.
+- **`rt-observe`** (Rust): recording sessions on a separate thread, the interference tracker
+  (bursts and steady lines), the on-disk store, recovery of interrupted recordings.
 - **Tauri shell** (Rust): exposes both crates to the interface as commands and events.
-- **Interface** (React, TypeScript): dashboard of local and team observations, live plot, dish tool, update dialog.
+- **Interface** (React, TypeScript): dashboard of local and team observations, the live observing
+  workspace (spectrum, power over time, waterfall, interference, pointing), dish tool, update dialog.
 - **Shared archive** (optional, Supabase): observation metadata in Postgres with row-level
   security, spectrum files in object storage.
 
@@ -167,13 +169,15 @@ available and never substitutes for a measurement.
 | Synthetic spectrum source | Implemented |
 | Recording, averaging, local storage, crash recovery | Implemented |
 | Live and saved spectrum plots | Implemented |
+| Live workspace: waterfall of every spectrum, power over time, pointing helper | Implemented |
+| Interference flags (spectral kurtosis), bursts and steady lines | Implemented |
 | Dashboard: one list of local and team observations, upload, download | Implemented |
 | Shared archive with access-code sign-in, invalidation instead of deletion | Implemented (optional) |
 | Automatic updates from GitHub Releases | Implemented (optional) |
 | Data processing view (2D waterfall, 3D surface) | Planned |
 | RTL-SDR input (through `rtl_sdr`) | Implemented; not yet used on the sky |
 | Calibration with a noise source (Y-factor) | Planned |
-| Velocity axis and LSR correction | Planned |
+| Velocity axis and LSR correction | Implemented in the live view; processing planned |
 | Tangent-velocity extraction and rotation curve | Planned |
 | Feed and noise-budget tools | Planned |
 
