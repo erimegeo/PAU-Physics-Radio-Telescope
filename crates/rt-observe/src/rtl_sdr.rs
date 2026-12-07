@@ -10,8 +10,8 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use rt_core::fft::Spectrometer;
-use rt_core::spectrum::{SourceKind, SpectrumFormat, SpectrumSource, Unit};
+use rt_core::fft::{Spectrometer, sk_thresholds};
+use rt_core::spectrum::{Integration, SourceKind, SpectrumFormat, SpectrumSource, Unit};
 
 /// Sample rates (Hz) the RTL2832U delivers without dropping samples on a typical USB port.
 pub const MIN_SAMPLE_RATE_HZ: f64 = 1_000_000.0;
@@ -61,13 +61,13 @@ impl RtlSdrParams {
     }
 }
 
-/// Reads `blocks` blocks of 2·N bytes and returns their mean power spectrum.
+/// Reads `blocks` blocks of 2·N bytes and returns their integration (mean, max hold, flags).
 pub fn read_spectrum(
     input: &mut impl Read,
     spectrometer: &mut Spectrometer,
     blocks: u64,
     buffer: &mut [u8],
-) -> io::Result<Vec<f32>> {
+) -> io::Result<Integration> {
     for _ in 0..blocks {
         input.read_exact(buffer)?;
         spectrometer.add_block(buffer);
@@ -97,6 +97,8 @@ pub struct RtlSdrSource {
 
 impl RtlSdrSource {
     pub fn start(params: RtlSdrParams) -> Result<Self, String> {
+        // Build the SK null table now so it cannot stall the IQ read loop later.
+        sk_thresholds(params.blocks_per_spectrum());
         let mut child = Command::new(program())
             .args(params.arguments())
             .stdin(Stdio::null())
@@ -154,7 +156,7 @@ impl SpectrumSource for RtlSdrSource {
         self.format
     }
 
-    fn next_spectrum(&mut self) -> Result<Vec<f32>, String> {
+    fn next_spectrum(&mut self) -> Result<Integration, String> {
         match read_spectrum(&mut self.stdout, &mut self.spectrometer, self.blocks, &mut self.buffer) {
             Ok(spectrum) => Ok(spectrum),
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Err(self.exit_message()),

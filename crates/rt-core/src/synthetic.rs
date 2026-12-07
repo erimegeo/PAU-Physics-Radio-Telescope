@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::constants::HI_REST_HZ;
-use crate::spectrum::{SourceKind, SpectrumFormat, SpectrumSource, Unit};
+use crate::spectrum::{Integration, SourceKind, SpectrumFormat, SpectrumSource, Unit};
 use crate::validation::FieldError;
 
 /// Lower limit on Δν·t; below it the radiometer noise is not well approximated as Gaussian.
@@ -131,13 +131,13 @@ pub fn bandpass(x: f64) -> f64 {
 
 /// xoshiro256++ generator (Blackman and Vigna 2021, https://prng.di.unimi.it/), seeded through splitmix64.
 #[derive(Debug, Clone)]
-struct Rng {
+pub(crate) struct Rng {
     state: [u64; 4],
     spare: Option<f64>,
 }
 
 impl Rng {
-    fn new(seed: u32) -> Self {
+    pub(crate) fn new(seed: u32) -> Self {
         let mut mixer = u64::from(seed);
         let mut next = || {
             mixer = mixer.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -163,12 +163,12 @@ impl Rng {
     }
 
     /// Uniform deviate in the open interval (0, 1); zero is excluded so that ln u is finite.
-    fn uniform(&mut self) -> f64 {
+    pub(crate) fn uniform(&mut self) -> f64 {
         ((self.next_u64() >> 11) as f64 + 0.5) / (1u64 << 53) as f64
     }
 
     /// Standard normal deviate (Box-Muller); the second value of each pair is kept for the next call.
-    fn normal(&mut self) -> f64 {
+    pub(crate) fn normal(&mut self) -> f64 {
         if let Some(value) = self.spare.take() {
             return value;
         }
@@ -249,10 +249,13 @@ impl SpectrumSource for SyntheticSource {
         self.format
     }
 
-    fn next_spectrum(&mut self) -> Result<Vec<f32>, String> {
+    fn next_spectrum(&mut self) -> Result<Integration, String> {
         let sigma = self.relative_sigma;
         let rng = &mut self.rng;
-        Ok(self.expected.iter().map(|model| (model * (1.0 + sigma * rng.normal())) as f32).collect())
+        let mean: Vec<f32> = self.expected.iter().map(|model| (model * (1.0 + sigma * rng.normal())) as f32).collect();
+        // Temporary until the synthetic source simulates max hold and kurtosis.
+        let flags = vec![0; mean.len().div_ceil(8)];
+        Ok(Integration { max_hold: mean.clone(), mean, flags })
     }
 }
 

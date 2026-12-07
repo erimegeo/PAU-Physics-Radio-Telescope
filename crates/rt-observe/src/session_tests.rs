@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rt_core::spectrum::{SourceKind, SpectrumFormat, SpectrumSource};
+use rt_core::spectrum::{Integration, SourceKind, SpectrumFormat, SpectrumSource};
 
 use super::*;
 use crate::store::Store;
@@ -36,8 +36,9 @@ impl SpectrumSource for Scripted {
         self.format
     }
 
-    fn next_spectrum(&mut self) -> Result<Vec<f32>, String> {
-        self.script.pop_front().unwrap_or_else(|| Ok(vec![1.0; CHANNELS as usize]))
+    fn next_spectrum(&mut self) -> Result<Integration, String> {
+        let mean = self.script.pop_front().unwrap_or_else(|| Ok(vec![1.0; CHANNELS as usize]))?;
+        Ok(Integration { max_hold: mean.clone(), flags: vec![0; mean.len().div_ceil(8)], mean })
     }
 }
 

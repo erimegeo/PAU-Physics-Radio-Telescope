@@ -38,9 +38,12 @@ fn spectrum_is_read_block_by_block_and_stops_at_the_end_of_the_stream() {
     let mut stream = Cursor::new(vec![255u8; 2 * n * 2]);
     let mut spectrometer = Spectrometer::new(n);
     let mut buffer = vec![0; 2 * n];
-    let spectrum = read_spectrum(&mut stream, &mut spectrometer, 2, &mut buffer).unwrap();
+    let integration = read_spectrum(&mut stream, &mut spectrometer, 2, &mut buffer).unwrap();
+    let spectrum = &integration.mean;
     let peak = (0..n).max_by(|&a, &b| spectrum[a].total_cmp(&spectrum[b])).unwrap();
     assert_eq!(peak, n / 2);
+    assert!(integration.max_hold.iter().zip(spectrum).all(|(max, mean)| max >= mean));
+    assert_eq!(integration.flags.len(), 1);
     let end = read_spectrum(&mut stream, &mut spectrometer, 1, &mut buffer).unwrap_err();
     assert_eq!(end.kind(), io::ErrorKind::UnexpectedEof);
 }

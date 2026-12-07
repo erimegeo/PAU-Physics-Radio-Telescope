@@ -70,7 +70,7 @@ fn noise_matches_radiometer_equation() {
     let expected = source.expected().to_vec();
     let mut residuals = Vec::with_capacity(200 * expected.len());
     for _ in 0..200 {
-        let spectrum = source.next_spectrum().unwrap();
+        let spectrum = source.next_spectrum().unwrap().mean;
         assert_eq!(spectrum.len(), expected.len());
         for (value, model) in spectrum.iter().zip(&expected) {
             residuals.push(f64::from(*value) / model - 1.0);
@@ -88,7 +88,7 @@ fn averaging_reduces_noise() {
     let expected = source.expected().to_vec();
     let mut mean = RunningMean::new(expected.len());
     for _ in 0..100 {
-        mean.add(&source.next_spectrum().unwrap());
+        mean.add(&source.next_spectrum().unwrap().mean);
     }
     let residuals: Vec<f64> =
         mean.mean().iter().zip(&expected).map(|(value, model)| f64::from(*value) / model - 1.0).collect();
@@ -101,7 +101,7 @@ fn averaging_reduces_noise() {
 fn spectra_are_finite_and_positive() {
     let mut source = SyntheticSource::new(SyntheticParams::default()).unwrap();
     for _ in 0..20 {
-        assert!(source.next_spectrum().unwrap().iter().all(|v| v.is_finite() && *v > 0.0));
+        assert!(source.next_spectrum().unwrap().mean.iter().all(|v| v.is_finite() && *v > 0.0));
     }
 }
 
@@ -110,7 +110,7 @@ fn same_seed_repeats() {
     let mut a = SyntheticSource::new(SyntheticParams { seed: 42, ..SyntheticParams::default() }).unwrap();
     let mut b = SyntheticSource::new(SyntheticParams { seed: 42, ..SyntheticParams::default() }).unwrap();
     for _ in 0..3 {
-        assert_eq!(a.next_spectrum().unwrap(), b.next_spectrum().unwrap());
+        assert_eq!(a.next_spectrum().unwrap().mean, b.next_spectrum().unwrap().mean);
     }
 }
 
@@ -118,7 +118,7 @@ fn same_seed_repeats() {
 fn different_seed_differs() {
     let mut a = SyntheticSource::new(SyntheticParams { seed: 1, ..SyntheticParams::default() }).unwrap();
     let mut b = SyntheticSource::new(SyntheticParams { seed: 2, ..SyntheticParams::default() }).unwrap();
-    assert_ne!(a.next_spectrum().unwrap(), b.next_spectrum().unwrap());
+    assert_ne!(a.next_spectrum().unwrap().mean, b.next_spectrum().unwrap().mean);
 }
 
 #[test]

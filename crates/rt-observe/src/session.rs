@@ -193,7 +193,7 @@ fn record(
         }
 
         let spectrum = match source.next_spectrum() {
-            Ok(spectrum) => spectrum,
+            Ok(integration) => integration.mean,
             Err(message) => {
                 reason = StopReason::SourceError;
                 error = Some(message);

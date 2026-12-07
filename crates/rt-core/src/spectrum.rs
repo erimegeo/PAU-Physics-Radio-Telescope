@@ -75,9 +75,41 @@ pub trait SpectrumSource: Send {
 
     fn format(&self) -> SpectrumFormat;
 
-    /// Next spectrum, averaged over one integration time; length `format().channels`.
-    /// A hardware source blocks for the integration time; the synthetic source returns immediately.
-    fn next_spectrum(&mut self) -> Result<Vec<f32>, String>;
+    /// Next integration, accumulated over one integration time; mean and max hold have length
+    /// `format().channels`. A hardware source blocks for the integration time; the synthetic source
+    /// returns immediately.
+    fn next_spectrum(&mut self) -> Result<Integration, String>;
+}
+
+/// One integration: the mean spectrum plus in-FFT interference statistics.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Integration {
+    /// Mean channel power over the integration.
+    pub mean: Vec<f32>,
+    /// Per-channel maximum over the blocks of the integration, same scale as `mean`.
+    pub max_hold: Vec<f32>,
+    /// Spectral-kurtosis flags, one bit per channel: channel k is byte k/8, bit k mod 8 (LSB first);
+    /// length `channels.div_ceil(8)`.
+    pub flags: Vec<u8>,
+}
+
+/// Packs per-channel flags into bytes (channel k → byte k/8, bit k mod 8).
+pub fn pack_flags(flagged: &[bool]) -> Vec<u8> {
+    let mut bytes = vec![0u8; flagged.len().div_ceil(8)];
+    for (k, _) in flagged.iter().enumerate().filter(|(_, f)| **f) {
+        bytes[k / 8] |= 1 << (k % 8);
+    }
+    bytes
+}
+
+/// Whether channel `k` is flagged; false beyond the end.
+pub fn flag_at(flags: &[u8], k: usize) -> bool {
+    flags.get(k / 8).is_some_and(|byte| byte >> (k % 8) & 1 == 1)
+}
+
+/// Number of flagged channels among the first `channels`.
+pub fn flagged_count(flags: &[u8], channels: usize) -> usize {
+    (0..channels).filter(|&k| flag_at(flags, k)).count()
 }
 
 /// Per-channel running mean of spectra, accumulated in double precision.
