@@ -278,3 +278,35 @@ fn rejects_misaligned_data_offset() {
     bad.extend_from_slice(&good[12 + len..]);
     assert!(matches!(read_header(&bad), Err(PackError::Misaligned)));
 }
+
+/// The committed coarse HI4PI pack (see `tests/fixtures/README.md`) parses, holds only finite
+/// values, and shows a bright Galactic-plane HI profile at (l, b) = (32, 0) deg.
+#[test]
+fn committed_hi4pi_test_pack() {
+    let cube = HiCube::parse(include_bytes!("../tests/fixtures/hi4pi-test.rtpack")).unwrap();
+    let h = &cube.header;
+    assert_eq!((h.name.as_str(), h.version, h.unit.as_str()), ("hi4pi-sky-test", 1, "K"));
+    let g = &h.grid;
+    assert_eq!((g.l0_deg, g.dl_deg, g.nl, g.b0_deg, g.db_deg, g.nb), (0.0, 4.0, 90, -88.0, 4.0, 45));
+    assert_eq!(h.velocity.nv, 171);
+    assert!((h.velocity.dv_kms - 2.0 * 1.28821496912415).abs() < 1e-9);
+    let r = &h.resolution;
+    assert_eq!((r.fwhm_deg, r.source_beam_fwhm_deg, r.velocity_bin), (10.0, 1.5, 2));
+    assert!((r.kernel_fwhm_deg - (10.0f64 * 10.0 - 1.5 * 1.5).sqrt()).abs() < 1e-12);
+    assert_eq!(h.source.attribution, ATTRIBUTION);
+    assert_eq!(h.source.md5, "b66067c52605414310ba55ce6229053d");
+    for ib in 0..g.nb {
+        for il in 0..g.nl {
+            assert!(cube.spectrum(ib, il).iter().all(|v| v.is_finite()), "ib {ib} il {il}");
+        }
+    }
+
+    let (ib, il) = (22, 8);
+    assert_eq!((cube.grid_l(il), cube.grid_b(ib)), (32.0, 0.0));
+    let s = cube.spectrum(ib, il);
+    let (k, &peak) = s.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap();
+    // First-quadrant inner Galaxy: emission between local gas (~0 km/s) and the tangent point (~+100 km/s).
+    let v = cube.velocity_kms(k);
+    assert!((1.0..200.0).contains(&peak), "peak {peak} K");
+    assert!((-20.0..130.0).contains(&v), "peak at {v} km/s");
+}

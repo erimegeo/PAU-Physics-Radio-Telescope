@@ -10,5 +10,6 @@ pub mod fft;
 pub mod observation;
 pub mod pack;
 pub mod spectrum;
+pub mod sphere;
 pub mod synthetic;
 pub mod validation;

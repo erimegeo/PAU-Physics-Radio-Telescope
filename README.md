@@ -422,7 +422,7 @@ from whatever repository its `.env` names.
 
 | Command | Scope |
 |---|---|
-| `cargo test --workspace` | Physics and geometry (`rt-core`), store and recording session (`rt-observe`), the command contract between interface and Rust (`src-tauri`) |
+| `cargo test --workspace` | Physics, geometry, data packs and the HI4PI pack generator (`rt-core`), store and recording session (`rt-observe`), the command contract between interface and Rust (`src-tauri`) |
 | `pnpm test` | Interface logic, merging of local and server observations, synchronisation, the upload flow against a fake server, the update check and release notes, the TypeScript side of the command contract, access-code derivation, team-list parsing, the build and release scripts |
 | `pnpm test:rls` | Row-level security with two ordinary accounts and, if its code is given, an admin: reading, writing, invalidation and restoration |
 | `pnpm test:integration` | End-to-end upload of an observation produced by the Rust code |
@@ -465,6 +465,33 @@ spectra = np.fromfile("spectra.f32le", dtype="<f4").reshape(-1, channels)
 Values are in raw units (uncalibrated power, bandpass not removed) unless the spectral format in
 `meta.json` gives the unit as `kelvin`.
 
+### Data packs
+
+Reference data such as the HI sky model comes as a data pack (`.rtpack`), kept outside the app and,
+apart from a coarse test pack, outside the repository. A pack is the 8 bytes `RTPACK1\n`, a u32 little-endian header length, a UTF-8 JSON
+header (name, version, source with its MD5 and attribution, galactic CAR grid, LSRK radio velocity
+axis, unit `K`, resolution) padded with spaces to a multiple of 8 bytes, then brightness
+temperatures as float16 little-endian in `[b][l][v]` order (each direction's spectrum contiguous).
+
+| Pack | Resolution (FWHM) | Grid | Channels | Size |
+|---|---|---|---|---|
+| `hi4pi-sky` v1 | 2.5° | 1°, l 0..359°, b −90..+90° (360 × 181) | 343 × 1.288 km/s | 44.7 MB |
+| `hi4pi-sky-test` (`crates/rt-core/tests/fixtures`) | 10° | 4°, l 0..356°, b −88..+88° (90 × 45) | 171 × 2.576 km/s | 1.4 MB |
+
+Both are made from the HI4PI 1.5° cube by Gaussian smoothing on the sphere with a kernel of
+FWHM √(FWHM² − 1.5²), weighted by pixel solid angle. Attribution, shown wherever a pack is shown:
+HI4PI Collaboration, Ben Bekhti, N., et al. 2016, A&A 594, A116; data: Zenodo,
+doi:10.5281/zenodo.5500447 (CC BY 4.0).
+
+To rebuild `hi4pi-sky`, download `hi4pi_1.5deg.fits` (360 MB) from Zenodo record 5500447 and run:
+
+```bash
+cargo run --release -p rt-core --example hi4pi_pack -- hi4pi_1.5deg.fits hi4pi-sky-v1.rtpack \
+  --fwhm 2.5 --step 1 --source-md5 b66067c52605414310ba55ce6229053d
+```
+
+The test pack's command is in `crates/rt-core/tests/fixtures/README.md`.
+
 ## How to cite
 
 If you use this software, please cite it as described in [`CITATION.cff`](CITATION.cff)
@@ -480,6 +507,8 @@ this project, **U** unverified, **T** a team decision.
 - GRAVITY Collaboration 2018, *Astronomy and Astrophysics* 615, L15.
 - **[S32]** Hellwig, H., et al. 1970, *IEEE Transactions on Instrumentation and Measurement*
   IM-19, 200.
+- HI4PI Collaboration, Ben Bekhti, N., et al. 2016, *Astronomy and Astrophysics* 594, A116; data:
+  Zenodo, doi:10.5281/zenodo.5500447.
 - Kerr, F. J., and Lynden-Bell, D. 1986, *Monthly Notices of the Royal Astronomical Society* 221,
   1023.
 - Kraus, J. D. 1986, *Radio Astronomy*, 2nd ed., Cygnus-Quasar Books.
