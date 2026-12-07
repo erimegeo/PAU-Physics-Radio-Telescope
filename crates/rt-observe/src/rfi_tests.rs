@@ -89,6 +89,17 @@ fn steady_line_from_flags() {
 }
 
 #[test]
+fn steady_line_found_at_five_second_integration() {
+    // 60 s holds 12 spectra at 5 s: below MIN_SAMPLES for bursts, enough for steady lines.
+    let format = SpectrumFormat { integration_s: 5.0, ..format() };
+    let mut tracker = RfiTracker::new(format);
+    for i in 0..24 {
+        tracker.push(&integration(vec![1.0; CHANNELS], &[10]), 5.0 * i as f64);
+    }
+    assert_eq!(tracker.summary().steady_lines_hz, vec![format.channel_frequency_hz(10)]);
+}
+
+#[test]
 fn weak_carrier_found_in_mean() {
     let format = format();
     // Δν = 37.5 kHz; σ = 1/√(Δν·60 s) = 6.7e-4. The unflagged carrier is 7σ: it must also stand

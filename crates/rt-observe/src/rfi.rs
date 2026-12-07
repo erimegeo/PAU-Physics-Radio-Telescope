@@ -27,9 +27,13 @@ use rt_core::spectrum::{Integration, SpectrumFormat, flag_at, flagged_count};
 
 /// Length of the sliding window (s).
 const WINDOW_S: f64 = 60.0;
-/// Spectra needed in the window before bursts and steady lines are judged. With 10, the MAD was too
+/// Spectra needed in the window before band-power bursts are judged. With 10, the MAD was too
 /// noisy for a 5σ test: 5.8 % of clean 30 s recordings started with a false burst (0.25-0.5 % at 30).
+/// The 60 s window holds 60/t spectra, so this rule needs an integration of 2 s or less.
 pub const MIN_SAMPLES: usize = 30;
+/// Spectra needed before steady lines are scanned (integration of 6 s or less). Lower than
+/// [`MIN_SAMPLES`] because the line tests use the expected radiometer noise, not a MAD.
+pub const LINE_MIN_SAMPLES: usize = 10;
 /// Burst threshold in normalized MADs (σ̂) of the band power.
 const BURST_SIGMA: f64 = 5.0;
 /// Converts a MAD to a standard deviation for Gaussian data.
@@ -152,7 +156,7 @@ impl RfiTracker {
             }
         }
 
-        if t_s >= self.next_scan_s && self.window.len() >= MIN_SAMPLES {
+        if t_s >= self.next_scan_s && self.window.len() >= LINE_MIN_SAMPLES {
             self.scan_lines();
             self.next_scan_s = t_s + SCAN_INTERVAL_S;
         }

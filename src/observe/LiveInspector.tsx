@@ -115,7 +115,7 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
             <p>
               Steady lines: channels flagged in at least half of the last minute's spectra, or a narrow peak in its mean, a few
               channels wide unlike the HI line, standing above the expected radiometer noise. They are drawn as dashed lines on
-              the waterfall.
+              the waterfall. Band-power bursts are judged only with integrations of 2 s or less, steady lines with 6 s or less.
             </p>
           </HelpTip>
         </div>
