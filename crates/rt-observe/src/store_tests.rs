@@ -1,7 +1,7 @@
 use std::fs;
 
 use rt_core::observation::ObservationSetup;
-use rt_core::spectrum::{SourceKind, SpectrumFormat, Unit};
+use rt_core::spectrum::{Integration, SourceKind, SpectrumFormat, Unit};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
@@ -27,11 +27,17 @@ pub(crate) fn draft_at(channels: u32, integration_s: f64, unix: i64) -> Draft {
         synthetic: None,
         app_version: "0.1.0".into(),
         started_at: OffsetDateTime::from_unix_timestamp(unix).unwrap(),
+        rest_frequency_hz: None,
     }
 }
 
 fn draft() -> Draft {
     draft_at(CHANNELS, 1.0, 1_800_000_000)
+}
+
+/// Integration with the given mean, no flags.
+pub(crate) fn integ(mean: &[f32]) -> Integration {
+    Integration { mean: mean.to_vec(), max_hold: mean.to_vec(), flags: vec![0; mean.len().div_ceil(8)] }
 }
 
 fn spectrum(offset: f32) -> Vec<f32> {
@@ -56,7 +62,7 @@ fn store() -> (tempfile::TempDir, Store) {
 fn finished(store: &Store) -> ObservationMeta {
     let mut writer = store.begin(draft()).unwrap();
     for offset in [0.0, 10.0, 20.0] {
-        writer.append(&spectrum(offset)).unwrap();
+        writer.append(&integ(&spectrum(offset))).unwrap();
     }
     writer.finish().unwrap()
 }
@@ -67,7 +73,7 @@ fn write_then_list_round_trips() {
     let mut writer = store.begin(draft()).unwrap();
     let spectra = vec![spectrum(0.0), spectrum(10.0), spectrum(20.0)];
     for s in &spectra {
-        writer.append(s).unwrap();
+        writer.append(&integ(s)).unwrap();
     }
     assert_eq!(writer.count(), 3);
     assert_eq!(writer.bytes_written(), 3 * 8 * 4);
@@ -76,7 +82,7 @@ fn write_then_list_round_trips() {
     let meta = writer.finish().unwrap();
 
     assert_eq!(meta.id, id);
-    assert_eq!(meta.schema_version, 1);
+    assert_eq!(meta.schema_version, 2);
     assert_eq!(meta.spectrum_count, 3);
     assert_eq!(meta.started_at, "2027-01-15T08:00:00Z");
     assert_eq!(meta.ended_at, "2027-01-15T08:00:03Z");
@@ -106,7 +112,7 @@ fn fractional_integration_sets_end_time() {
     let (_dir, store) = store();
     let mut writer = store.begin(draft_at(CHANNELS, 0.5, 1_800_000_000)).unwrap();
     for _ in 0..3 {
-        writer.append(&spectrum(0.0)).unwrap();
+        writer.append(&integ(&spectrum(0.0))).unwrap();
     }
     assert_eq!(writer.finish().unwrap().ended_at, "2027-01-15T08:00:01.5Z");
 }
@@ -115,7 +121,7 @@ fn fractional_integration_sets_end_time() {
 fn preview_is_limited_to_256_points() {
     let (_dir, store) = store();
     let mut writer = store.begin(draft_at(2048, 1.0, 1_800_000_000)).unwrap();
-    writer.append(&vec![1.0; 2048]).unwrap();
+    writer.append(&integ(&vec![1.0; 2048])).unwrap();
     let meta = writer.finish().unwrap();
     assert_eq!(meta.preview.len(), 256);
 }
@@ -124,7 +130,7 @@ fn preview_is_limited_to_256_points() {
 fn partial_folder_is_not_listed() {
     let (_dir, store) = store();
     let mut writer = store.begin(draft()).unwrap();
-    writer.append(&spectrum(0.0)).unwrap();
+    writer.append(&integ(&spectrum(0.0))).unwrap();
     assert!(store.list().unwrap().observations.is_empty());
     assert!(matches!(store.get(writer.id()), Err(StoreError::NotFound)));
     writer.finish().unwrap();
@@ -143,7 +149,7 @@ fn finish_without_spectra_leaves_nothing() {
 fn discard_leaves_nothing() {
     let (_dir, store) = store();
     let mut writer = store.begin(draft()).unwrap();
-    writer.append(&spectrum(0.0)).unwrap();
+    writer.append(&integ(&spectrum(0.0))).unwrap();
     writer.discard();
     assert_eq!(fs::read_dir(store.root()).unwrap().count(), 0);
 }
@@ -152,15 +158,15 @@ fn discard_leaves_nothing() {
 fn wrong_length_and_non_finite_are_rejected() {
     let (_dir, store) = store();
     let mut writer = store.begin(draft()).unwrap();
-    writer.append(&spectrum(0.0)).unwrap();
+    writer.append(&integ(&spectrum(0.0))).unwrap();
 
-    assert!(matches!(writer.append(&[1.0, 2.0]), Err(StoreError::BadSpectrum(_))));
+    assert!(matches!(writer.append(&integ(&[1.0, 2.0])), Err(StoreError::BadSpectrum(_))));
     let mut with_nan = spectrum(0.0);
     with_nan[3] = f32::NAN;
-    assert!(matches!(writer.append(&with_nan), Err(StoreError::BadSpectrum(_))));
+    assert!(matches!(writer.append(&integ(&with_nan)), Err(StoreError::BadSpectrum(_))));
     let mut with_inf = spectrum(0.0);
     with_inf[0] = f32::INFINITY;
-    assert!(matches!(writer.append(&with_inf), Err(StoreError::BadSpectrum(_))));
+    assert!(matches!(writer.append(&integ(&with_inf)), Err(StoreError::BadSpectrum(_))));
 
     assert_eq!(writer.count(), 1);
     assert_eq!(writer.bytes_written(), 32);
@@ -466,7 +472,7 @@ fn list_is_sorted_newest_first() {
     let mut ids = Vec::new();
     for unix in [1_800_000_100, 1_800_000_300, 1_800_000_200] {
         let mut writer = store.begin(draft_at(CHANNELS, 1.0, unix)).unwrap();
-        writer.append(&spectrum(0.0)).unwrap();
+        writer.append(&integ(&spectrum(0.0))).unwrap();
         ids.push(writer.finish().unwrap().id);
     }
     let listed: Vec<String> = store.list().unwrap().observations.into_iter().map(|o| o.meta.id).collect();
@@ -480,7 +486,7 @@ fn interrupted_recording_is_recovered() {
     let id = {
         let mut writer = store.begin(draft()).unwrap();
         for s in &spectra {
-            writer.append(s).unwrap();
+            writer.append(&integ(s)).unwrap();
         }
         writer.id().to_string()
         // Writer dropped without `finish`, as in a crash.
@@ -508,14 +514,14 @@ fn active_recording_is_not_recovered() {
     // Recovery run from a second instance of the app leaves an active recording untouched.
     let (_dir, store) = store();
     let mut writer = store.begin(draft()).unwrap();
-    writer.append(&spectrum(0.0)).unwrap();
+    writer.append(&integ(&spectrum(0.0))).unwrap();
     let id = writer.id().to_string();
 
     assert!(store.recover_partials().is_empty());
     assert!(store.root().join(format!("{id}.partial")).exists());
     assert!(store.list().unwrap().observations.is_empty());
 
-    writer.append(&spectrum(2.0)).unwrap();
+    writer.append(&integ(&spectrum(2.0))).unwrap();
     let meta = writer.finish().unwrap();
     assert_eq!(meta.spectrum_count, 2);
     assert!(!meta.interrupted);
@@ -536,4 +542,64 @@ fn error_messages_are_user_facing() {
     assert_eq!(StoreError::InvalidId.to_string(), "Invalid observation ID.");
     assert_eq!(StoreError::NotFound.to_string(), "Observation not found on this device.");
     assert_eq!(StoreError::Empty.to_string(), "No spectra were collected; the observation was not saved.");
+}
+
+fn flagged_integration(offset: f32, flags: u8) -> Integration {
+    Integration { flags: vec![flags], ..integ(&spectrum(offset)) }
+}
+
+#[test]
+fn flags_file_matches_spectrum_count() {
+    let (_dir, store) = store();
+    let mut writer = store.begin(draft()).unwrap();
+    for (k, offset) in [0.0, 10.0, 20.0].into_iter().enumerate() {
+        writer.append(&flagged_integration(offset, 1 << k)).unwrap();
+    }
+    let meta = writer.finish().unwrap();
+    assert_eq!(meta.spectrum_count, 3);
+    assert_eq!(meta.schema_version, 2);
+    assert_eq!(meta.max_hold, Some(spectrum(20.0)));
+    // 8 channels: one byte per spectrum, bit order preserved.
+    assert_eq!(store.read_flags(&meta.id).unwrap(), Some(vec![1, 2, 4]));
+    // Flags are local and not part of the upload size.
+    assert_eq!(store.get(&meta.id).unwrap().size_bytes, 3 * 8 * 4);
+}
+
+#[test]
+fn schema1_meta_still_reads() {
+    let (_dir, store) = store();
+    let meta = finished(&store);
+    let dir = store.root().join(&meta.id);
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(dir.join(META_FILE)).unwrap()).unwrap();
+    let object = value.as_object_mut().unwrap();
+    object.insert("schemaVersion".into(), 1.into());
+    for key in ["restFrequencyHz", "maxHold", "rfi", "reference"] {
+        object.remove(key);
+    }
+    fs::write(dir.join(META_FILE), serde_json::to_vec(&value).unwrap()).unwrap();
+    fs::remove_file(dir.join(FLAGS_FILE)).unwrap();
+
+    let old = store.get(&meta.id).unwrap().meta;
+    assert_eq!(old.schema_version, 1);
+    assert!(!old.reference);
+    assert_eq!((old.rest_frequency_hz, old.max_hold, old.rfi), (None, None, None));
+    assert_eq!(store.read_flags(&meta.id).unwrap(), None);
+    assert_eq!(store.read_spectra(&meta.id).unwrap().len(), 3 * 8 * 4);
+}
+
+#[test]
+fn recovery_truncates_flags() {
+    let (_dir, store) = store();
+    let id = {
+        let mut writer = store.begin(draft()).unwrap();
+        writer.append(&flagged_integration(0.0, 1)).unwrap();
+        writer.append(&flagged_integration(1.0, 2)).unwrap();
+        writer.id().to_string()
+    };
+    let partial = store.root().join(format!("{id}.partial"));
+    // Crash between the flag write and the spectrum write of a third spectrum.
+    fs::OpenOptions::new().append(true).open(partial.join(FLAGS_FILE)).unwrap().write_all(&[4]).unwrap();
+
+    assert_eq!(store.recover_partials(), vec![id.clone()]);
+    assert_eq!(store.read_flags(&id).unwrap(), Some(vec![1, 2]));
 }

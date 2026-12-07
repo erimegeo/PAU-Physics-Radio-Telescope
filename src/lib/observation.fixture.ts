@@ -4,7 +4,7 @@ import type { ObservationMeta } from "./observation";
 
 export function sampleMeta(overrides: Partial<ObservationMeta> = {}): ObservationMeta {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     id: "3f2b8c1e-7a4d-4e0b-9c55-0a1b2c3d4e5f",
     startedAt: "2026-11-27T19:00:00Z",
     endedAt: "2026-11-27T19:00:03Z",

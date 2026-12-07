@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use rt_core::observation::ObservationMeta;
+use rt_core::observation::{ObservationMeta, RfiSummary};
 use rt_core::spectrum::SpectrumSource;
 use serde::Serialize;
 
+use crate::rfi::{RfiTracker, RowStats};
 use crate::store::{Draft, Store, StoreError, Writer};
 
 /// Maximum size of an uploaded spectrum file in bytes (50 MiB, the `spectra` bucket limit).
@@ -46,6 +47,83 @@ pub struct Update {
     pub last: Vec<f32>,
     /// Mean of all spectra recorded so far.
     pub mean: Vec<f32>,
+    /// Max-hold spectrum of the latest integration, full channel count.
+    pub max_hold: Vec<f32>,
+    /// Interference summary so far.
+    pub rfi: RfiSummary,
+    /// Number of rows available from `Session::rows`; equals `spectrum_count`.
+    pub rows: u64,
+}
+
+/// Number of frequency bins of a waterfall row.
+pub const ROW_BINS: usize = 1024;
+
+/// Rows from `from` on, one per recorded spectrum, flattened row-major.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RowBatch {
+    pub from: u64,
+    /// Bins per row.
+    pub bins: u32,
+    /// `bins` values per row: the mean spectrum averaged over contiguous channel groups.
+    pub values: Vec<f32>,
+    /// Mean channel power of each row.
+    pub band_power: Vec<f32>,
+    /// Flagged channel count of each row (saturates at 65535).
+    pub flagged: Vec<u16>,
+    /// 1 where the row belongs to a burst.
+    pub burst: Vec<u8>,
+}
+
+/// Every spectrum of the running recording as a reduced row. Bounded by the recording itself: the
+/// recording stops at `Limits::max_bytes`, so the log is at most about as large as the spectrum file.
+struct RowLog {
+    channels: usize,
+    bins: usize,
+    rows: RowBatch,
+}
+
+impl RowLog {
+    fn new(channels: usize) -> Self {
+        // One bin per channel below 1024 channels, otherwise 1024 contiguous groups.
+        let bins = channels.min(ROW_BINS);
+        let rows = RowBatch {
+            from: 0,
+            bins: bins as u32,
+            values: Vec::new(),
+            band_power: Vec::new(),
+            flagged: Vec::new(),
+            burst: Vec::new(),
+        };
+        Self { channels, bins, rows }
+    }
+
+    fn len(&self) -> u64 {
+        self.rows.band_power.len() as u64
+    }
+
+    fn push(&mut self, mean: &[f32], stats: &RowStats) {
+        for bin in 0..self.bins {
+            let group = &mean[bin * self.channels / self.bins..(bin + 1) * self.channels / self.bins];
+            self.rows.values.push((group.iter().map(|v| f64::from(*v)).sum::<f64>() / group.len() as f64) as f32);
+        }
+        self.rows.band_power.push(stats.band_power as f32);
+        self.rows.flagged.push(u16::try_from(stats.flagged).unwrap_or(u16::MAX));
+        self.rows.burst.push(u8::from(stats.burst));
+    }
+
+    fn batch(&self, from: u64) -> RowBatch {
+        let from = from.min(self.len());
+        let (row, start) = (self.bins, from as usize);
+        RowBatch {
+            from,
+            bins: self.bins as u32,
+            values: self.rows.values[start * row..].to_vec(),
+            band_power: self.rows.band_power[start..].to_vec(),
+            flagged: self.rows.flagged[start..].to_vec(),
+            burst: self.rows.burst[start..].to_vec(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -85,6 +163,7 @@ pub struct Session {
     stop: Arc<AtomicBool>,
     finished: Arc<AtomicBool>,
     latest: Arc<Mutex<Option<Update>>>,
+    rows: Arc<Mutex<RowLog>>,
     handle: JoinHandle<Outcome>,
 }
 
@@ -98,26 +177,29 @@ impl Session {
         limits: Limits,
         on_event: impl Fn(Event) + Send + 'static,
     ) -> Result<Session, StoreError> {
+        let channels = draft.format.channels as usize;
         let writer = store.begin(draft)?;
         let id = writer.id().to_string();
         let started_at = writer.started_at().to_string();
         let stop = Arc::new(AtomicBool::new(false));
         let finished = Arc::new(AtomicBool::new(false));
         let latest = Arc::new(Mutex::new(None));
+        let rows = Arc::new(Mutex::new(RowLog::new(channels)));
 
         let handle = {
             let stop = Arc::clone(&stop);
             let finished = Arc::clone(&finished);
             let latest = Arc::clone(&latest);
+            let rows = Arc::clone(&rows);
             thread::Builder::new().name("rt-observe-recorder".into()).spawn(move || {
-                let outcome = record(source, writer, limits, &stop, &latest, &on_event);
+                let outcome = record(source, writer, limits, &stop, &latest, &rows, &on_event);
                 finished.store(true, Ordering::SeqCst);
                 on_event(Event::Finished(Box::new(outcome.clone())));
                 outcome
             })?
         };
 
-        Ok(Session { id, started_at, stop, finished, latest, handle })
+        Ok(Session { id, started_at, stop, finished, latest, rows, handle })
     }
 
     pub fn id(&self) -> &str {
@@ -132,6 +214,11 @@ impl Session {
     /// Most recent status; `None` before the first spectrum.
     pub fn latest(&self) -> Option<Update> {
         self.latest.lock().ok().and_then(|guard| guard.clone())
+    }
+
+    /// Rows from index `from` on (all of them for 0); empty past the end.
+    pub fn rows(&self, from: u64) -> RowBatch {
+        self.rows.lock().map_or_else(|poisoned| poisoned.into_inner().batch(from), |log| log.batch(from))
     }
 
     /// Whether the recording has ended on its own (limit reached or error).
@@ -161,12 +248,14 @@ fn record(
     limits: Limits,
     stop: &AtomicBool,
     latest: &Mutex<Option<Update>>,
+    rows: &Mutex<RowLog>,
     on_event: &dyn Fn(Event),
 ) -> Outcome {
     let format = source.format();
     let per_spectrum = format.bytes_per_spectrum();
     let step = (limits.time_scale > 0.0).then(|| Duration::from_secs_f64(format.integration_s / limits.time_scale));
     let began = Instant::now();
+    let mut tracker = RfiTracker::new(format);
 
     let mut reason = StopReason::Requested;
     let mut error = None;
@@ -192,15 +281,15 @@ fn record(
             }
         }
 
-        let spectrum = match source.next_spectrum() {
-            Ok(integration) => integration.mean,
+        let integration = match source.next_spectrum() {
+            Ok(integration) => integration,
             Err(message) => {
                 reason = StopReason::SourceError;
                 error = Some(message);
                 break;
             }
         };
-        match writer.append(&spectrum) {
+        match writer.append(&integration) {
             Ok(()) => {}
             Err(bad @ StoreError::BadSpectrum(_)) => {
                 reason = StopReason::SourceError;
@@ -215,13 +304,21 @@ fn record(
         }
 
         let count = writer.count();
+        // The tracker works on the recording's own clock, so accelerated runs behave like real time.
+        let stats = tracker.push(&integration, (count - 1) as f64 * format.integration_s);
+        if let Ok(mut log) = rows.lock() {
+            log.push(&integration.mean, &stats);
+        }
         let update = Update {
             spectrum_count: count,
             elapsed_s: count as f64 * format.integration_s,
             bytes_written: writer.bytes_written(),
             relative_noise: format.relative_noise(count),
-            last: spectrum,
+            last: integration.mean,
             mean: writer.mean(),
+            max_hold: integration.max_hold,
+            rfi: tracker.summary(),
+            rows: count,
         };
         if let Ok(mut guard) = latest.lock() {
             *guard = Some(update.clone());
@@ -229,6 +326,7 @@ fn record(
         on_event(Event::Update(update));
     }
 
+    writer.set_rfi(tracker.summary());
     let meta = match writer.finish() {
         Ok(meta) => Some(meta),
         Err(StoreError::Empty) => {

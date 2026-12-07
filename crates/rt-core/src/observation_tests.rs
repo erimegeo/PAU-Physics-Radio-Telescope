@@ -32,6 +32,10 @@ fn sample_meta() -> ObservationMeta {
         spectra_sha256: "0".repeat(64),
         preview: vec![1.0, 2.0],
         interrupted: false,
+        rest_frequency_hz: None,
+        max_hold: None,
+        rfi: None,
+        reference: false,
     }
 }
 
@@ -112,7 +116,7 @@ fn non_finite_is_rejected() {
 fn meta_json_shape() {
     let meta = sample_meta();
     let value = serde_json::to_value(&meta).unwrap();
-    assert_eq!(value["schemaVersion"], 1);
+    assert_eq!(value["schemaVersion"], 2);
     assert_eq!(value["startedAt"], "2026-11-27T19:00:00Z");
     assert_eq!(value["endedAt"], "2026-11-27T19:00:03Z");
     assert_eq!(value["targetName"], "Cygnus, l = 80°");
@@ -130,6 +134,8 @@ fn meta_json_shape() {
     assert_eq!(value["spectraFile"], "spectra.f32le");
     assert_eq!(value["spectraSha256"].as_str().unwrap().len(), 64);
     assert_eq!(value["interrupted"], false);
+    assert_eq!(value["reference"], false);
+    assert!(value["rfi"].is_null() && value["maxHold"].is_null() && value["restFrequencyHz"].is_null());
     let back: ObservationMeta = serde_json::from_value(value).unwrap();
     assert_eq!(back, meta);
 }

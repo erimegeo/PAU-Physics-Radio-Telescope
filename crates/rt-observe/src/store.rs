@@ -3,6 +3,8 @@
 //! ```text
 //! <root>/<uuid>/meta.json        metadata (rt_core::observation::ObservationMeta)
 //! <root>/<uuid>/spectra.f32le    float32 little-endian, row-major [spectrum][channel], no header
+//! <root>/<uuid>/flags.u8         interference mask, row-major [spectrum][byte], channel k is byte k/8, bit k mod 8
+//!                                (LSB first); local only, absent in schema 1 and downloaded observations
 //! <root>/<uuid>/sync.json        upload record (time, owner, optional invalidation); present only after upload
 //! <root>/<uuid>.partial/         recording in progress or interrupted
 //! <root>/<uuid>.import/          download being verified; renamed to `<uuid>/` or removed
@@ -20,8 +22,8 @@ use std::fs::{self, File, TryLockError};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
-use rt_core::observation::{MAX_NOTES, MAX_TARGET_NAME, ObservationMeta, ObservationSetup, SCHEMA_VERSION};
-use rt_core::spectrum::{MAX_PREVIEW_POINTS, RunningMean, SourceKind, SpectrumFormat, preview};
+use rt_core::observation::{MAX_NOTES, MAX_TARGET_NAME, ObservationMeta, ObservationSetup, RfiSummary, SCHEMA_VERSION};
+use rt_core::spectrum::{Integration, MAX_PREVIEW_POINTS, RunningMean, SourceKind, SpectrumFormat, preview};
 use rt_core::synthetic::SyntheticParams;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -31,6 +33,8 @@ use uuid::Uuid;
 
 pub const META_FILE: &str = "meta.json";
 pub const SPECTRA_FILE: &str = "spectra.f32le";
+/// Interference mask file; never uploaded, so it does not count toward `MAX_UPLOAD_BYTES`.
+pub const FLAGS_FILE: &str = "flags.u8";
 pub const SYNC_FILE: &str = "sync.json";
 
 const PARTIAL_SUFFIX: &str = ".partial";
@@ -86,6 +90,8 @@ pub struct Draft {
     pub synthetic: Option<SyntheticParams>,
     pub app_version: String,
     pub started_at: OffsetDateTime,
+    /// Rest frequency of the observed line (Hz); `None` until the start request supplies it.
+    pub rest_frequency_hz: Option<f64>,
 }
 
 impl Draft {
@@ -104,6 +110,7 @@ impl Draft {
             synthetic,
             app_version: app_version.to_string(),
             started_at: OffsetDateTime::now_utc(),
+            rest_frequency_hz: None,
         }
     }
 }
@@ -279,17 +286,25 @@ impl Store {
             spectra_sha256: String::new(),
             preview: Vec::new(),
             interrupted: false,
+            rest_frequency_hz: draft.rest_frequency_hz,
+            max_hold: None,
+            rfi: None,
+            reference: false,
         };
         // Draft metadata is written first, so that recovery knows the spectrum format.
         write_meta(&partial_dir, &meta)?;
         let file = File::create(partial_dir.join(SPECTRA_FILE))?;
         // Held for the lifetime of the writer; marks the folder as an active recording for recovery.
         file.try_lock().map_err(lock_error)?;
+        let flags_file = File::create(partial_dir.join(FLAGS_FILE))?;
 
         Ok(Writer {
             final_dir: self.root.join(&id),
             partial_dir,
             file,
+            flags_file,
+            max_hold: Vec::new(),
+            rfi: None,
             hasher: Sha256::new(),
             mean: RunningMean::new(draft.format.channels as usize),
             started_at: draft.started_at,
@@ -352,6 +367,26 @@ impl Store {
             return Err(StoreError::Corrupt("file hash does not match the hash in the metadata".into()));
         }
         Ok(bytes)
+    }
+
+    /// Contents of the interference mask, `ceil(channels / 8)` bytes per spectrum; `None` if the
+    /// observation has none (schema 1, downloaded).
+    pub fn read_flags(&self, id: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        let dir = self.existing_dir(id)?;
+        let bytes = match fs::read(dir.join(FLAGS_FILE)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let meta = read_meta(&dir)?;
+        let expected = meta.spectrum_count.saturating_mul(u64::from(meta.format.channels.div_ceil(8)));
+        if bytes.len() as u64 != expected {
+            return Err(StoreError::Corrupt(format!(
+                "flag file is {} bytes, metadata says it should be {expected} bytes",
+                bytes.len()
+            )));
+        }
+        Ok(Some(bytes))
     }
 
     /// Stores a downloaded observation. The spectra are checked against the size and SHA-256 digest in
@@ -519,6 +554,13 @@ impl Store {
         file.read_to_end(&mut bytes)?;
         // Closed before the rename; Windows cannot move a directory containing an open file.
         drop(file);
+        // Flags are written before their spectrum, so after a crash they are never shorter.
+        let flags_kept = count * u64::from(meta.format.channels.div_ceil(8));
+        match fs::OpenOptions::new().write(true).open(partial_dir.join(FLAGS_FILE)) {
+            Ok(flags) => flags.set_len(flags_kept)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
         let channels = meta.format.channels as usize;
         let mut mean = RunningMean::new(channels);
         let mut spectrum = vec![0.0_f32; channels];
@@ -547,6 +589,9 @@ pub struct Writer {
     partial_dir: PathBuf,
     final_dir: PathBuf,
     file: File,
+    flags_file: File,
+    max_hold: Vec<f32>,
+    rfi: Option<RfiSummary>,
     hasher: Sha256,
     mean: RunningMean,
     started_at: OffsetDateTime,
@@ -577,21 +622,45 @@ impl Writer {
         self.mean.mean()
     }
 
-    /// Appends one spectrum. An invalid spectrum is rejected and leaves the file and the count unchanged.
-    pub fn append(&mut self, spectrum: &[f32]) -> Result<(), StoreError> {
+    /// Interference summary stored in the metadata by `finish`.
+    pub fn set_rfi(&mut self, rfi: RfiSummary) {
+        self.rfi = Some(rfi);
+    }
+
+    /// Appends one integration: the mean to the spectrum file, the flags to the mask file. An
+    /// invalid integration is rejected and leaves the files and the count unchanged.
+    pub fn append(&mut self, integration: &Integration) -> Result<(), StoreError> {
+        let spectrum = integration.mean.as_slice();
         let channels = self.meta.format.channels as usize;
         if spectrum.len() != channels {
             return Err(StoreError::BadSpectrum(format!("Expected {} channels, got {}.", channels, spectrum.len())));
+        }
+        if integration.max_hold.len() != channels {
+            return Err(StoreError::BadSpectrum(format!(
+                "Expected {} max-hold channels, got {}.",
+                channels,
+                integration.max_hold.len()
+            )));
+        }
+        if integration.flags.len() != channels.div_ceil(8) {
+            return Err(StoreError::BadSpectrum(format!(
+                "Expected {} flag bytes, got {}.",
+                channels.div_ceil(8),
+                integration.flags.len()
+            )));
         }
         if let Some(index) = spectrum.iter().position(|value| !value.is_finite()) {
             return Err(StoreError::BadSpectrum(format!("Channel {index} has a non-finite value.")));
         }
 
         let bytes = le_bytes(spectrum);
+        // Flags first: after a crash the mask is never shorter than the spectra, so recovery truncates it.
+        self.flags_file.write_all(&integration.flags)?;
         self.file.write_all(&bytes)?;
         self.hasher.update(&bytes);
         self.mean.add(spectrum);
         self.bytes_written += bytes.len() as u64;
+        self.max_hold.clone_from(&integration.max_hold);
         Ok(())
     }
 
@@ -601,17 +670,22 @@ impl Writer {
         let count = self.mean.count();
         if count == 0 {
             drop(self.file);
+            drop(self.flags_file);
             fs::remove_dir_all(&self.partial_dir)?;
             return Err(StoreError::Empty);
         }
 
         self.file.sync_all()?;
+        self.flags_file.sync_all()?;
+        self.meta.max_hold = Some(std::mem::take(&mut self.max_hold));
+        self.meta.rfi = self.rfi.take();
         self.meta.spectrum_count = count;
         self.meta.ended_at = format_time(end_time(self.started_at, count, self.meta.format.integration_s));
         self.meta.spectra_sha256 = hex(&self.hasher.finalize());
         self.meta.preview = preview(&self.mean.mean(), MAX_PREVIEW_POINTS);
         write_meta(&self.partial_dir, &self.meta)?;
         drop(self.file);
+        drop(self.flags_file);
         fs::rename(&self.partial_dir, &self.final_dir)?;
         Ok(self.meta)
     }
@@ -619,6 +693,7 @@ impl Writer {
     /// Deletes the observation folder without saving.
     pub fn discard(self) {
         drop(self.file);
+        drop(self.flags_file);
         let _ = fs::remove_dir_all(&self.partial_dir);
     }
 }

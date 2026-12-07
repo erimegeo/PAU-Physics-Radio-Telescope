@@ -135,7 +135,7 @@ export type ObservationSummary = {
 };
 
 /** `schemaVersion` of `meta.json` written by this build (`rt-core::observation::SCHEMA_VERSION`). */
-export const META_SCHEMA_VERSION = 1;
+export const META_SCHEMA_VERSION = 2;
 
 export const SPECTRA_FILE = "spectra.f32le";
 export const SPECTRA_BUCKET = "spectra";

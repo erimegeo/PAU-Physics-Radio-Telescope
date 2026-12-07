@@ -1,0 +1,181 @@
+//! Interference tracker: bursts and steady lines, on the recording's own clock.
+//!
+//! All windows are measured in recording time (the `t_s` passed to `push`), never wall-clock time,
+//! so accelerated synthetic runs and tests behave like a real-time recording.
+//!
+//! * Burst: the band power deviates from the median of the preceding 60 s by more than 5 MAD, or
+//!   more than 10 % of the channels are flagged. Consecutive burst spectra count as one burst.
+//!   Needs at least [`MIN_SAMPLES`] spectra in the window; the MAD has a floor of 1e-6 of the
+//!   median so a noiseless history does not turn rounding noise into bursts.
+//! * Steady line: a channel flagged in at least half of the window, or whose mean over the window
+//!   exceeds a running-median baseline (width [`BASELINE_WIDTH`] channels) by more than five times
+//!   the expected radiometer noise of that mean, baseline × 1/√(Δν·t) (S21), t being the time
+//!   spanned by the window. A running median this narrow follows broad features such as the HI
+//!   line, so only structure narrower than about half the width stands out.
+
+use std::collections::{BTreeSet, VecDeque};
+
+use rt_core::observation::RfiSummary;
+use rt_core::spectrum::{Integration, SpectrumFormat, flag_at, flagged_count};
+
+/// Length of the sliding window (s).
+const WINDOW_S: f64 = 60.0;
+/// Spectra needed in the window before bursts and steady lines are judged.
+pub const MIN_SAMPLES: usize = 10;
+/// Burst threshold in MAD of the band power.
+const BURST_MAD: f64 = 5.0;
+/// Flagged channel fraction above which a spectrum is a burst.
+const BURST_FLAGGED_FRACTION: f64 = 0.10;
+/// Width of the running-median baseline (channels, odd).
+pub const BASELINE_WIDTH: usize = 33;
+/// Steady-line threshold in expected radiometer sigmas of the window mean.
+const LINE_SIGMA: f64 = 5.0;
+/// Minimum recording time between two steady-line scans (s).
+const SCAN_INTERVAL_S: f64 = 1.0;
+
+/// Per-spectrum figures for the row log.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RowStats {
+    /// Mean channel power of the spectrum.
+    pub band_power: f64,
+    /// Number of flagged channels.
+    pub flagged: u32,
+    pub burst: bool,
+}
+
+struct Entry {
+    t_s: f64,
+    band_power: f64,
+    flags: Vec<u8>,
+    mean: Vec<f32>,
+}
+
+pub struct RfiTracker {
+    format: SpectrumFormat,
+    window: VecDeque<Entry>,
+    /// Per channel: flagged spectra in the window.
+    flag_counts: Vec<u32>,
+    /// Per channel: sum of the means in the window.
+    mean_sums: Vec<f64>,
+    flagged_total: u64,
+    spectra_total: u64,
+    bursts: u32,
+    in_burst: bool,
+    last_burst_s: Option<f64>,
+    lines: BTreeSet<u32>,
+    next_scan_s: f64,
+}
+
+fn median(values: &mut [f64]) -> f64 {
+    values.sort_unstable_by(f64::total_cmp);
+    let n = values.len();
+    if n % 2 == 1 { values[n / 2] } else { (values[n / 2 - 1] + values[n / 2]) / 2.0 }
+}
+
+impl RfiTracker {
+    pub fn new(format: SpectrumFormat) -> Self {
+        let channels = format.channels as usize;
+        Self {
+            format,
+            window: VecDeque::new(),
+            flag_counts: vec![0; channels],
+            mean_sums: vec![0.0; channels],
+            flagged_total: 0,
+            spectra_total: 0,
+            bursts: 0,
+            in_burst: false,
+            last_burst_s: None,
+            lines: BTreeSet::new(),
+            next_scan_s: 0.0,
+        }
+    }
+
+    /// Adds the integration recorded at `t_s` (s since the start of the recording).
+    pub fn push(&mut self, integration: &Integration, t_s: f64) -> RowStats {
+        let channels = self.format.channels as usize;
+        let band_power =
+            integration.mean.iter().map(|v| f64::from(*v)).sum::<f64>() / integration.mean.len().max(1) as f64;
+        let flagged = flagged_count(&integration.flags, channels) as u32;
+
+        // Judged against the history before this spectrum, so a burst does not shift its own baseline.
+        let mut burst = f64::from(flagged) > BURST_FLAGGED_FRACTION * channels as f64;
+        if self.window.len() >= MIN_SAMPLES {
+            let mut powers: Vec<f64> = self.window.iter().map(|e| e.band_power).collect();
+            let center = median(&mut powers);
+            let mut deviations: Vec<f64> = powers.iter().map(|p| (p - center).abs()).collect();
+            let mad = median(&mut deviations).max(1e-6 * center.abs()).max(f64::MIN_POSITIVE);
+            burst |= (band_power - center).abs() > BURST_MAD * mad;
+        }
+        if burst {
+            if !self.in_burst {
+                self.bursts += 1;
+            }
+            self.last_burst_s = Some(t_s);
+        }
+        self.in_burst = burst;
+
+        self.flagged_total += u64::from(flagged);
+        self.spectra_total += 1;
+        for k in 0..channels {
+            self.flag_counts[k] += u32::from(flag_at(&integration.flags, k));
+            self.mean_sums[k] += f64::from(integration.mean[k]);
+        }
+        self.window.push_back(Entry {
+            t_s,
+            band_power,
+            flags: integration.flags.clone(),
+            mean: integration.mean.clone(),
+        });
+        while self.window.front().is_some_and(|e| e.t_s <= t_s - WINDOW_S) {
+            if let Some(old) = self.window.pop_front() {
+                for k in 0..channels {
+                    self.flag_counts[k] -= u32::from(flag_at(&old.flags, k));
+                    self.mean_sums[k] -= f64::from(old.mean[k]);
+                }
+            }
+        }
+
+        if t_s >= self.next_scan_s && self.window.len() >= MIN_SAMPLES {
+            self.scan_lines();
+            self.next_scan_s = t_s + SCAN_INTERVAL_S;
+        }
+        RowStats { band_power, flagged, burst }
+    }
+
+    fn scan_lines(&mut self) {
+        let n = self.window.len();
+        let channels = self.flag_counts.len();
+        for (k, count) in self.flag_counts.iter().enumerate() {
+            if 2 * *count as usize >= n {
+                self.lines.insert(k as u32);
+            }
+        }
+
+        let means: Vec<f64> = self.mean_sums.iter().map(|s| s / n as f64).collect();
+        let relative_noise = self.format.relative_noise(1) / (n as f64).sqrt();
+        let half = BASELINE_WIDTH / 2;
+        let mut buffer = Vec::with_capacity(BASELINE_WIDTH);
+        for k in 0..channels {
+            buffer.clear();
+            buffer.extend_from_slice(&means[k.saturating_sub(half)..(k + half + 1).min(channels)]);
+            let baseline = median(&mut buffer);
+            if means[k] - baseline > LINE_SIGMA * baseline.abs() * relative_noise {
+                self.lines.insert(k as u32);
+            }
+        }
+    }
+
+    pub fn summary(&self) -> RfiSummary {
+        let total = self.spectra_total * u64::from(self.format.channels);
+        RfiSummary {
+            flagged_fraction: if total == 0 { 0.0 } else { self.flagged_total as f64 / total as f64 },
+            bursts: self.bursts,
+            last_burst_s: self.last_burst_s,
+            steady_lines_hz: self.lines.iter().map(|k| self.format.channel_frequency_hz(*k)).collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "rfi_tests.rs"]
+mod tests;

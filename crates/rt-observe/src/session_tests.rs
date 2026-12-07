@@ -198,9 +198,13 @@ fn outcome_and_update_json_shape() {
         relative_noise: 0.01,
         last: vec![1.0],
         mean: vec![1.5],
+        max_hold: vec![2.0],
+        rfi: RfiSummary::default(),
+        rows: 2,
     };
     let value = serde_json::to_value(&update).unwrap();
-    for key in ["spectrumCount", "elapsedS", "bytesWritten", "relativeNoise", "last", "mean"] {
+    for key in ["spectrumCount", "elapsedS", "bytesWritten", "relativeNoise", "last", "mean", "maxHold", "rfi", "rows"]
+    {
         assert!(value.get(key).is_some(), "missing key: {key}");
     }
 
@@ -217,4 +221,47 @@ fn outcome_and_update_json_shape() {
     ] {
         assert_eq!(serde_json::to_value(reason).unwrap(), name);
     }
+}
+
+#[test]
+fn rows_are_never_dropped() {
+    let (_dir, store) = store();
+    // 3000 spectra of 0.1 s at 100× speed: about 3 s of wall clock.
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+    let draft = draft_at(CHANNELS, 0.1, 1_800_000_000);
+    let limits = Limits { time_scale: 100.0, max_spectra: Some(3000), max_bytes: MAX_UPLOAD_BYTES };
+    let session = Session::start(&store, Box::new(Scripted::steady(0.1)), draft, limits, move |event| {
+        sink.lock().unwrap().push(event);
+    })
+    .unwrap();
+    while !session.is_finished() {
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    let rows = session.rows(0);
+    assert_eq!((rows.from, rows.bins), (0, CHANNELS));
+    assert_eq!(rows.band_power.len(), 3000);
+    assert_eq!(rows.flagged.len(), 3000);
+    assert_eq!(rows.burst.len(), 3000);
+    assert_eq!(rows.values.len(), 3000 * CHANNELS as usize);
+    assert!(rows.values.iter().all(|v| *v == 1.0));
+    let tail = session.rows(2990);
+    assert_eq!((tail.from, tail.band_power.len(), tail.values.len()), (2990, 10, 10 * CHANNELS as usize));
+    assert!(session.rows(5000).band_power.is_empty());
+    assert_eq!(session.latest().unwrap().rows, 3000);
+
+    let outcome = session.wait();
+    assert_eq!(outcome.meta.unwrap().spectrum_count, 3000);
+}
+
+#[test]
+fn rows_average_wide_spectra_into_1024_bins() {
+    let mut log = RowLog::new(4096);
+    let mean: Vec<f32> = (0..4096).map(|k| (k / 4) as f32).collect();
+    log.push(&mean, &RowStats { band_power: 1.0, flagged: 3, burst: true });
+    let batch = log.batch(0);
+    assert_eq!(batch.bins, 1024);
+    assert_eq!(batch.values, (0..1024).map(|b| b as f32).collect::<Vec<_>>());
+    assert_eq!((batch.flagged, batch.burst), (vec![3], vec![1]));
 }

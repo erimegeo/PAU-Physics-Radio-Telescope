@@ -10,7 +10,7 @@ use crate::synthetic::SyntheticParams;
 use crate::validation::FieldError;
 
 /// Schema version of `meta.json`.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// Length limits of the text fields (characters); identical to the server-side checks.
 pub const MAX_TARGET_NAME: usize = 120;
@@ -196,6 +196,20 @@ impl ObservationSetup {
     }
 }
 
+/// Interference summary of a recording (local only).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RfiSummary {
+    /// Flagged channels divided by all channels over the whole recording.
+    pub flagged_fraction: f64,
+    /// Number of bursts; consecutive burst spectra count as one.
+    pub bursts: u32,
+    /// Recording time of the last burst spectrum (s).
+    pub last_burst_s: Option<f64>,
+    /// Frequencies of channels found to carry a steady line (Hz).
+    pub steady_lines_hz: Vec<f64>,
+}
+
 /// Metadata of a completed observation, stored locally as `meta.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -228,6 +242,18 @@ pub struct ObservationMeta {
     /// Set when the recording was not closed normally and was recovered afterwards.
     #[serde(default)]
     pub interrupted: bool,
+    /// Rest frequency of the line being observed (Hz); local only.
+    #[serde(default)]
+    pub rest_frequency_hz: Option<f64>,
+    /// Last max-hold spectrum, full channel count; local only.
+    #[serde(default)]
+    pub max_hold: Option<Vec<f32>>,
+    /// Interference summary; local only.
+    #[serde(default)]
+    pub rfi: Option<RfiSummary>,
+    /// Reference (off-source) observation; local only.
+    #[serde(default)]
+    pub reference: bool,
 }
 
 #[cfg(test)]
