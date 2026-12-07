@@ -186,3 +186,95 @@ fn rejects_unknown_dtype_and_kind() {
     bytes[pos..pos + 7].copy_from_slice(b"hi-cubo");
     assert!(matches!(read_header(&bytes), Err(PackError::UnknownKind(_))));
 }
+
+/// Rebuild a pack file around a header edited by `edit`, as a hostile file would be.
+fn forged(edit: impl FnOnce(&mut PackHeader)) -> Vec<u8> {
+    let mut h = header(2, 2, 2);
+    edit(&mut h);
+    let mut json = serde_json::to_vec(&h).unwrap();
+    while !(12 + json.len()).is_multiple_of(8) {
+        json.push(b' ');
+    }
+    let mut out = b"RTPACK1\n".to_vec();
+    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    out.extend_from_slice(&json);
+    out
+}
+
+#[test]
+fn rejects_overflowing_dimensions() {
+    for (nb, nl, nv) in [
+        (1, usize::MAX / 2, 1),
+        (1, usize::MAX / 2 + 1, 1),
+        (1usize << 32, 1usize << 32, 1),
+        (1, 1usize << 33, 1usize << 31),
+    ] {
+        let bytes = forged(|h| {
+            h.grid.nb = nb;
+            h.grid.nl = nl;
+            h.velocity.nv = nv;
+        });
+        // usize::MAX / 2 values fit, but the empty body cannot match: an error, never a panic
+        assert!(matches!(HiCube::parse(&bytes), Err(PackError::BadDimensions(_) | PackError::SizeMismatch { .. })));
+    }
+    for (nb, nl, nv) in [(1, usize::MAX / 2 + 1, 1), (1usize << 32, 1usize << 32, 1)] {
+        let bytes = forged(|h| {
+            h.grid.nb = nb;
+            h.grid.nl = nl;
+            h.velocity.nv = nv;
+        });
+        assert!(matches!(read_header(&bytes), Err(PackError::BadDimensions(_))));
+    }
+    let mut h = header(1, 1, 1);
+    h.grid.nl = usize::MAX / 2 + 1;
+    assert!(matches!(write_pack(&h, &[]), Err(PackError::BadDimensions(_))));
+}
+
+#[test]
+fn rejects_zero_dimensions() {
+    for which in 0..3 {
+        let bytes = forged(|h| match which {
+            0 => h.grid.nb = 0,
+            1 => h.grid.nl = 0,
+            _ => h.velocity.nv = 0,
+        });
+        assert!(matches!(HiCube::parse(&bytes), Err(PackError::BadDimensions(_))));
+    }
+}
+
+#[test]
+fn rejects_unsupported_frames_and_unit() {
+    let edits: [fn(&mut PackHeader); 4] = [
+        |h| h.grid.frame = "equatorial".into(),
+        |h| h.velocity.frame = "LSRD".into(),
+        |h| h.velocity.convention = "optical".into(),
+        |h| h.unit = "Jy".into(),
+    ];
+    for edit in edits {
+        let bytes = forged(edit);
+        assert!(matches!(read_header(&bytes), Err(PackError::Unsupported(_))));
+        let mut h = header(2, 2, 2);
+        edit(&mut h);
+        assert!(matches!(write_pack(&h, &values(8)), Err(PackError::Unsupported(_))));
+    }
+}
+
+#[test]
+fn rejects_unknown_dtype_on_read() {
+    let bytes = forged(|h| h.dtype = "float32".into());
+    assert!(matches!(
+        read_header(&bytes),
+        Err(PackError::UnknownDtype(d)) if d == "float32"
+    ));
+}
+
+#[test]
+fn rejects_misaligned_data_offset() {
+    let good = write_pack(&header(2, 2, 2), &values(8)).unwrap();
+    let len = u32::from_le_bytes(good[8..12].try_into().unwrap()) as usize;
+    // drop one padding space (or the JSON's last byte) and fix the length: offset no longer 8-aligned
+    let mut bad = good[..12 + len - 1].to_vec();
+    bad[8..12].copy_from_slice(&((len - 1) as u32).to_le_bytes());
+    bad.extend_from_slice(&good[12 + len..]);
+    assert!(matches!(read_header(&bad), Err(PackError::Misaligned)));
+}

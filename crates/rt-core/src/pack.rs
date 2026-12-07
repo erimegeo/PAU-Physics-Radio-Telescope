@@ -73,8 +73,18 @@ pub struct PackHeader {
 }
 
 impl PackHeader {
-    fn count(&self) -> usize {
-        self.grid.nb * self.grid.nl * self.velocity.nv
+    /// Number of values (`nb * nl * nv`); overflow and zero dimensions are errors.
+    fn count(&self) -> Result<usize, PackError> {
+        let (nb, nl, nv) = (self.grid.nb, self.grid.nl, self.velocity.nv);
+        if nb == 0 || nl == 0 || nv == 0 {
+            return Err(PackError::BadDimensions(format!(
+                "grid is {nb} x {nl} x {nv}; every dimension must be at least 1"
+            )));
+        }
+        nb.checked_mul(nl)
+            .and_then(|n| n.checked_mul(nv))
+            .filter(|n| n.checked_mul(2).is_some())
+            .ok_or_else(|| PackError::BadDimensions(format!("grid {nb} x {nl} x {nv} is too large")))
     }
 
     fn validate(&self) -> Result<(), PackError> {
@@ -84,7 +94,17 @@ impl PackHeader {
         if self.dtype != "float16" {
             return Err(PackError::UnknownDtype(self.dtype.clone()));
         }
-        Ok(())
+        for (what, got, want) in [
+            ("grid frame", &self.grid.frame, "galactic"),
+            ("velocity frame", &self.velocity.frame, "LSRK"),
+            ("velocity convention", &self.velocity.convention, "radio"),
+            ("unit", &self.unit, "K"),
+        ] {
+            if got != want {
+                return Err(PackError::Unsupported(format!("{what} \"{got}\" (expected \"{want}\")")));
+            }
+        }
+        self.count().map(|_| ())
     }
 }
 
@@ -93,9 +113,18 @@ pub enum PackError {
     BadMagic,
     Truncated,
     InvalidJson(String),
-    SizeMismatch { expected: usize, found: usize },
+    SizeMismatch {
+        expected: usize,
+        found: usize,
+    },
     UnknownDtype(String),
     UnknownKind(String),
+    /// A frame, convention or unit this version does not support.
+    Unsupported(String),
+    /// A zero or overflowing grid dimension.
+    BadDimensions(String),
+    /// The header length leaves the data unaligned (offset not a multiple of 8).
+    Misaligned,
 }
 
 impl std::fmt::Display for PackError {
@@ -109,6 +138,9 @@ impl std::fmt::Display for PackError {
             }
             Self::UnknownDtype(d) => write!(f, "unknown data type \"{d}\" in the data pack"),
             Self::UnknownKind(k) => write!(f, "unknown data pack kind \"{k}\""),
+            Self::Unsupported(m) => write!(f, "unsupported data pack field: {m}"),
+            Self::BadDimensions(m) => write!(f, "invalid data pack dimensions: {m}"),
+            Self::Misaligned => write!(f, "the data pack header is not aligned to 8 bytes"),
         }
     }
 }
@@ -161,11 +193,12 @@ pub fn f16_to_f32(h: u16) -> f32 {
 /// Serialize a pack. `values` must hold `nb * nl * nv` values in `[b][l][v]` order.
 pub fn write_pack(header: &PackHeader, values: &[f32]) -> Result<Vec<u8>, PackError> {
     header.validate()?;
-    if values.len() != header.count() {
-        return Err(PackError::SizeMismatch { expected: header.count(), found: values.len() });
+    let count = header.count()?;
+    if values.len() != count {
+        return Err(PackError::SizeMismatch { expected: count, found: values.len() });
     }
     let mut json = serde_json::to_vec(header).map_err(|e| PackError::InvalidJson(e.to_string()))?;
-    while (12 + json.len()) % 8 != 0 {
+    while !(12 + json.len()).is_multiple_of(8) {
         json.push(b' ');
     }
     let mut out = Vec::with_capacity(12 + json.len() + 2 * values.len());
@@ -193,6 +226,9 @@ pub fn read_header(bytes: &[u8]) -> Result<(PackHeader, usize), PackError> {
         .map(u32::from_le_bytes)
         .map_err(|_| PackError::Truncated)? as usize;
     let end = 12usize.checked_add(len).ok_or(PackError::Truncated)?;
+    if !end.is_multiple_of(8) {
+        return Err(PackError::Misaligned);
+    }
     let json = bytes.get(12..end).ok_or(PackError::Truncated)?;
     let header: PackHeader = serde_json::from_slice(json).map_err(|e| PackError::InvalidJson(e.to_string()))?;
     header.validate()?;
@@ -210,8 +246,9 @@ impl HiCube {
     pub fn parse(bytes: &[u8]) -> Result<HiCube, PackError> {
         let (header, off) = read_header(bytes)?;
         let body = &bytes[off..];
-        if body.len() != 2 * header.count() {
-            return Err(PackError::SizeMismatch { expected: header.count(), found: body.len() / 2 });
+        let count = header.count()?;
+        if body.len() != 2 * count {
+            return Err(PackError::SizeMismatch { expected: count, found: body.len() / 2 });
         }
         let data = body.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect();
         Ok(HiCube { header, data })
