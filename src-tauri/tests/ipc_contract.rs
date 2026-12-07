@@ -397,8 +397,15 @@ fn live_rows_and_flags_are_binary() {
     let power_end = values_end + count * 4;
     let flagged_end = power_end + count * 2;
     let f32s = |b: &[u8]| b.chunks(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<_>>();
-    assert!(f32s(&rows[16..values_end]).iter().all(|v| v.is_finite() && *v > 0.0));
-    assert!(f32s(&rows[values_end..power_end]).iter().all(|v| v.is_finite() && *v > 0.0));
+    let values = f32s(&rows[16..values_end]);
+    let band_power = f32s(&rows[values_end..power_end]);
+    assert!(values.iter().chain(&band_power).all(|v| v.is_finite() && *v > 0.0));
+    // Band power is the mean over all channels and each bin the mean of an equal channel group
+    // (2048 channels, 1024 bins), so it equals the mean of its row; swapped sections break this.
+    for (row, power) in values.chunks(bins).zip(&band_power) {
+        let mean = row.iter().map(|v| f64::from(*v)).sum::<f64>() / bins as f64;
+        assert!((mean - f64::from(*power)).abs() <= 1e-3 * f64::from(*power), "row mean {mean} vs band power {power}");
+    }
     // Flagged counts are small u16 values (at most the 2048 channels), so a swap with the f32
     // band power or the u8 burst bytes would break one of these checks.
     let flagged: Vec<u16> = rows[power_end..flagged_end].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
