@@ -14,7 +14,7 @@
     "release": "node scripts/release.mjs",
     "updater:keys": "node scripts/updater-keys.mjs",
     "test:integration": "vitest run -c vitest.integration.config.ts",
-    "test:rls": "node --env-file=supabase/scripts/dev.local.env --env-file=supabase/scripts/dev-test.local.env --test supabase/tests/rls.mjs supabase/tests/team-files.mjs"
+    "test:rls": "node --env-file=supabase/scripts/dev.local.env --env-file=supabase/scripts/dev-test.local.env --test supabase/tests/rls.mjs supabase/tests/team-files.mjs supabase/tests/data-packs.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",

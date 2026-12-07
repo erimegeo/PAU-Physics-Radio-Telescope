@@ -267,6 +267,25 @@ Add `--ask` to enter the code without echo or `--code=<code>` to pass it. Codes 
 its length for the data you keep. Accounts that own or invalidated observations cannot be deleted
 until those rows are removed or reassigned with the `service_role` key.
 
+### Data packs
+
+Large reference data (the HI4PI sky survey) is shared as data packs: files in the private
+`data-packs` bucket, described by `public.data_packs`. Apply the migration
+`20261208120000_data_packs.sql`, generate a pack with the example from `rt-core`
+(`cargo run --release -p rt-core --example hi4pi_pack -- <fits> <out.rtpack> --fwhm 2.5 --step 1 ...`, see the header of the example) and upload it:
+
+```bash
+node --env-file=supabase/scripts/admin.local.env supabase/scripts/upload-data-pack.mjs path/to/hi4pi-sky-v1.rtpack
+```
+
+The script reads the header, stores the file as `<name>/v<version>-<sha256 prefix>.rtpack`,
+registers it and makes it the active version of its name (the previous version becomes inactive).
+Re-running it with the same file only activates it; a different file under the same name and
+version is refused, so raise the version. The bucket accepts files up to 250 MiB, but the storage
+service has its own global limit (`file_size_limit` in `supabase/config.toml`, 50 MiB by default;
+the 44.7 MB sky pack fits). On a self-hosted server raise `FILE_SIZE_LIMIT` of the storage
+container (and any proxy body limit) before uploading a larger pack.
+
 ## Releases and automatic updates
 
 The app can update itself from the GitHub Releases of the repository it was built for. A tagged
