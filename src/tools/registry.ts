@@ -26,7 +26,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
         summary: "Observations on this computer and on the server, and the team",
         component: DashboardPage,
       },
-      { id: "packs", title: "Data packs", summary: "Bundles of recorded observations to share and download" },
+      { id: "packs", title: "Data packs", summary: "Reference data such as the HI sky model" },
     ],
   },
   {
