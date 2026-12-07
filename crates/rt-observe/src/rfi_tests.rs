@@ -1,4 +1,5 @@
-use rt_core::spectrum::{Integration, SpectrumFormat, Unit, pack_flags};
+use rt_core::spectrum::{Integration, SpectrumFormat, SpectrumSource, Unit, pack_flags};
+use rt_core::synthetic::{HiComponent, RfiInjection, SyntheticParams, SyntheticSource};
 
 use super::*;
 
@@ -90,12 +91,13 @@ fn steady_line_from_flags() {
 #[test]
 fn weak_carrier_found_in_mean() {
     let format = format();
-    // Δν = 37.5 kHz; 5 × 1/√(Δν·60 s) = 3.3e-3; the carrier is 6σ = 4e-3 and unflagged.
+    // Δν = 37.5 kHz; σ = 1/√(Δν·60 s) = 6.7e-4. The unflagged carrier is 7σ: it must also stand
+    // 5σ × √1.5 = 6.1σ above its shoulders.
     let sigma = format.relative_noise(60);
     let mut tracker = RfiTracker::new(format);
     for i in 0..90 {
         let mut mean = vec![1.0_f32; CHANNELS];
-        mean[25] += (6.0 * sigma) as f32;
+        mean[25] += (7.0 * sigma) as f32;
         tracker.push(&integration(mean, &[]), i as f64);
     }
     assert_eq!(tracker.summary().steady_lines_hz, vec![format.channel_frequency_hz(25)]);
@@ -142,4 +144,99 @@ fn flag_counts_clear_after_the_window() {
     assert_eq!(tracker.window.len(), 60);
     // The line stays in the list of lines found during the recording.
     assert_eq!(tracker.summary().steady_lines_hz.len(), 1);
+}
+
+#[test]
+fn carrier_between_two_channels_is_found_despite_leakage() {
+    let format = format();
+    // Rectangular-window leakage of a carrier halfway between channels 30 and 31: sinc² of the
+    // offsets 0.5, 1.5, 2.5, 3.5, ... channels.
+    let sinc2 = |x: f64| (std::f64::consts::PI * x).sin().powi(2) / (std::f64::consts::PI * x).powi(2);
+    let mut tracker = RfiTracker::new(format);
+    for i in 0..90 {
+        let mean: Vec<f32> = (0..CHANNELS).map(|k| (1.0 + 0.1 * sinc2(k as f64 - 30.5)) as f32).collect();
+        tracker.push(&integration(mean, &[]), i as f64);
+    }
+    let lines = tracker.summary().steady_lines_hz;
+    let expected = [format.channel_frequency_hz(30), format.channel_frequency_hz(31)];
+    assert_eq!(lines, expected, "the leakage channels are not lines");
+}
+
+/// Steady lines found in `seconds` of synthetic spectra at 0.1 s.
+fn synthetic_lines(params: SyntheticParams, seconds: f64) -> (SpectrumFormat, Vec<f64>) {
+    let mut source = SyntheticSource::new(SyntheticParams { integration_s: 0.1, ..params }).unwrap();
+    let format = source.format();
+    let mut tracker = RfiTracker::new(format);
+    for i in 0..(seconds / 0.1).round() as usize {
+        tracker.push(&source.next_spectrum().unwrap(), i as f64 * 0.1);
+    }
+    (format, tracker.summary().steady_lines_hz)
+}
+
+// Ten simulated minutes at 0.1 s, as a recording would run.
+#[test]
+fn hi_line_is_not_a_steady_line_at_512_channels() {
+    let (_, lines) = synthetic_lines(SyntheticParams { channels: 512, ..SyntheticParams::default() }, 600.0);
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+#[test]
+fn hi_line_is_not_a_steady_line_at_2048_channels() {
+    let (_, lines) = synthetic_lines(SyntheticParams::default(), 600.0);
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+#[test]
+fn bright_galactic_hi_is_not_a_steady_line() {
+    // Bright and narrow enough to drop by many σ within a few channels.
+    let galactic = SyntheticParams {
+        system_temperature_k: 100.0,
+        components: vec![
+            HiComponent { amplitude_k: 80.0, offset_hz: 20_000.0, fwhm_hz: 60_000.0 },
+            HiComponent { amplitude_k: 30.0, offset_hz: -230_000.0, fwhm_hz: 25_000.0 },
+        ],
+        ..SyntheticParams::default()
+    };
+    let (_, lines) = synthetic_lines(galactic, 600.0);
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+#[test]
+fn injected_carrier_is_one_steady_line() {
+    for channels in [512, 2048] {
+        let default = SyntheticParams { channels, integration_s: 0.1, ..SyntheticParams::default() };
+        // 10σ of the 60 s window mean: far too weak to be flagged by SK, so the mean finds it.
+        let carrier_k = 10.0 * SyntheticSource::new(default.clone()).unwrap().format().relative_noise(600);
+        let rfi = RfiInjection {
+            carrier_offset_hz: Some(395_000.0),
+            carrier_k,
+            bursts_per_minute: 0.0,
+            burst_duration_s: 0.0,
+            burst_width_hz: 1.0,
+            burst_k: 0.0,
+        };
+        let (format, lines) = synthetic_lines(SyntheticParams { rfi: Some(rfi), ..default }, 120.0);
+        assert_eq!(lines.len(), 1, "{channels} channels: {lines:?}");
+        let carrier_hz = format.center_frequency_hz + 395_000.0;
+        assert!((lines[0] - carrier_hz).abs() <= format.channel_width_hz(), "{channels} channels: {lines:?}");
+    }
+}
+
+#[test]
+fn clean_recordings_rarely_start_with_a_burst() {
+    // 100 clean 10 s recordings. With MIN_SAMPLES = 10, four start with a false burst; with 30 only
+    // seed 16 does, a real 5σ̂ excursion at spectrum 58 that 50 samples would not prevent either.
+    let mut with_burst = Vec::new();
+    for seed in 0..100 {
+        let params = SyntheticParams { channels: 64, integration_s: 0.1, seed, ..SyntheticParams::default() };
+        let mut source = SyntheticSource::new(params).unwrap();
+        let mut tracker = RfiTracker::new(source.format());
+        for i in 0..100 {
+            tracker.push(&source.next_spectrum().unwrap(), i as f64 * 0.1);
+        }
+        if tracker.summary().bursts > 0 {
+            with_burst.push(seed);
+        }
+    }
+    assert!(with_burst.len() <= 1, "{with_burst:?}");
 }

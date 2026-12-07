@@ -13,9 +13,12 @@
 //!   count as one burst.
 //! * Steady line: a channel flagged in at least half of the window, or whose mean over the window
 //!   exceeds a running-median baseline (width [`BASELINE_WIDTH`] channels) by more than five times
-//!   the expected radiometer noise of that mean, baseline × 1/√(Δν·t) (S21), t being the time
-//!   spanned by the window. A running median this narrow follows broad features such as the HI
-//!   line, so only structure narrower than about half the width stands out.
+//!   the expected radiometer noise of that mean, σ = baseline × 1/√(Δν·t) (S21), t being the time
+//!   spanned by the window, and is also narrow: it stands 5σ × √1.5 above the mean of its two
+//!   shoulders d channels away (√1.5: the shoulders add their own noise), and neither shoulder
+//!   keeps a quarter of its height above the baseline. d = [`LINE_SHOULDER_HZ`] in channels, at
+//!   least [`LINE_SHOULDER_MIN_CHANNELS`]. The median alone cannot follow the HI line, so a height
+//!   test by itself reports HI as interference.
 
 use std::collections::{BTreeSet, VecDeque};
 
@@ -24,8 +27,9 @@ use rt_core::spectrum::{Integration, SpectrumFormat, flag_at, flagged_count};
 
 /// Length of the sliding window (s).
 const WINDOW_S: f64 = 60.0;
-/// Spectra needed in the window before bursts and steady lines are judged.
-pub const MIN_SAMPLES: usize = 10;
+/// Spectra needed in the window before bursts and steady lines are judged. With 10, the MAD was too
+/// noisy for a 5σ test: 5.8 % of clean 30 s recordings started with a false burst (0.25-0.5 % at 30).
+pub const MIN_SAMPLES: usize = 30;
 /// Burst threshold in normalized MADs (σ̂) of the band power.
 const BURST_SIGMA: f64 = 5.0;
 /// Converts a MAD to a standard deviation for Gaussian data.
@@ -36,6 +40,13 @@ const BURST_FLAGGED_FRACTION: f64 = 0.10;
 pub const BASELINE_WIDTH: usize = 33;
 /// Steady-line threshold in expected radiometer sigmas of the window mean.
 const LINE_SIGMA: f64 = 5.0;
+/// Shoulder distance of the narrowness test (Hz). A carrier is one or two channels wide (rectangular
+/// window leakage three channels out is under 5 % of its peak); HI is 5 kHz (coldest) to 150 kHz wide.
+pub const LINE_SHOULDER_HZ: f64 = 2_000.0;
+/// Least shoulder distance (channels), so that window leakage around a carrier is tolerated.
+pub const LINE_SHOULDER_MIN_CHANNELS: usize = 3;
+/// Share of its height above the baseline that a steady line may keep at either shoulder.
+const LINE_SHOULDER_FRACTION: f64 = 0.25;
 /// Minimum recording time between two steady-line scans (s).
 const SCAN_INTERVAL_S: f64 = 1.0;
 
@@ -160,12 +171,22 @@ impl RfiTracker {
         let means: Vec<f64> = self.mean_sums.iter().map(|s| s / n as f64).collect();
         let relative_noise = self.format.relative_noise(1) / (n as f64).sqrt();
         let half = BASELINE_WIDTH / 2;
+        let shoulder =
+            ((LINE_SHOULDER_HZ / self.format.channel_width_hz()).ceil() as usize).max(LINE_SHOULDER_MIN_CHANNELS);
         let mut buffer = Vec::with_capacity(BASELINE_WIDTH);
         for k in 0..channels {
             buffer.clear();
             buffer.extend_from_slice(&means[k.saturating_sub(half)..(k + half + 1).min(channels)]);
             let baseline = median(&mut buffer);
-            if means[k] - baseline > LINE_SIGMA * baseline.abs() * relative_noise {
+            let sigma = baseline.abs() * relative_noise;
+            let height = means[k] - baseline;
+            let (low, high) = (means[k.saturating_sub(shoulder)], means[(k + shoulder).min(channels - 1)]);
+            // Height alone flags the HI line, which the median cannot follow; a line must also be narrow,
+            // judged against its own height since bright HI drops by many σ within a few channels.
+            if height > LINE_SIGMA * sigma
+                && means[k] - (low + high) / 2.0 > LINE_SIGMA * sigma * 1.5f64.sqrt()
+                && low.max(high) - baseline < LINE_SHOULDER_FRACTION * height
+            {
                 self.lines.insert(k as u32);
             }
         }
