@@ -15,8 +15,8 @@ use rt_core::synthetic::{SyntheticParams, SyntheticSource};
 use rt_core::validation::FieldError;
 use rt_observe::rtl_sdr::{MAX_CENTER_HZ, MAX_SAMPLE_RATE_HZ, MIN_CENTER_HZ, MIN_SAMPLE_RATE_HZ};
 use rt_observe::{
-    Draft, Event, Limits, LocalList, LocalObservation, MAX_UPLOAD_BYTES, Outcome, RtlSdrParams, RtlSdrSource, Session,
-    Settings, Store, StoreError, SyncState, Update, settings,
+    Draft, Event, Limits, LocalList, LocalObservation, MAX_UPLOAD_BYTES, Outcome, RowReader, RtlSdrParams,
+    RtlSdrSource, Session, Settings, Store, StoreError, SyncState, Update, settings,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Runtime, State};
@@ -111,6 +111,8 @@ pub struct ObserveState {
     default_device_name: String,
     active: Mutex<Option<Active>>,
     last_outcome: Arc<Mutex<Option<Outcome>>>,
+    /// Rows of the running or last recording; kept after it ends (in memory only) until the next start.
+    rows: Mutex<Option<RowReader>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -132,6 +134,7 @@ impl ObserveState {
             default_device_name: default_device_name.to_string(),
             active: Mutex::new(None),
             last_outcome: Arc::new(Mutex::new(None)),
+            rows: Mutex::new(None),
         })
     }
 
@@ -329,6 +332,7 @@ pub fn observe_start<R: Runtime>(
         throttle: Mutex::new(Throttle { last_sent: None, pending: None }),
     };
     let session = Session::start(&state.store, source, draft, limits, move |event| forwarder.handle(event))?;
+    *lock(&state.rows) = Some(session.row_reader());
 
     // Site, hardware and device name are kept as defaults for the next observation.
     let remembered = Settings {
@@ -379,12 +383,13 @@ pub fn observe_read_spectra(state: State<'_, ObserveState>, id: String) -> Resul
     Ok(tauri::ipc::Response::new(state.store.read_spectra(&id)?))
 }
 
-/// Waterfall rows from index `from` on, as little-endian binary; empty without a recording.
+/// Waterfall rows of the running or last recording from index `from` on, as little-endian binary;
+/// the rows of a stopped recording stay until the next start. Empty before the first recording.
 /// Layout: `from` u64, `count` u32, `bins` u32, then `values` f32 (count × bins), `band_power` f32,
 /// `flagged` u16 and `burst` u8 (count each). The 16-byte header keeps every block aligned.
 #[tauri::command]
 pub fn observe_live_rows(state: State<'_, ObserveState>, from: u64) -> tauri::ipc::Response {
-    let Some(batch) = lock(&state.active).as_ref().map(|a| a.session.rows(from)) else {
+    let Some(batch) = lock(&state.rows).as_ref().map(|rows| rows.rows(from)) else {
         return tauri::ipc::Response::new(Vec::new());
     };
     let mut bytes = Vec::with_capacity(16 + batch.values.len() * 4 + batch.band_power.len() * 7);

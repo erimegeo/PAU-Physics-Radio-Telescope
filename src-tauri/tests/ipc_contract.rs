@@ -422,7 +422,11 @@ fn live_rows_and_flags_are_binary() {
     let spectra = outcome["meta"]["spectrumCount"].as_u64().unwrap() as usize;
     let flags = raw_bytes(harness.raw("observe_read_flags", harness.body_for("observe_read_flags", &id)).unwrap());
     assert_eq!(flags.len(), spectra * 2048 / 8);
-    assert!(raw_bytes(harness.raw("observe_live_rows", json!({ "from": 0 })).unwrap()).is_empty());
+    // After the stop the rows stay readable, all of them: row count equals spectrum count.
+    let after = raw_bytes(harness.raw("observe_live_rows", json!({ "from": 0 })).unwrap());
+    let count = u32::from_le_bytes(after[8..12].try_into().unwrap()) as usize;
+    assert_eq!(count, spectra);
+    assert_eq!(after.len(), 16 + count * (bins * 4 + 4 + 2 + 1));
 }
 
 #[test]

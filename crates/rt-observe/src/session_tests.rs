@@ -251,8 +251,11 @@ fn rows_are_never_dropped() {
     assert!(session.rows(5000).band_power.is_empty());
     assert_eq!(session.latest().unwrap().rows, 3000);
 
+    let reader = session.row_reader();
     let outcome = session.wait();
     assert_eq!(outcome.meta.unwrap().spectrum_count, 3000);
+    // The rows stay readable after the session has ended.
+    assert_eq!(reader.rows(0).band_power.len(), 3000);
 }
 
 #[test]

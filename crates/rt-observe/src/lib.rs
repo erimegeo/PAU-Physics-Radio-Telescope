@@ -11,6 +11,8 @@ pub mod settings;
 pub mod store;
 
 pub use rtl_sdr::{RtlSdrParams, RtlSdrSource};
-pub use session::{Event, Limits, MAX_UPLOAD_BYTES, Outcome, ROW_BINS, RowBatch, Session, StopReason, Update};
+pub use session::{
+    Event, Limits, MAX_UPLOAD_BYTES, Outcome, ROW_BINS, RowBatch, RowReader, Session, StopReason, Update,
+};
 pub use settings::Settings;
 pub use store::{Draft, Invalidation, LocalList, LocalObservation, Store, StoreError, SyncState, Writer};

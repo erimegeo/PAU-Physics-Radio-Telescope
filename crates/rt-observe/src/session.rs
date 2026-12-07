@@ -157,6 +157,18 @@ pub enum Event {
     Finished(Box<Outcome>),
 }
 
+/// Read access to a session's rows that stays valid after the session has ended. The log lives in
+/// memory, so keeping a reader holds no file open.
+#[derive(Clone)]
+pub struct RowReader(Arc<Mutex<RowLog>>);
+
+impl RowReader {
+    /// Rows from index `from` on (all of them for 0); empty past the end.
+    pub fn rows(&self, from: u64) -> RowBatch {
+        self.0.lock().map_or_else(|poisoned| poisoned.into_inner().batch(from), |log| log.batch(from))
+    }
+}
+
 pub struct Session {
     id: String,
     started_at: String,
@@ -218,7 +230,12 @@ impl Session {
 
     /// Rows from index `from` on (all of them for 0); empty past the end.
     pub fn rows(&self, from: u64) -> RowBatch {
-        self.rows.lock().map_or_else(|poisoned| poisoned.into_inner().batch(from), |log| log.batch(from))
+        self.row_reader().rows(from)
+    }
+
+    /// A reader of this session's rows that outlives `stop` and `wait`.
+    pub fn row_reader(&self) -> RowReader {
+        RowReader(Arc::clone(&self.rows))
     }
 
     /// Whether the recording has ended on its own (limit reached or error).
