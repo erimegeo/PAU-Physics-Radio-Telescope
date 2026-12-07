@@ -221,3 +221,107 @@ fn json_keys_match_the_typescript_types() {
     let back: SyntheticParams = serde_json::from_value(value).unwrap();
     assert_eq!(back, SyntheticParams::default());
 }
+
+fn rfi(carrier_offset_hz: Option<f64>) -> RfiInjection {
+    RfiInjection {
+        carrier_offset_hz,
+        carrier_k: 5.0,
+        bursts_per_minute: 30.0,
+        burst_duration_s: 0.3,
+        burst_width_hz: 100_000.0,
+        burst_k: 10.0,
+    }
+}
+
+fn rfi_params(rfi: Option<RfiInjection>) -> SyntheticParams {
+    SyntheticParams { channels: 1024, seed: 5, rfi, ..SyntheticParams::default() }
+}
+
+#[test]
+fn clean_sk_matches_distribution() {
+    let mut source = SyntheticSource::new(rfi_params(None)).unwrap();
+    let m = (1.0 * 2_400_000.0 / 1024.0_f64).round();
+    let mut sk = Vec::new();
+    for _ in 0..50 {
+        source.next_spectrum().unwrap();
+        sk.extend_from_slice(source.last_sk());
+    }
+    let n = sk.len() as f64;
+    let mean = sk.iter().sum::<f64>() / n;
+    let variance = sk.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n;
+    assert!((mean - 1.0).abs() < 0.01, "mean {mean}");
+    assert!((variance * m / 4.0 - 1.0).abs() < 0.15, "variance {variance}, 4/M {}", 4.0 / m);
+}
+
+#[test]
+fn detector_recall_and_false_positives() {
+    let mut source = SyntheticSource::new(rfi_params(Some(rfi(None)))).unwrap();
+    let (mut burst_cells, mut caught, mut clean_cells, mut false_flags) = (0u32, 0u32, 0u32, 0u32);
+    for _ in 0..100 {
+        let integration = source.next_spectrum().unwrap();
+        for (k, &covered) in source.last_injection().iter().enumerate() {
+            let flagged = crate::spectrum::flag_at(&integration.flags, k);
+            // The SK recall metric covers 10% to 50% of the blocks; longer bursts make SK drift back
+            // toward 1 (the band-power detector handles those), so they are excluded.
+            if (0.1..=0.5).contains(&covered) {
+                burst_cells += 1;
+                caught += u32::from(flagged);
+            } else if covered == 0.0 {
+                clean_cells += 1;
+                false_flags += u32::from(flagged);
+            }
+        }
+    }
+    let recall = f64::from(caught) / f64::from(burst_cells);
+    let false_rate = f64::from(false_flags) / f64::from(clean_cells);
+    eprintln!("recall {recall:.4} over {burst_cells} cells, clean flag rate {false_rate:.5} over {clean_cells} cells");
+    assert!(burst_cells >= 500, "{burst_cells}");
+    assert!(recall >= 0.95, "recall {recall}");
+    assert!(false_rate <= 0.01, "false rate {false_rate}");
+}
+
+#[test]
+fn carrier_raises_max_hold_and_mean() {
+    let carrier = RfiInjection { bursts_per_minute: 0.0, ..rfi(Some(100_000.0)) };
+    let mut with = SyntheticSource::new(rfi_params(Some(carrier))).unwrap();
+    let k = (512.0_f64 + 100_000.0 / (2_400_000.0 / 1024.0)).round() as usize;
+    let integration = with.next_spectrum().unwrap();
+    let model = with.expected()[k];
+    let ratio = f64::from(integration.mean[k]) / model;
+    assert!((ratio - 6.0).abs() < 0.3, "mean ratio {ratio}");
+    assert!(f64::from(integration.max_hold[k]) > 6.0 * model);
+    assert!(crate::spectrum::flag_at(&integration.flags, k));
+    assert!(with.last_injection().iter().all(|&c| c == 0.0));
+}
+
+#[test]
+fn rfi_none_keeps_old_spectra() {
+    let params = SyntheticParams { seed: 9, ..SyntheticParams::default() };
+    let mut source = SyntheticSource::new(params.clone()).unwrap();
+    let mut rng = Rng::new(9);
+    let sigma = source.relative_sigma;
+    for _ in 0..3 {
+        let old: Vec<f32> = source.expected().iter().map(|m| (m * (1.0 + sigma * rng.normal())) as f32).collect();
+        assert_eq!(source.next_spectrum().unwrap().mean, old);
+    }
+}
+
+#[test]
+fn rfi_defaults_and_validation() {
+    let old = serde_json::to_value(SyntheticParams::default()).unwrap();
+    let mut without = old.clone();
+    without.as_object_mut().unwrap().remove("rfi");
+    let parsed: SyntheticParams = serde_json::from_value(without).unwrap();
+    assert!(parsed.rfi.is_none());
+
+    for bad in [
+        RfiInjection { burst_width_hz: 0.0, ..rfi(None) },
+        RfiInjection { carrier_k: -1.0, ..rfi(None) },
+        RfiInjection { bursts_per_minute: f64::NAN, ..rfi(None) },
+        RfiInjection { carrier_offset_hz: Some(f64::INFINITY), ..rfi(None) },
+    ] {
+        let errors = SyntheticParams { rfi: Some(bad), ..SyntheticParams::default() }.validate();
+        assert_eq!(fields(&errors), ["synthetic.rfi"]);
+    }
+    assert!(SyntheticParams { rfi: Some(rfi(Some(1e5))), ..SyntheticParams::default() }.validate().is_empty());
+}

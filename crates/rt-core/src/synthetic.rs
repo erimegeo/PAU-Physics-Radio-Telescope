@@ -11,7 +11,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::constants::HI_REST_HZ;
-use crate::spectrum::{Integration, SourceKind, SpectrumFormat, SpectrumSource, Unit};
+use crate::fft::{sk_null_sample, sk_thresholds, spectral_kurtosis};
+use crate::spectrum::{Integration, SourceKind, SpectrumFormat, SpectrumSource, Unit, pack_flags};
 use crate::validation::FieldError;
 
 /// Lower limit on Δν·t; below it the radiometer noise is not well approximated as Gaussian.
@@ -32,6 +33,24 @@ pub struct HiComponent {
     pub fwhm_hz: f64,
 }
 
+/// Injected interference: an optional constant carrier and Poisson bursts, as multiples of the
+/// channel's noise power (k = interference power / noise power).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RfiInjection {
+    /// Carrier offset from the center frequency (Hz); `None` for no carrier.
+    pub carrier_offset_hz: Option<f64>,
+    /// Carrier power over noise power in its channel.
+    pub carrier_k: f64,
+    /// Mean burst rate (per minute of simulated time).
+    pub bursts_per_minute: f64,
+    pub burst_duration_s: f64,
+    /// Bandwidth of each burst (Hz), centered at a random frequency in the band.
+    pub burst_width_hz: f64,
+    /// Burst power over noise power.
+    pub burst_k: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyntheticParams {
@@ -45,6 +64,9 @@ pub struct SyntheticParams {
     pub components: Vec<HiComponent>,
     /// PRNG seed; equal seeds give identical spectra.
     pub seed: u32,
+    /// Injected interference; `None` leaves the spectra clean.
+    #[serde(default)]
+    pub rfi: Option<RfiInjection>,
 }
 
 impl Default for SyntheticParams {
@@ -60,6 +82,7 @@ impl Default for SyntheticParams {
                 HiComponent { amplitude_k: 12.0, offset_hz: -230_000.0, fwhm_hz: 70_000.0 },
             ],
             seed: 1,
+            rfi: None,
         }
     }
 }
@@ -116,6 +139,21 @@ impl SyntheticParams {
                 "synthetic.components",
                 "Each component must have an amplitude of zero or more and a width greater than zero.",
             ));
+        }
+
+        if let Some(r) = &self.rfi {
+            let ok = r.carrier_offset_hz.is_none_or(f64::is_finite)
+                && [r.carrier_k, r.bursts_per_minute, r.burst_duration_s, r.burst_k]
+                    .iter()
+                    .all(|v| v.is_finite() && *v >= 0.0)
+                && r.burst_width_hz.is_finite()
+                && r.burst_width_hz > 0.0;
+            if !ok {
+                errors.push(FieldError::new(
+                    "synthetic.rfi",
+                    "Interference values must be finite and zero or more, and the burst width greater than zero.",
+                ));
+            }
         }
 
         errors
@@ -186,6 +224,19 @@ pub struct SyntheticSource {
     expected: Vec<f64>,
     relative_sigma: f64,
     rng: Rng,
+    /// Stream for everything beyond the mean (SK, max hold, bursts), so `rng` keeps the old spectra.
+    rng_sk: Rng,
+    /// Blocks per integration M.
+    blocks: u64,
+    thresholds: (f64, f64),
+    index: u64,
+    /// Bursts (start s, center Hz) not yet over, in simulated time, and the start of the next one.
+    bursts: Vec<(f64, f64)>,
+    next_burst_s: f64,
+    carrier_channel: Option<usize>,
+    last_injection: Vec<f32>,
+    last_sk: Vec<f64>,
+    blocks_in_burst: Vec<bool>,
 }
 
 impl SyntheticSource {
@@ -212,7 +263,43 @@ impl SyntheticSource {
             })
             .collect();
 
-        Ok(Self { relative_sigma: format.relative_noise(1), rng: Rng::new(params.seed), params, format, expected })
+        let blocks =
+            ((params.integration_s * params.sample_rate_hz / f64::from(params.channels)).round() as u64).max(2);
+        let channels = params.channels as usize;
+        let carrier_channel = params.rfi.and_then(|r| r.carrier_offset_hz).and_then(|offset| {
+            let k = (offset / format.channel_width_hz()).round() + f64::from(params.channels / 2);
+            (k >= 0.0 && k < f64::from(params.channels)).then_some(k as usize)
+        });
+        let mut rng_sk = Rng::new(params.seed ^ 0xA5A5_5A5A);
+        let next_burst_s = params.rfi.map_or(f64::INFINITY, |r| next_gap(&mut rng_sk, r.bursts_per_minute));
+        Ok(Self {
+            relative_sigma: format.relative_noise(1),
+            rng: Rng::new(params.seed),
+            rng_sk,
+            blocks,
+            thresholds: sk_thresholds(blocks),
+            index: 0,
+            bursts: Vec::new(),
+            next_burst_s,
+            carrier_channel,
+            last_injection: vec![0.0; channels],
+            last_sk: vec![1.0; channels],
+            blocks_in_burst: vec![false; blocks as usize],
+            params,
+            format,
+            expected,
+        })
+    }
+
+    /// Per channel of the last integration, the fraction of blocks covered by a burst (0 = none).
+    /// For tests only; it never enters a recording.
+    pub fn last_injection(&self) -> &[f32] {
+        &self.last_injection
+    }
+
+    /// Spectral kurtosis per channel of the last integration (tests only).
+    pub fn last_sk(&self) -> &[f64] {
+        &self.last_sk
     }
 
     pub fn params(&self) -> &SyntheticParams {
@@ -228,6 +315,11 @@ impl SyntheticSource {
     pub fn sky_temperature_k(&self, frequency_hz: f64) -> f64 {
         sky_temperature(&self.params.components, frequency_hz)
     }
+}
+
+/// Exponential gap to the next burst of a Poisson process (s); infinite at rate 0.
+fn next_gap(rng: &mut Rng, per_minute: f64) -> f64 {
+    if per_minute > 0.0 { -rng.uniform().ln() * 60.0 / per_minute } else { f64::INFINITY }
 }
 
 fn sky_temperature(components: &[HiComponent], frequency_hz: f64) -> f64 {
@@ -252,10 +344,75 @@ impl SpectrumSource for SyntheticSource {
     fn next_spectrum(&mut self) -> Result<Integration, String> {
         let sigma = self.relative_sigma;
         let rng = &mut self.rng;
-        let mean: Vec<f32> = self.expected.iter().map(|model| (model * (1.0 + sigma * rng.normal())) as f32).collect();
-        // Temporary until the synthetic source simulates max hold and kurtosis.
-        let flags = vec![0; mean.len().div_ceil(8)];
-        Ok(Integration { max_hold: mean.clone(), mean, flags })
+        let mut mean: Vec<f32> =
+            self.expected.iter().map(|model| (model * (1.0 + sigma * rng.normal())) as f32).collect();
+        let mut max_hold = vec![0.0f32; mean.len()];
+
+        let (m, rng) = (self.blocks, &mut self.rng_sk);
+        let t0 = self.index as f64 * self.params.integration_s;
+        let t1 = t0 + self.params.integration_s;
+        self.index += 1;
+        if let Some(r) = self.params.rfi {
+            while self.next_burst_s < t1 {
+                self.bursts.push((
+                    self.next_burst_s,
+                    self.format.center_frequency_hz + (rng.uniform() - 0.5) * self.format.sample_rate_hz,
+                ));
+                self.next_burst_s += next_gap(rng, r.bursts_per_minute);
+            }
+            self.bursts.retain(|(start, _)| start + r.burst_duration_s > t0);
+        }
+
+        let block_s = self.params.integration_s / m as f64;
+        let mut flagged = vec![false; mean.len()];
+        for k in 0..mean.len() {
+            let model = self.expected[k];
+            let frequency = self.format.channel_frequency_hz(k as u32);
+            let rfi = self.params.rfi;
+            let hit = rfi.map(|r| {
+                self.bursts
+                    .iter()
+                    .filter(move |(start, center)| *start < t1 && (frequency - center).abs() <= r.burst_width_hz / 2.0)
+            });
+            self.blocks_in_burst.fill(false);
+            let mut covered = 0usize;
+            if let (Some(r), Some(hit)) = (rfi, hit) {
+                for (start, _) in hit {
+                    let first = ((start - t0) / block_s).floor().max(0.0) as usize;
+                    let end = (((start + r.burst_duration_s - t0) / block_s).ceil().max(0.0) as usize).min(m as usize);
+                    for slot in self.blocks_in_burst.iter_mut().take(end).skip(first) {
+                        *slot = true;
+                    }
+                }
+                covered = self.blocks_in_burst.iter().filter(|b| **b).count();
+            }
+            self.last_injection[k] = covered as f32 / m as f32;
+            let sk = match (rfi, covered > 0 || self.carrier_channel == Some(k)) {
+                (Some(r), true) => {
+                    let amplitude = if self.carrier_channel == Some(k) { (r.carrier_k * model).sqrt() } else { 0.0 };
+                    let (mut s1, mut s2, mut peak) = (0.0, 0.0, 0.0f64);
+                    for &in_burst in &self.blocks_in_burst {
+                        let variance = if in_burst { model * (1.0 + r.burst_k) } else { model };
+                        let half = (variance / 2.0).sqrt();
+                        let (re, im) = (amplitude + half * rng.normal(), half * rng.normal());
+                        let power = re * re + im * im;
+                        s1 += power;
+                        s2 += power * power;
+                        peak = peak.max(power);
+                    }
+                    mean[k] = (s1 / m as f64) as f32;
+                    max_hold[k] = peak as f32;
+                    spectral_kurtosis(s1, s2, m)
+                }
+                _ => {
+                    max_hold[k] = (-model * (1.0 - rng.uniform().powf(1.0 / m as f64)).ln()) as f32;
+                    sk_null_sample(m, rng.uniform())
+                }
+            };
+            self.last_sk[k] = sk;
+            flagged[k] = sk < self.thresholds.0 || sk > self.thresholds.1;
+        }
+        Ok(Integration { mean, max_hold, flags: pack_flags(&flagged) })
     }
 }
 
