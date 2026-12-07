@@ -50,7 +50,7 @@ pub struct DishInput {
 impl Default for DishInput {
     fn default() -> Self {
         Self {
-            diameter_m: 3.0,
+            diameter_m: 4.0,
             f_over_d: 0.40,
             rib_count: 24.0,
             hub_radius_m: 0.15,
@@ -240,10 +240,21 @@ mod tests {
         errors.iter().map(|e| e.field.as_str()).collect()
     }
 
+    /// The reference design the fixed values below were computed for: the default input with D = 3 m.
+    fn reference() -> DishInput {
+        DishInput { diameter_m: 3.0, ..DishInput::default() }
+    }
+
+    #[test]
+    fn default_dish_is_four_metres() {
+        assert_eq!(DishInput::default().diameter_m, 4.0);
+        assert!(compute(&DishInput::default()).is_ok());
+    }
+
     /// Reference design: D = 3 m, f/D = 0.40, N = 24, 1420.405 MHz.
     #[test]
     fn reference_values_match_design() {
-        let out = compute(&DishInput::default()).expect("default input is valid");
+        let out = compute(&reference()).expect("reference input is valid");
         close(out.wavelength_mm, 211.061, 0.001);
         close(out.focal_length_m, 1.2, 1e-12);
         close(out.depth_mm, 468.750, 1e-6);
@@ -270,7 +281,7 @@ mod tests {
 
     #[test]
     fn rib_table_starts_at_hub_and_ends_at_rim() {
-        let out = compute(&DishInput::default()).unwrap();
+        let out = compute(&reference()).unwrap();
         assert_eq!(out.rib_table.len(), 28);
 
         let first = &out.rib_table[0];
@@ -289,7 +300,7 @@ mod tests {
 
     #[test]
     fn last_row_is_exactly_at_rim() {
-        let input = DishInput { table_step_mm: 70.0, ..DishInput::default() };
+        let input = DishInput { table_step_mm: 70.0, ..reference() };
         let out = compute(&input).unwrap();
         assert_eq!(out.rib_table.len(), 21);
         close(out.rib_table.last().unwrap().r_mm, 1500.0, 1e-9);
@@ -300,7 +311,7 @@ mod tests {
 
     #[test]
     fn hub_radius_zero_starts_at_vertex() {
-        let input = DishInput { hub_radius_m: 0.0, ..DishInput::default() };
+        let input = DishInput { hub_radius_m: 0.0, ..reference() };
         let out = compute(&input).unwrap();
         close(out.rib_table[0].r_mm, 0.0, 1e-12);
         close(out.rib_table[0].z_mm, 0.0, 1e-12);
@@ -310,20 +321,20 @@ mod tests {
     #[test]
     fn invalid_fields_are_reported() {
         let cases: Vec<(DishInput, &str)> = vec![
-            (DishInput { diameter_m: 0.0, ..DishInput::default() }, "diameterM"),
-            (DishInput { diameter_m: -3.0, ..DishInput::default() }, "diameterM"),
-            (DishInput { f_over_d: 0.19, ..DishInput::default() }, "fOverD"),
-            (DishInput { f_over_d: 1.01, ..DishInput::default() }, "fOverD"),
-            (DishInput { rib_count: 2.0, ..DishInput::default() }, "ribCount"),
-            (DishInput { rib_count: 12.5, ..DishInput::default() }, "ribCount"),
-            (DishInput { hub_radius_m: -0.1, ..DishInput::default() }, "hubRadiusM"),
-            (DishInput { hub_radius_m: 1.5, ..DishInput::default() }, "hubRadiusM"),
-            (DishInput { hub_radius_m: 2.0, ..DishInput::default() }, "hubRadiusM"),
-            (DishInput { table_step_mm: 0.0, ..DishInput::default() }, "tableStepMm"),
-            (DishInput { frequency_mhz: 0.0, ..DishInput::default() }, "frequencyMhz"),
-            (DishInput { surface_rms_mm: -1.0, ..DishInput::default() }, "surfaceRmsMm"),
-            (DishInput { aperture_efficiency: 0.0, ..DishInput::default() }, "apertureEfficiency"),
-            (DishInput { aperture_efficiency: 1.2, ..DishInput::default() }, "apertureEfficiency"),
+            (DishInput { diameter_m: 0.0, ..reference() }, "diameterM"),
+            (DishInput { diameter_m: -3.0, ..reference() }, "diameterM"),
+            (DishInput { f_over_d: 0.19, ..reference() }, "fOverD"),
+            (DishInput { f_over_d: 1.01, ..reference() }, "fOverD"),
+            (DishInput { rib_count: 2.0, ..reference() }, "ribCount"),
+            (DishInput { rib_count: 12.5, ..reference() }, "ribCount"),
+            (DishInput { hub_radius_m: -0.1, ..reference() }, "hubRadiusM"),
+            (DishInput { hub_radius_m: 1.5, ..reference() }, "hubRadiusM"),
+            (DishInput { hub_radius_m: 2.0, ..reference() }, "hubRadiusM"),
+            (DishInput { table_step_mm: 0.0, ..reference() }, "tableStepMm"),
+            (DishInput { frequency_mhz: 0.0, ..reference() }, "frequencyMhz"),
+            (DishInput { surface_rms_mm: -1.0, ..reference() }, "surfaceRmsMm"),
+            (DishInput { aperture_efficiency: 0.0, ..reference() }, "apertureEfficiency"),
+            (DishInput { aperture_efficiency: 1.2, ..reference() }, "apertureEfficiency"),
         ];
         for (input, field) in cases {
             let errors = compute(&input).expect_err("invalid input must be rejected");
@@ -335,21 +346,21 @@ mod tests {
     #[test]
     fn boundary_values_are_accepted() {
         for input in [
-            DishInput { f_over_d: 0.20, ..DishInput::default() },
-            DishInput { f_over_d: 1.00, ..DishInput::default() },
-            DishInput { rib_count: 3.0, ..DishInput::default() },
-            DishInput { surface_rms_mm: 0.0, ..DishInput::default() },
-            DishInput { aperture_efficiency: 1.0, ..DishInput::default() },
+            DishInput { f_over_d: 0.20, ..reference() },
+            DishInput { f_over_d: 1.00, ..reference() },
+            DishInput { rib_count: 3.0, ..reference() },
+            DishInput { surface_rms_mm: 0.0, ..reference() },
+            DishInput { aperture_efficiency: 1.0, ..reference() },
         ] {
             assert!(compute(&input).is_ok(), "input: {input:?}");
         }
-        let perfect = compute(&DishInput { surface_rms_mm: 0.0, ..DishInput::default() }).unwrap();
+        let perfect = compute(&DishInput { surface_rms_mm: 0.0, ..reference() }).unwrap();
         close(perfect.ruze_efficiency, 1.0, 1e-15);
     }
 
     #[test]
     fn all_errors_are_collected_at_once() {
-        let input = DishInput { diameter_m: -1.0, f_over_d: 5.0, rib_count: 1.0, ..DishInput::default() };
+        let input = DishInput { diameter_m: -1.0, f_over_d: 5.0, rib_count: 1.0, ..reference() };
         let errors = compute(&input).unwrap_err();
         let found = fields(&errors);
         assert!(found.contains(&"diameterM"));
@@ -360,30 +371,30 @@ mod tests {
     #[test]
     fn non_finite_input_is_rejected() {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            let errors = compute(&DishInput { diameter_m: bad, ..DishInput::default() }).unwrap_err();
+            let errors = compute(&DishInput { diameter_m: bad, ..reference() }).unwrap_err();
             assert!(fields(&errors).contains(&"diameterM"));
-            let errors = compute(&DishInput { table_step_mm: bad, ..DishInput::default() }).unwrap_err();
+            let errors = compute(&DishInput { table_step_mm: bad, ..reference() }).unwrap_err();
             assert!(fields(&errors).contains(&"tableStepMm"));
-            let errors = compute(&DishInput { rib_count: bad, ..DishInput::default() }).unwrap_err();
+            let errors = compute(&DishInput { rib_count: bad, ..reference() }).unwrap_err();
             assert!(fields(&errors).contains(&"ribCount"));
         }
     }
 
     #[test]
     fn tiny_step_is_rejected() {
-        let input = DishInput { table_step_mm: 0.001, ..DishInput::default() };
+        let input = DishInput { table_step_mm: 0.001, ..reference() };
         let errors = compute(&input).unwrap_err();
         assert_eq!(fields(&errors), vec!["tableStepMm"]);
 
         // 1350 mm / 0.7 mm ≈ 1929 rows, within the limit.
-        let ok = compute(&DishInput { table_step_mm: 0.7, ..DishInput::default() }).unwrap();
+        let ok = compute(&DishInput { table_step_mm: 0.7, ..reference() }).unwrap();
         assert!(ok.rib_table.len() <= MAX_TABLE_ROWS);
     }
 
     /// Key names relied on by the TypeScript types in `src/lib/api.ts`.
     #[test]
     fn json_keys_match_the_typescript_types() {
-        let input = serde_json::to_value(DishInput::default()).unwrap();
+        let input = serde_json::to_value(reference()).unwrap();
         for key in [
             "diameterM",
             "fOverD",
@@ -397,7 +408,7 @@ mod tests {
             assert!(input.get(key).is_some(), "input has no {key} key");
         }
 
-        let output = serde_json::to_value(compute(&DishInput::default()).unwrap()).unwrap();
+        let output = serde_json::to_value(compute(&reference()).unwrap()).unwrap();
         for key in [
             "wavelengthMm",
             "focalLengthM",
@@ -424,12 +435,12 @@ mod tests {
 
         // Round trip of the input as sent by the UI.
         let parsed: DishInput = serde_json::from_value(input).unwrap();
-        assert_eq!(parsed, DishInput::default());
+        assert_eq!(parsed, reference());
     }
 
     #[test]
     fn csv_uses_comma_and_decimal_point() {
-        let out = compute(&DishInput::default()).unwrap();
+        let out = compute(&reference()).unwrap();
         let csv = rib_table_csv(&out.rib_table);
         let lines: Vec<&str> = csv.lines().collect();
         assert_eq!(lines.len(), 1 + 28);

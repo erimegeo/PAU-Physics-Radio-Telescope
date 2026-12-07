@@ -78,7 +78,7 @@ const SPEED_OPTIONS = [
 ];
 
 const HARDWARE_FIELDS: { key: FormKey; label: string; placeholder: string }[] = [
-  { key: "dish", label: "Dish", placeholder: "3 m, f/D 0.40" },
+  { key: "dish", label: "Dish", placeholder: "4 m, f/D 0.40" },
   { key: "feed", label: "Feed", placeholder: "cantenna, 150 mm" },
   { key: "lna", label: "LNA", placeholder: "SAWbird+ H1" },
   { key: "sdr", label: "SDR", placeholder: "RTL-SDR Blog V4" },

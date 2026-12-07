@@ -12,7 +12,7 @@
 
 </div>
 
-The project aims to measure the rotation curve of the inner Milky Way with a 3 m dish by observing
+The project aims to measure the rotation curve of the inner Milky Way with a 4 m dish by observing
 the 21 cm hyperfine line of neutral hydrogen (HI) at a set of Galactic longitudes and applying the
 tangent-point method. This repository holds the software: a dish design tool, a recording pipeline
 that stores averaged spectra on disk, and an optional shared archive for a team. It was started by
@@ -94,23 +94,23 @@ built yet.
 
 | Component | Reference design |
 |---|---|
-| Reflector | 3 m prime-focus paraboloid, f/D = 0.40, 24 ribs, galvanized wire-mesh surface |
+| Reflector | 4 m prime-focus paraboloid, f/D = 0.40, 24 ribs, galvanized wire-mesh surface |
 | Feed | Circular-waveguide ("cantenna") feed, 150 mm diameter |
 | Front end | Low-noise amplifier with SAW band-pass filter (Nooelec SAWbird+ H1) |
 | Receiver | RTL-SDR Blog V4, 2.4 MS/s complex sampling |
-| Mount | Elevation only; drift scans across the meridian |
+| Mount | Motorized azimuth and elevation with tracking; drift scans across the meridian also possible |
 
 Quantities computed by the dish tool for this design:
 
 | Quantity | Value | Expression |
 |---|---:|---|
-| Focal length | 1.200 m | *f* = (f/D)·D |
-| Depth | 468.8 mm | *z*(R) = R²/(4f) |
+| Focal length | 1.600 m | *f* = (f/D)·D |
+| Depth | 625.0 mm | *z*(R) = R²/(4f) |
 | Rim angle | 64.0° | ψ₀ = 2 atan(D/(4f)) |
-| Surface area | 7.72 m² | paraboloid |
-| Half-power beamwidth | 4.9° | θ ≈ 70 λ/D |
+| Surface area | 13.72 m² | paraboloid |
+| Half-power beamwidth | 3.7° | θ ≈ 70 λ/D |
 | Surface efficiency (ε = 8 mm rms) | 0.80 | exp(−(4πε/λ)²) (Ruze 1966) |
-| Gain (aperture efficiency 0.55) | 30.4 dBi | η (πD/λ)² |
+| Gain (aperture efficiency 0.55) | 32.9 dBi | η (πD/λ)² |
 
 <p align="center">
   <img src="docs/images/dish-geometry.jpg" alt="Dish geometry tool showing the inputs, the scaled cross-section and computed results" width="900">
@@ -139,7 +139,7 @@ from noise-source calibration.
 
 ```mermaid
 flowchart LR
-    S["Spectrum source<br/>(synthetic; SDR planned)"] --> A["Averaging<br/>rt-core"]
+    S["Spectrum source<br/>(synthetic or RTL-SDR)"] --> A["Averaging<br/>rt-core"]
     A --> R["Recording session<br/>rt-observe"]
     R --> D[("Local store<br/>meta.json + spectra.f32le")]
     D --> UI["Interface<br/>plot, metadata"]
@@ -171,7 +171,7 @@ available and never substitutes for a measurement.
 | Shared archive with access-code sign-in, invalidation instead of deletion | Implemented (optional) |
 | Automatic updates from GitHub Releases | Implemented (optional) |
 | Data processing view (2D waterfall, 3D surface) | Planned |
-| SDR input (Airspy Mini) | Planned |
+| RTL-SDR input (through `rtl_sdr`) | Implemented; not yet used on the sky |
 | Calibration with a noise source (Y-factor) | Planned |
 | Velocity axis and LSR correction | Planned |
 | Tangent-velocity extraction and rotation curve | Planned |
@@ -289,7 +289,45 @@ unless both update values below are set (by the workflow for CI builds, in `.env
    `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and the variable `TAURI_UPDATER_PUBKEY` (the public
    key). The variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are optional and enable the
    shared archive in released builds. CI sets `VITE_UPDATE_REPO` from the repository itself.
-3. For builds on your own computer, add the same two update values to your local `.env`:
+3. Optional: a macOS app that opens without a Gatekeeper warning needs a paid Apple Developer
+   Program membership and a "Developer ID Application" certificate. Only the Account Holder can
+   create one. If Xcode refuses (it may list the Account Holder's role as Admin), create a
+   certificate signing request in Keychain Access (Certificate Assistant, Request a Certificate
+   From a Certificate Authority, saved to disk), upload it under Certificates on
+   developer.apple.com, and open the downloaded `.cer` so that it joins its private key in the login
+   keychain. Export the certificate with its private key from Keychain Access as a `.p12` with an
+   export password, and create an app-specific password for your Apple Account at
+   account.apple.com. Then set the four secrets (`gh` asks for each value) and two variables:
+
+   ```bash
+   base64 -i certificate.p12 | gh secret set APPLE_CERTIFICATE
+   ```
+
+   ```bash
+   gh secret set APPLE_CERTIFICATE_PASSWORD
+   ```
+
+   ```bash
+   gh secret set APPLE_ID
+   ```
+
+   ```bash
+   gh secret set APPLE_PASSWORD
+   ```
+
+   ```bash
+   gh variable set APPLE_SIGNING_IDENTITY --body "Developer ID Application: Name (TEAMID)"
+   ```
+
+   ```bash
+   gh variable set APPLE_TEAM_ID --body TEAMID
+   ```
+
+   `APPLE_CERTIFICATE_PASSWORD` is the export password of the `.p12`, `APPLE_ID` the Apple Account
+   email and `APPLE_PASSWORD` the app-specific password. With all six values the workflow signs
+   the macOS app with the certificate and has Apple notarize it; with none it builds an ad-hoc
+   signed app and shows a warning; with only some of them the run stops.
+4. For builds on your own computer, add the same two update values to your local `.env`:
 
    ```bash
    VITE_UPDATE_REPO=owner/repository
@@ -347,8 +385,8 @@ unless both update values below are set (by the workflow for CI builds, in `.env
 The workflow first checks the configuration, the tag against the version and the changelog
 section, and runs the Rust and interface tests. It then builds and signs the four platforms into
 a draft release and publishes it only when `latest.json` lists every platform, so users never see
-a partial release. A missing variable or secret fails the run at the start with a message naming
-it. In a fork, enable workflows once in the repository's Actions tab, or no tag will trigger them.
+a partial release. A missing update variable or secret, or an incomplete set of Apple values, fails
+the run at the start with a message naming it. In a fork, enable workflows once in the repository's Actions tab, or no tag will trigger them.
 If a release run fails, use "Re-run failed jobs", not "Re-run all jobs": the latter creates a
 second draft release.
 
@@ -361,18 +399,19 @@ update cannot be installed while an observation is recording.
 
 ### First installation and forks
 
-The installers are not notarized (macOS) or code-signed (Windows); without an Apple certificate the
-macOS app carries an ad-hoc signature (`"signingIdentity": "-"` in `src-tauri/tauri.conf.json`). On
-first installation macOS Gatekeeper and Windows SmartScreen warn about an unidentified publisher.
-On current macOS, open the app once, close the warning, then choose "Open Anyway" under System
-Settings, Privacy & Security and confirm; the route through the Finder context menu (right-click,
-Open) works only on older macOS versions. On Windows choose "More info" and then "Run anyway".
-These first-installation steps are to be confirmed with the first release. The update signature
-described above is separate and protects every later update. On Linux, only the AppImage is known
-to update itself; check the first release's `latest.json` for deb support.
+From 0.2.1 the macOS app is signed with a Developer ID certificate and notarized by Apple, so it
+opens without a warning. Version 0.2.0 was only ad-hoc signed: macOS shows "“PAU Radio Telescope”
+Not Opened" and says Apple could not verify it is free of malware. Choose "Done", then "Open Anyway"
+under System Settings, Privacy & Security, and confirm. The Windows installers are not code-signed,
+so SmartScreen may warn about an unknown publisher; choose "More info" and then "Run anyway" (to be
+confirmed on a Windows computer). The update signature described above is separate and protects
+every later update on every platform. On Linux, `latest.json` lists the AppImage, deb and rpm
+packages; self-updating has not been tested there.
 
 A fork builds with its own key pair and repository, so the CI builds of a fork update from the
-fork's releases only, and the original project's releases never reach them. A local build updates
+fork's releases only, and the original project's releases never reach them. Without its own Apple
+values a fork's macOS app is ad-hoc signed (`"signingIdentity": "-"` in
+`src-tauri/tauri.conf.json`) and its users see the 0.2.0 warning above. A local build updates
 from whatever repository its `.env` names.
 
 ## Tests

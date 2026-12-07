@@ -87,7 +87,7 @@ export function App() {
         <aside className="sidebar">
           <div className="brand">
             <span className="brand-name">PAU Radio Telescope</span>
-            <span className="brand-sub">HI 21 cm · 3 m dish</span>
+            <span className="brand-sub">HI 21 cm · 4 m dish</span>
           </div>
 
           <nav aria-label="Tools">
