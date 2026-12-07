@@ -113,8 +113,9 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
               than 10 % of its channels flagged; consecutive spectra count as one burst.
             </p>
             <p>
-              Steady lines: channels flagged in at least half of the last minute's spectra, or standing above the expected
-              radiometer noise in its mean. They are drawn as dashed lines on the waterfall.
+              Steady lines: channels flagged in at least half of the last minute's spectra, or a narrow peak in its mean, a few
+              channels wide unlike the HI line, standing above the expected radiometer noise. They are drawn as dashed lines on
+              the waterfall.
             </p>
           </HelpTip>
         </div>
