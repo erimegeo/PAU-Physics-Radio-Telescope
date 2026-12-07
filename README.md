@@ -406,6 +406,7 @@ Each observation is a folder in the operating system's app data directory under 
 ```
 <uuid>/meta.json        metadata: time, site, pointing, hardware, spectral format, source
 <uuid>/spectra.f32le    float32 little-endian, row-major [spectrum][channel], no header
+<uuid>/flags.u8         SK flag mask, ceil(channels/8) bytes per spectrum: channel k in byte k/8, bit k mod 8, LSB first; local only, never uploaded
 <uuid>/sync.json        server record after upload or download: server, uploader, invalidation
 <uuid>.partial/         recording in progress or interrupted (recovered at the next start)
 <uuid>.import/          download in progress (removed at the next start if interrupted)
