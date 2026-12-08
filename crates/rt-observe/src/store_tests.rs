@@ -195,10 +195,13 @@ fn ids_must_be_uuids() {
         assert!(matches!(store.delete(id), Err(StoreError::InvalidId)), "delete {id:?}");
         assert!(matches!(store.mark_uploaded(id, &sync), Err(StoreError::InvalidId)), "mark {id:?}");
         assert!(matches!(store.clear_uploaded(id), Err(StoreError::InvalidId)), "clear {id:?}");
+        assert!(matches!(store.write_processing(id, b"{}"), Err(StoreError::InvalidId)), "write {id:?}");
+        assert!(matches!(store.read_processing(id), Err(StoreError::InvalidId)), "read {id:?}");
     }
 
     assert_eq!(fs::read_to_string(outside.join("keep.txt")).unwrap(), "do not touch");
     assert!(!outside.join(SYNC_FILE).exists());
+    assert!(!outside.join(PROCESSING_FILE).exists());
     assert!(matches!(store.get("3f2b8c1e-7a4d-4e0b-9c55-0a1b2c3d4e5f"), Err(StoreError::NotFound)));
 }
 
@@ -631,4 +634,29 @@ fn finish_truncates_flags_left_by_a_failed_spectrum_write() {
     fs::OpenOptions::new().append(true).open(partial).unwrap().write_all(&[4]).unwrap();
     let meta = writer.finish().unwrap();
     assert_eq!(store.read_flags(&meta.id).unwrap(), Some(vec![1]));
+}
+
+#[test]
+fn processing_file_is_replaced_atomically_and_changes_nothing_else() {
+    let (_dir, store) = store();
+    let meta = finished(&store);
+    assert_eq!(store.read_processing(&meta.id).unwrap(), None);
+    store.write_processing(&meta.id, b"{\"run\":1}").unwrap();
+    store.write_processing(&meta.id, b"{\"run\":2}").unwrap();
+    assert_eq!(store.read_processing(&meta.id).unwrap().unwrap(), b"{\"run\":2}");
+
+    let mut files: Vec<String> = fs::read_dir(store.root().join(&meta.id))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    files.sort();
+    assert_eq!(files, [FLAGS_FILE, META_FILE, PROCESSING_FILE, SPECTRA_FILE]);
+    let local = store.get(&meta.id).unwrap();
+    assert_eq!((local.meta, local.size_bytes), (meta.clone(), 3 * 8 * 4));
+    assert_eq!(store.list().unwrap().observations.len(), 1);
+    store.read_spectra(&meta.id).unwrap();
+
+    let missing = "3f2b8c1e-7a4d-4e0b-9c55-0a1b2c3d4e5f";
+    assert!(matches!(store.read_processing(missing), Err(StoreError::NotFound)));
+    assert!(matches!(store.write_processing(missing, b"{}"), Err(StoreError::NotFound)));
 }

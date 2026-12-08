@@ -62,5 +62,17 @@
     "notes": "edited in the cloud"
   },
   "packs_list": {},
-  "packs_remove": { "name": "hi4pi-sky" }
+  "packs_remove": { "name": "hi4pi-sky" },
+  "process_observation": {
+    "request": {
+      "id": "00000000-0000-4000-8000-000000000000",
+      "onRanges": [[0, 600]],
+      "target": null,
+      "reference": { "kind": "sky", "id": "11111111-1111-4111-8111-111111111111", "ranges": [[0, 600]] },
+      "calibration": { "kind": "fit" },
+      "pack": "hi4pi-sky",
+      "params": { "maskK": 5.0, "maskWindow": 61, "baselineDegree": 1, "lineWindowKms": null, "eta": 0.7, "r0Kpc": 8.5, "v0Kms": 220.0 }
+    }
+  },
+  "processing_get": { "id": "00000000-0000-4000-8000-000000000000" }
 }

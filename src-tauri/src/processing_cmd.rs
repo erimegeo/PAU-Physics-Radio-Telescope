@@ -1,0 +1,487 @@
+//! Processing commands: `process_observation` runs `rt_core::processing::process` on recordings from
+//! the local store and keeps the run in the observation's `processing.json`; `processing_get` reads it.
+//!
+//! This module adds what the pure pipeline takes as input:
+//!
+//! | Quantity | Rule | Source |
+//! |---|---|---|
+//! | Time of spectrum i | t_i = start + (i + ½)·t_int | `observation::spectrum_time_unix_s`, as the synthetic source |
+//! | Beam direction | fixed: (az, el) at t_i to J2000; tracking: the target | `rt_core::astro` |
+//! | Δv_LSR,i | `astro::lsr_correction_kms` toward the beam at t_i | `rt_core::astro` |
+//! | Target selection | separation from the target < HPBW/2, HPBW = 70·λ/D | spec, step 1 of processing |
+//! | Sky model | η × mean of `sky::beam_profile` over the spectra, recomputed after a 0.1° move | as the synthetic source |
+//! | Mean l | circular mean of l_i over the ON spectra | |
+
+use std::ops::Range;
+
+use rt_core::astro::{self, Equatorial, Galactic, Horizontal};
+use rt_core::constants::HI_REST_HZ;
+use rt_core::observation::{MountMode, ObservationMeta, TargetFrame, spectrum_time_unix_s};
+use rt_core::pack::HiCube;
+use rt_core::processing::{self, Calibration, Params, ProcessError, Processed, Profile, Recording, Reference};
+use rt_core::sky::{beam_fwhm_deg, beam_profile};
+use rt_core::synthetic::PROFILE_STEP_DEG;
+use rt_observe::{Store, StoreError};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, Runtime, State};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+use crate::observe::{CommandError, ObserveState};
+use crate::packs::PacksState;
+
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Schema version of `processing.json`.
+pub const SCHEMA_VERSION: u32 = 1;
+
+pub const COARSE_PACK_WARNING: &str = "The data pack is coarser than the beam; the model uses the pack's resolution.";
+const FIT_NEEDS_PACK: &str = "Fitting to the reference model needs an installed data pack.";
+
+/// Spectrum indices [start, end).
+pub type SpectrumRange = [u64; 2];
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Direction {
+    pub l_deg: f64,
+    pub b_deg: f64,
+}
+
+/// Spectra of a stored recording.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Selection {
+    pub id: String,
+    pub ranges: Vec<SpectrumRange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ReferenceRequest {
+    /// A separate sky recording.
+    Sky { id: String, ranges: Vec<SpectrumRange> },
+    /// A recording on a load; `t_sys_load_k` is the system temperature on it.
+    Load { id: String, ranges: Vec<SpectrumRange>, t_sys_load_k: Option<f64> },
+    /// Other spectra of the ON recording.
+    Same { ranges: Vec<SpectrumRange> },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum CalibrationRequest {
+    Manual {
+        t_sys_k: f64,
+    },
+    YFactor {
+        hot: Selection,
+        cold: Selection,
+        t_hot_k: f64,
+        t_cold_k: f64,
+    },
+    /// Fit to the sky model; needs a data pack.
+    Fit,
+}
+
+/// `rt_core::processing::Params` without the values taken from the recording.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessParams {
+    pub mask_k: f64,
+    pub mask_window: u32,
+    pub baseline_degree: u8,
+    pub line_window_kms: Option<[f64; 2]>,
+    pub eta: f64,
+    pub r0_kpc: f64,
+    pub v0_kms: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessRequest {
+    /// The ON observation.
+    pub id: String,
+    pub on_ranges: Vec<SpectrumRange>,
+    /// Keeps the ON spectra whose beam lies within HPBW/2 of it; fixed (drift) recordings only.
+    pub target: Option<Direction>,
+    pub reference: ReferenceRequest,
+    pub calibration: CalibrationRequest,
+    /// Installed `hi-cube` pack for the sky model; `None` for no model.
+    pub pack: Option<String>,
+    pub params: ProcessParams,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkyInfo {
+    pub name: String,
+    pub version: u32,
+    pub sha256: String,
+    /// Resolution of the model profiles: the beam, or the pack's own when it is coarser.
+    pub effective_fwhm_deg: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessResponse {
+    pub result: Processed,
+    /// The ON ranges used, after the target selection.
+    pub on_ranges: Vec<SpectrumRange>,
+    /// Mean direction of the ON spectra; its l is the one used for the tangent point.
+    pub direction: Direction,
+    /// Mean direction of the reference spectra; `None` for a load.
+    pub reference_direction: Option<Direction>,
+    pub beam_fwhm_deg: f64,
+    pub sky: Option<SkyInfo>,
+    /// Expected ON profile η·T_B from the pack.
+    pub model_k: Option<Profile>,
+    /// Expected line η·T_B in the reference direction; `None` for a load or without a pack.
+    pub reference_line_k: Option<Profile>,
+    pub warnings: Vec<String>,
+}
+
+/// Contents of `processing.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessingFile {
+    pub schema_version: u32,
+    pub app_version: String,
+    /// ISO 8601 UTC.
+    pub processed_at: String,
+    pub request: ProcessRequest,
+    pub response: ProcessResponse,
+}
+
+fn fail<T>(message: impl Into<String>) -> Result<T, CommandError> {
+    Err(CommandError::Message(message.into()))
+}
+
+fn failed(error: ProcessError) -> CommandError {
+    CommandError::Message(error.0)
+}
+
+fn ranges(pairs: &[SpectrumRange]) -> Vec<Range<usize>> {
+    pairs.iter().map(|[start, end]| *start as usize..*end as usize).collect()
+}
+
+fn pairs(ranges: &[Range<usize>]) -> Vec<SpectrumRange> {
+    ranges.iter().map(|r| [r.start as u64, r.end as u64]).collect()
+}
+
+/// A stored recording with the beam direction and Δv_LSR of every spectrum.
+struct Loaded {
+    meta: ObservationMeta,
+    spectra: Vec<f32>,
+    flags: Option<Vec<u8>>,
+    rest_hz: f64,
+    equatorial: Vec<Equatorial>,
+    galactic: Vec<Galactic>,
+    lsr_kms: Vec<f64>,
+}
+
+impl Loaded {
+    fn read(store: &Store, id: &str, what: &str) -> Result<Self, CommandError> {
+        let unreadable = |e: StoreError| CommandError::Message(format!("The {what} recording cannot be read: {e}"));
+        let meta = store.get(id).map_err(unreadable)?.meta;
+        let bytes = store.read_spectra(id).map_err(unreadable)?;
+        let flags = store.read_flags(id).map_err(unreadable)?;
+        let spectra = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+        let Ok(start) = OffsetDateTime::parse(&meta.started_at, &Rfc3339) else {
+            return fail(format!("The {what} recording has an unreadable start time."));
+        };
+        let start_unix_s = start.unix_timestamp_nanos() as f64 / 1e9;
+        let p = &meta.pointing;
+        let target = match (p.mode, p.target) {
+            (MountMode::Fixed, _) => None,
+            (MountMode::Tracking, Some(t)) => Some(match t.frame {
+                TargetFrame::Equatorial => Equatorial { ra_deg: t.lon_deg, dec_deg: t.lat_deg },
+                TargetFrame::Galactic => astro::galactic_to_equatorial(Galactic { l_deg: t.lon_deg, b_deg: t.lat_deg }),
+            }),
+            (MountMode::Tracking, None) => return fail(format!("The {what} recording tracks no target.")),
+        };
+        let horizontal = Horizontal { az_deg: p.azimuth_deg, el_deg: p.elevation_deg };
+        let (mut equatorial, mut galactic, mut lsr_kms) = (Vec::new(), Vec::new(), Vec::new());
+        for i in 0..meta.spectrum_count {
+            let jd = astro::julian_date(spectrum_time_unix_s(start_unix_s, i, meta.format.integration_s));
+            let e = target.unwrap_or_else(|| astro::to_equatorial(horizontal, &meta.site, jd));
+            equatorial.push(e);
+            galactic.push(astro::to_galactic(e));
+            lsr_kms.push(astro::lsr_correction_kms(e, &meta.site, jd));
+        }
+        let rest_hz = meta.rest_frequency_hz.unwrap_or(HI_REST_HZ);
+        Ok(Self { meta, spectra, flags, rest_hz, equatorial, galactic, lsr_kms })
+    }
+
+    fn recording(&self) -> Recording<'_> {
+        Recording {
+            spectra: &self.spectra,
+            channels: self.meta.format.channels as usize,
+            center_hz: self.meta.format.center_frequency_hz,
+            sample_rate_hz: self.meta.format.sample_rate_hz,
+            rest_hz: self.rest_hz,
+            flags: self.flags.as_deref(),
+            lsr_kms: &self.lsr_kms,
+        }
+    }
+
+    fn beam_fwhm_deg(&self) -> f64 {
+        beam_fwhm_deg(self.meta.hardware.dish_diameter_m, self.rest_hz)
+    }
+
+    /// Checks `pairs` against this recording.
+    fn ranges(&self, pairs: &[SpectrumRange], what: &str) -> Result<Vec<Range<usize>>, CommandError> {
+        let ranges = ranges(pairs);
+        processing::check_ranges(&ranges, self.lsr_kms.len(), what).map_err(failed)?;
+        Ok(ranges)
+    }
+
+    /// Circular mean of l and mean b over the spectra in `ranges`.
+    fn mean_direction(&self, ranges: &[Range<usize>]) -> Direction {
+        let (mut sin, mut cos, mut b, mut n) = (0.0, 0.0, 0.0, 0.0);
+        for g in ranges.iter().flat_map(|r| &self.galactic[r.clone()]) {
+            sin += g.l_deg.to_radians().sin();
+            cos += g.l_deg.to_radians().cos();
+            b += g.b_deg;
+            n += 1.0;
+        }
+        // rem_euclid of a tiny negative angle rounds to 360.
+        Direction { l_deg: sin.atan2(cos).to_degrees().rem_euclid(360.0) % 360.0, b_deg: b / n }
+    }
+
+    /// η × the mean beam profile of the pack over the spectra in the checked, non-empty `ranges`
+    /// (index order), each computed profile weighted by the spectra that used it. A profile is
+    /// recomputed once the beam has moved more than `PROFILE_STEP_DEG` from where it was last
+    /// computed, as in the synthetic source. Returns the profile and its resolution.
+    fn expected_profile(&self, cube: &HiCube, ranges: &[Range<usize>], eta: f64) -> (Profile, f64) {
+        let mut index: Vec<usize> = ranges.iter().flat_map(Clone::clone).collect();
+        index.sort_unstable();
+        let profile_at = |i: usize| {
+            let g = self.galactic[i];
+            (self.equatorial[i], beam_profile(cube, g.l_deg, g.b_deg, self.beam_fwhm_deg()))
+        };
+        let (mut at, mut sky) = profile_at(index[0]);
+        let mut sum = vec![0.0; sky.profile.values.len()];
+        for &i in &index {
+            if astro::separation_deg(at, self.equatorial[i]) > PROFILE_STEP_DEG {
+                (at, sky) = profile_at(i);
+            }
+            sum.iter_mut().zip(&sky.profile.values).for_each(|(s, v)| *s += v);
+        }
+        let values = sum.iter().map(|s| eta * s / index.len() as f64).collect();
+        (Profile { values, ..sky.profile }, sky.effective_fwhm_deg)
+    }
+
+    /// The parts of `ranges` whose beam centre lies within HPBW/2 of `target`, each range split
+    /// into its runs of consecutive spectra.
+    fn near(&self, ranges: &[Range<usize>], target: Direction) -> Result<Vec<Range<usize>>, CommandError> {
+        if self.meta.pointing.mode != MountMode::Fixed {
+            return fail("A target selection applies to fixed (drift) recordings only.");
+        }
+        if !(target.l_deg.is_finite() && target.b_deg.is_finite() && target.b_deg.abs() <= 90.0) {
+            return fail("The target needs a finite l and a b between −90° and 90°.");
+        }
+        let at = astro::galactic_to_equatorial(Galactic { l_deg: target.l_deg, b_deg: target.b_deg });
+        let radius = self.beam_fwhm_deg() / 2.0;
+        let mut kept = Vec::new();
+        for range in ranges {
+            let inside: Vec<usize> =
+                range.clone().filter(|&i| astro::separation_deg(self.equatorial[i], at) < radius).collect();
+            kept.extend(inside.chunk_by(|a, b| b - a == 1).map(|run| run[0]..run[run.len() - 1] + 1));
+        }
+        if kept.is_empty() {
+            return fail(format!(
+                "No selected ON spectrum points within {radius:.2}° (half the beam width) of the target l = {:.2}°, b = {:.2}°.",
+                target.l_deg, target.b_deg
+            ));
+        }
+        Ok(kept)
+    }
+}
+
+/// Every recording must integrate as long per spectrum as the ON recording (the channels and
+/// frequencies are checked by `rt_core::processing`).
+fn check_integration(on: &Loaded, other: &Loaded, what: &str) -> Result<(), CommandError> {
+    let (t, t_on) = (other.meta.format.integration_s, on.meta.format.integration_s);
+    if (t - t_on).abs() > 1e-9 * t_on.abs() {
+        return fail(format!(
+            "The {what} recording integrates {t} s per spectrum and the ON recording {t_on} s; record both with the same integration time."
+        ));
+    }
+    Ok(())
+}
+
+/// Loads the recordings, builds the inputs of `rt_core::processing::process` and runs it.
+pub fn process(store: &Store, packs: &PacksState, request: &ProcessRequest) -> Result<ProcessResponse, CommandError> {
+    let p = &request.params;
+    if request.calibration == CalibrationRequest::Fit && request.pack.is_none() {
+        return fail(FIT_NEEDS_PACK);
+    }
+    let on = Loaded::read(store, &request.id, "ON")?;
+    let mut on_ranges = on.ranges(&request.on_ranges, "ON")?;
+    if let Some(target) = request.target {
+        on_ranges = on.near(&on_ranges, target)?;
+    }
+
+    let (ref_source, ref_pairs) = match &request.reference {
+        ReferenceRequest::Sky { id, ranges } | ReferenceRequest::Load { id, ranges, .. } => {
+            (Some(Loaded::read(store, id, "reference")?), ranges)
+        }
+        ReferenceRequest::Same { ranges } => (None, ranges),
+    };
+    let ref_rec = ref_source.as_ref().unwrap_or(&on);
+    let ref_ranges = ref_rec.ranges(ref_pairs, "reference")?;
+    check_integration(&on, ref_rec, "reference")?;
+
+    let mut warnings = Vec::new();
+    let is_load = matches!(request.reference, ReferenceRequest::Load { .. });
+    let (sky, model_k, reference_line_k) = match &request.pack {
+        None => (None, None, None),
+        Some(name) => {
+            let (cube, sha256) = packs.load_hi_cube_with_sha(name)?;
+            let (model, effective_fwhm_deg) = on.expected_profile(&cube, &on_ranges, p.eta);
+            if effective_fwhm_deg > on.beam_fwhm_deg() {
+                warnings.push(COARSE_PACK_WARNING.to_string());
+            }
+            let line = (!is_load).then(|| ref_rec.expected_profile(&cube, &ref_ranges, p.eta));
+            let header = &cube.header;
+            let info = SkyInfo { name: header.name.clone(), version: header.version, sha256, effective_fwhm_deg };
+            (Some(info), Some(model), line.map(|(profile, _)| profile))
+        }
+    };
+
+    let window = match (p.line_window_kms, &model_k) {
+        (Some([lo, hi]), _) => (lo, hi),
+        (None, Some(model)) => processing::line_window(model, p.eta).ok_or_else(|| {
+            CommandError::Message("Enter a line window: the data pack has no T_B above 0.5 K in this direction.".into())
+        })?,
+        (None, None) => return fail("Enter a line window: no data pack is selected to find it."),
+    };
+
+    let direction = on.mean_direction(&on_ranges);
+    let reference_direction = (!is_load).then(|| ref_rec.mean_direction(&ref_ranges));
+    let reference = match &request.reference {
+        ReferenceRequest::Sky { .. } => {
+            Reference::Sky { rec: ref_rec.recording(), ranges: ref_ranges, line_k: reference_line_k.clone() }
+        }
+        ReferenceRequest::Load { t_sys_load_k, .. } => {
+            Reference::Load { rec: ref_rec.recording(), ranges: ref_ranges, t_sys_load_k: *t_sys_load_k }
+        }
+        ReferenceRequest::Same { .. } => {
+            Reference::SameRecording { ranges: ref_ranges, line_k: reference_line_k.clone() }
+        }
+    };
+    let (hot_rec, cold_rec);
+    let calibration = match &request.calibration {
+        CalibrationRequest::Manual { t_sys_k } => Calibration::Manual { t_sys_k: *t_sys_k },
+        CalibrationRequest::YFactor { hot, cold, t_hot_k, t_cold_k } => {
+            hot_rec = Loaded::read(store, &hot.id, "hot load")?;
+            cold_rec = Loaded::read(store, &cold.id, "cold sky")?;
+            check_integration(&on, &hot_rec, "hot load")?;
+            check_integration(&on, &cold_rec, "cold sky")?;
+            Calibration::YFactor {
+                hot: (hot_rec.recording(), hot_rec.ranges(&hot.ranges, "hot load")?),
+                cold: (cold_rec.recording(), cold_rec.ranges(&cold.ranges, "cold sky")?),
+                t_hot_k: *t_hot_k,
+                t_cold_k: *t_cold_k,
+            }
+        }
+        CalibrationRequest::Fit => match &model_k {
+            Some(model) => Calibration::FitReference { model_k: model.clone() },
+            None => return fail(FIT_NEEDS_PACK),
+        },
+    };
+    let params = Params {
+        mask_k: p.mask_k,
+        mask_window: p.mask_window as usize,
+        baseline_degree: p.baseline_degree,
+        line_window_kms: Some(window),
+        eta: p.eta,
+        galactic_l_deg: direction.l_deg,
+        r0_kpc: p.r0_kpc,
+        v0_kms: p.v0_kms,
+        integration_s: on.meta.format.integration_s,
+    };
+    let result = processing::process(&on.recording(), &on_ranges, &reference, &calibration, &params).map_err(failed)?;
+
+    Ok(ProcessResponse {
+        result,
+        on_ranges: pairs(&on_ranges),
+        direction,
+        reference_direction,
+        beam_fwhm_deg: on.beam_fwhm_deg(),
+        sky,
+        model_k,
+        reference_line_k,
+        warnings,
+    })
+}
+
+/// Processes and writes `processing.json`. A failed write is a warning, so the result is not lost.
+pub fn process_and_save(
+    store: &Store,
+    packs: &PacksState,
+    request: ProcessRequest,
+) -> Result<ProcessResponse, CommandError> {
+    let response = process(store, packs, &request)?;
+    let file = ProcessingFile {
+        schema_version: SCHEMA_VERSION,
+        app_version: APP_VERSION.to_string(),
+        processed_at: OffsetDateTime::now_utc().format(&Rfc3339).expect("RFC 3339 formatting"),
+        request,
+        response,
+    };
+    let saved = serde_json::to_vec_pretty(&file)
+        .map_err(|e| e.to_string())
+        .and_then(|json| store.write_processing(&file.request.id, &json).map_err(|e| e.to_string()));
+    let mut response = file.response;
+    if let Err(error) = saved {
+        response.warnings.push(format!("The result could not be saved in processing.json: {error}"));
+    }
+    Ok(response)
+}
+
+/// `processing.json` of a stored observation; `None` when it has none or the file is damaged.
+pub fn read(store: &Store, id: &str) -> Result<Option<ProcessingFile>, CommandError> {
+    let bytes = match store.read_processing(id) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(None),
+        Err(error @ (StoreError::InvalidId | StoreError::NotFound)) => return Err(error.into()),
+        Err(error) => {
+            eprintln!("Cannot read processing.json of {id}: {error}");
+            return Ok(None);
+        }
+    };
+    match serde_json::from_slice::<ProcessingFile>(&bytes) {
+        Ok(file) if file.schema_version == SCHEMA_VERSION => Ok(Some(file)),
+        Ok(file) => {
+            eprintln!("Ignoring processing.json of {id}: unknown schema version {}", file.schema_version);
+            Ok(None)
+        }
+        Err(error) => {
+            eprintln!("Ignoring the damaged processing.json of {id}: {error}");
+            Ok(None)
+        }
+    }
+}
+
+/// Runs the processing off the async runtime; it reads whole recordings.
+#[tauri::command]
+pub async fn process_observation<R: Runtime>(
+    app: AppHandle<R>,
+    request: ProcessRequest,
+) -> Result<ProcessResponse, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        process_and_save(app.state::<ObserveState>().store(), &app.state::<PacksState>(), request)
+    })
+    .await
+    .map_err(|e| CommandError::Message(format!("Processing stopped unexpectedly: {e}")))?
+}
+
+#[tauri::command]
+pub fn processing_get(state: State<'_, ObserveState>, id: String) -> Result<Option<ProcessingFile>, CommandError> {
+    read(state.store(), &id)
+}
+
+#[cfg(test)]
+#[path = "processing_cmd_tests.rs"]
+mod tests;

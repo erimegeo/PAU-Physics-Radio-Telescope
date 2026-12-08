@@ -24,7 +24,8 @@ time = { workspace = true }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { workspace = true }
-serde_json = { workspace = true }
+# processing.json must read back the exact values that were written.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 tauri-plugin-updater = "2.14.1"
 tauri-plugin-process = "2.4.0"
 

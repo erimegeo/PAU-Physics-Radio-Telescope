@@ -124,6 +124,12 @@ pub struct ObservationSetup {
     pub device_name: String,
 }
 
+/// Mid time of spectrum `index` of a recording whose first integration starts at `start_unix_s`
+/// (Unix s): start + (index + ½)·t. The synthetic source and the processing both use it.
+pub fn spectrum_time_unix_s(start_unix_s: f64, index: u64, integration_s: f64) -> f64 {
+    start_unix_s + (index as f64 + 0.5) * integration_s
+}
+
 fn too_long(text: &str, limit: usize) -> bool {
     text.chars().count() > limit
 }

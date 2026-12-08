@@ -6,6 +6,7 @@
 //! <root>/<uuid>/flags.u8         interference mask, row-major [spectrum][byte], channel k is byte k/8, bit k mod 8
 //!                                (LSB first); local only, absent in schema 1 and downloaded observations
 //! <root>/<uuid>/sync.json        upload record (time, owner, optional invalidation); present only after upload
+//! <root>/<uuid>/processing.json  last processing run (request and result); local only, written by the app
 //! <root>/<uuid>.partial/         recording in progress or interrupted
 //! <root>/<uuid>.import/          download being verified; renamed to `<uuid>/` or removed
 //! ```
@@ -36,6 +37,8 @@ pub const SPECTRA_FILE: &str = "spectra.f32le";
 /// Interference mask file; never uploaded, so it does not count toward `MAX_UPLOAD_BYTES`.
 pub const FLAGS_FILE: &str = "flags.u8";
 pub const SYNC_FILE: &str = "sync.json";
+/// Last processing run of the observation; never uploaded.
+pub const PROCESSING_FILE: &str = "processing.json";
 
 const PARTIAL_SUFFIX: &str = ".partial";
 const IMPORT_SUFFIX: &str = ".import";
@@ -472,6 +475,21 @@ impl Store {
         match fs::remove_file(dir.join(SYNC_FILE)) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Replaces `processing.json` of an observation with `json`, atomically.
+    pub fn write_processing(&self, id: &str, json: &[u8]) -> Result<(), StoreError> {
+        write_atomic(&self.existing_dir(id)?.join(PROCESSING_FILE), json)?;
+        Ok(())
+    }
+
+    /// Contents of `processing.json`; `None` if the observation has not been processed.
+    pub fn read_processing(&self, id: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        match fs::read(self.existing_dir(id)?.join(PROCESSING_FILE)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error.into()),
         }
     }

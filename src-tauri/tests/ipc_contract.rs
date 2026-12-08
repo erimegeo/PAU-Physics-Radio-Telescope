@@ -219,6 +219,7 @@ fn invalid_id_is_refused() {
         "observe_mark_uploaded",
         "observe_clear_uploaded",
         "observe_update_text",
+        "processing_get",
     ] {
         let error = harness.raw(command, harness.body_for(command, "../x")).err().unwrap();
         assert_eq!(error, "Invalid observation ID.", "{command}");
@@ -559,4 +560,43 @@ fn astro_pointing_answers_and_rejects_malformed_input() {
     body["request"]["elevationDeg"] = json!(95);
     let errors = harness.call("astro_pointing", body).unwrap_err();
     assert_eq!(errors[0]["field"], "elevationDeg");
+}
+
+#[test]
+fn process_observation_saves_the_run_and_processing_get_reads_it() {
+    let harness = Harness::new();
+    let finished = harness.finished_events();
+    // The fixture body deserializes and reaches the store, where its placeholder ON ID is missing.
+    let error = harness.call("process_observation", harness.body("process_observation")).unwrap_err();
+    assert_eq!(error, "The ON recording cannot be read: Observation not found on this device.");
+    // The UI sends rt-core's defaults; `src/processing/api.test.ts` pins its constant to the same body.
+    let d = rt_core::processing::Params::default();
+    let defaults = json!({
+        "maskK": d.mask_k, "maskWindow": d.mask_window, "baselineDegree": d.baseline_degree, "lineWindowKms": null,
+        "eta": d.eta, "r0Kpc": d.r0_kpc, "v0Kms": d.v0_kms
+    });
+    assert_eq!(harness.body("process_observation")["request"]["params"], defaults);
+
+    harness.ok("observe_start");
+    let outcome = finished.recv_timeout(Duration::from_secs(10)).expect("recording did not finish");
+    let id = outcome["meta"]["id"].as_str().unwrap();
+    assert_eq!(harness.call("processing_get", json!({ "id": id })).unwrap(), Value::Null);
+
+    let mut body = harness.body("process_observation");
+    let request = &mut body["request"];
+    request["id"] = json!(id);
+    request["onRanges"] = json!([[0, 1]]);
+    request["reference"] = json!({ "kind": "same", "ranges": [[1, 2]] });
+    request["calibration"] = json!({ "kind": "manual", "tSysK": 150.0 });
+    request["pack"] = Value::Null;
+    request["params"]["lineWindowKms"] = json!([-50.0, 50.0]);
+    let response = harness.call("process_observation", body.clone()).unwrap();
+    assert_eq!(response["result"]["tSysK"], 150.0);
+    assert_eq!(response["result"]["lineWindowKms"], json!([-50.0, 50.0]));
+    assert_eq!(response["onRanges"], json!([[0, 1]]));
+
+    let file = harness.call("processing_get", json!({ "id": id })).unwrap();
+    assert_eq!(file["schemaVersion"], 1);
+    assert_eq!(file["request"], body["request"]);
+    assert_eq!(file["response"], response);
 }

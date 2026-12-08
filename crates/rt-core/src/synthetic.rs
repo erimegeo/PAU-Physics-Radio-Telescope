@@ -25,7 +25,7 @@ use crate::astro::{
 };
 use crate::constants::{C, HI_REST_HZ};
 use crate::fft::{sk_is_flagged, sk_null_sample, sk_thresholds, spectral_kurtosis};
-use crate::observation::{MountMode, Pointing, Site, TargetFrame};
+use crate::observation::{MountMode, Pointing, Site, TargetFrame, spectrum_time_unix_s};
 use crate::pack::HiCube;
 use crate::processing::Profile;
 use crate::sky::{beam_fwhm_deg, beam_profile};
@@ -43,7 +43,7 @@ pub const MAX_COMPONENTS: usize = 8;
 
 /// A pack sky's profile is recomputed once the beam has moved more than this from where it was last
 /// computed (deg); far below the 3.7 deg beam of a 4 m dish.
-const PROFILE_STEP_DEG: f64 = 0.1;
+pub const PROFILE_STEP_DEG: f64 = 0.1;
 
 /// Gaussian HI emission component.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -534,7 +534,7 @@ impl SpectrumSource for SyntheticSource {
 
     fn next_spectrum(&mut self) -> Result<Integration, String> {
         if let Some(sky) = &mut self.sky {
-            let t = sky.context.start_unix_s + (self.index as f64 + 0.5) * self.params.integration_s;
+            let t = spectrum_time_unix_s(sky.context.start_unix_s, self.index, self.params.integration_s);
             let (eta, rest_hz, t_sys) = (sky.eta, sky.context.rest_hz, self.params.system_temperature_k);
             self.expected = match sky.at(t) {
                 Some((profile, dv)) => {

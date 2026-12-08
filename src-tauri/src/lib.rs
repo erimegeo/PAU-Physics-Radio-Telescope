@@ -4,6 +4,7 @@ mod astro_cmd;
 mod commands;
 pub mod observe;
 pub mod packs;
+mod processing_cmd;
 
 use tauri::{Manager, Runtime, WindowEvent};
 
@@ -33,6 +34,8 @@ pub fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         packs::packs_list,
         packs::packs_install,
         packs::packs_remove,
+        processing_cmd::process_observation,
+        processing_cmd::processing_get,
     ])
 }
 

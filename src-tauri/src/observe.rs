@@ -138,6 +138,10 @@ impl ObserveState {
         })
     }
 
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
     fn settings(&self) -> Settings {
         settings::load(&self.settings_path, &self.default_device_name)
     }

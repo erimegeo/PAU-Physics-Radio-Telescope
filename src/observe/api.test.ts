@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(
 
 import * as api from "./api";
 import * as packsApi from "../packs/api";
+import * as processingApi from "../processing/api";
 
 type Fixtures = typeof fixtures;
 
@@ -34,6 +35,8 @@ const calls: { [Command in keyof Fixtures]: (body: Fixtures[Command]) => Promise
   observe_update_text: (body) => api.observeUpdateText(body.id, body.targetName, body.notes),
   packs_list: () => packsApi.packsList(),
   packs_remove: (body) => packsApi.packsRemove(body.name),
+  process_observation: (body) => processingApi.processObservation(body.request as processingApi.ProcessRequest),
+  processing_get: (body) => processingApi.processingGet(body.id),
 };
 
 beforeEach(() => {

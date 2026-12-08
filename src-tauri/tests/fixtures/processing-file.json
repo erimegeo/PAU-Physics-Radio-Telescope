@@ -1,0 +1,176 @@
+{
+  "appVersion": "0.2.1",
+  "processedAt": "2026-12-08T12:00:00Z",
+  "request": {
+    "calibration": {
+      "cold": {
+        "id": "66666666-6666-4666-8666-666666666666",
+        "ranges": [
+          [
+            0,
+            60
+          ]
+        ]
+      },
+      "hot": {
+        "id": "55555555-5555-4555-8555-555555555555",
+        "ranges": [
+          [
+            0,
+            60
+          ]
+        ]
+      },
+      "kind": "yFactor",
+      "tColdK": 10.0,
+      "tHotK": 290.0
+    },
+    "id": "33333333-3333-4333-8333-333333333333",
+    "onRanges": [
+      [
+        0,
+        600
+      ]
+    ],
+    "pack": "hi4pi-sky",
+    "params": {
+      "baselineDegree": 1,
+      "eta": 0.7,
+      "lineWindowKms": [
+        -60.0,
+        140.0
+      ],
+      "maskK": 5.0,
+      "maskWindow": 61,
+      "r0Kpc": 8.5,
+      "v0Kms": 220.0
+    },
+    "reference": {
+      "id": "44444444-4444-4444-8444-444444444444",
+      "kind": "sky",
+      "ranges": [
+        [
+          0,
+          300
+        ],
+        [
+          400,
+          600
+        ]
+      ]
+    },
+    "target": {
+      "bDeg": 0.0,
+      "lDeg": 30.0
+    }
+  },
+  "response": {
+    "beamFwhmDeg": 3.75,
+    "direction": {
+      "bDeg": 0.25,
+      "lDeg": 30.0
+    },
+    "modelK": {
+      "dvKms": 0.5,
+      "v0Kms": -1.0,
+      "values": [
+        0.0,
+        37.0,
+        0.0
+      ]
+    },
+    "onRanges": [
+      [
+        100,
+        400
+      ]
+    ],
+    "referenceDirection": {
+      "bDeg": 60.0,
+      "lDeg": 110.0
+    },
+    "referenceLineK": {
+      "dvKms": 0.5,
+      "v0Kms": -1.0,
+      "values": [
+        0.0,
+        0.5,
+        0.0
+      ]
+    },
+    "result": {
+      "a": [
+        1.0,
+        1.25,
+        1.0
+      ],
+      "b": [
+        0.5,
+        0.25,
+        0.0
+      ],
+      "baseline": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "expectedRmsK": 0.48,
+      "flaggedFraction": 0.125,
+      "flaggedMean": [
+        1.5,
+        1.0
+      ],
+      "lineWindowKms": [
+        -60.0,
+        140.0
+      ],
+      "rawMean": [
+        1.5,
+        1.25
+      ],
+      "refMean": [
+        1.25,
+        1.0
+      ],
+      "rmsK": 0.5,
+      "tA": [
+        0.0,
+        37.5,
+        0.0
+      ],
+      "tB": [
+        0.0,
+        53.5,
+        0.0
+      ],
+      "tRxK": 140.0,
+      "tSysK": 150.0,
+      "tangent": {
+        "rKpc": 4.25,
+        "thresholdK": 1.5,
+        "vKms": 220.0,
+        "vMaxKms": 110.0
+      },
+      "tangentNote": null,
+      "velocity": {
+        "dvKms": 0.5,
+        "v0Kms": -1.0,
+        "values": [
+          600.0,
+          600.0,
+          598.0
+        ]
+      }
+    },
+    "sky": {
+      "effectiveFwhmDeg": 10.0,
+      "name": "hi4pi-sky",
+      "sha256": "abababababababababababababababababababababababababababababababab",
+      "version": 1
+    },
+    "warnings": [
+      "The data pack is coarser than the beam; the model uses the pack's resolution."
+    ]
+  },
+  "schemaVersion": 1
+}

@@ -40,10 +40,10 @@ pub struct InstalledPack {
 }
 
 #[derive(Debug, Deserialize)]
-struct InstallRequest {
-    name: String,
-    version: u32,
-    sha256: String,
+pub(crate) struct InstallRequest {
+    pub(crate) name: String,
+    pub(crate) version: u32,
+    pub(crate) sha256: String,
 }
 
 pub struct PacksState {
@@ -189,7 +189,7 @@ impl PacksState {
 
     /// Verifies and installs a pack. `recording` says whether a recording runs; it is asked while
     /// the write lock is held, and recordings cannot start while that lock is held.
-    fn install(
+    pub(crate) fn install(
         &self,
         request: &InstallRequest,
         bytes: &[u8],
@@ -285,16 +285,21 @@ impl PacksState {
 
     /// The installed HI cube `name`, parsed once per installed version (for the sky model).
     pub fn load_hi_cube(&self, name: &str) -> Result<Arc<HiCube>, CommandError> {
+        self.load_hi_cube_with_sha(name).map(|(cube, _)| cube)
+    }
+
+    /// [`Self::load_hi_cube`] and the SHA-256 of the pack file it was parsed from.
+    pub fn load_hi_cube_with_sha(&self, name: &str) -> Result<(Arc<HiCube>, String), CommandError> {
         check_name(name)?;
         let record = read_record(&self.dir, name)?;
         if let Some((sha, cube)) = lock(&self.cubes).get(name)
             && *sha == record.sha256
         {
-            return Ok(cube.clone());
+            return Ok((cube.clone(), record.sha256));
         }
         let cube = Arc::new(load_hi_cube(&self.dir, name)?);
-        lock(&self.cubes).insert(name.to_string(), (record.sha256, cube.clone()));
-        Ok(cube)
+        lock(&self.cubes).insert(name.to_string(), (record.sha256.clone(), cube.clone()));
+        Ok((cube, record.sha256))
     }
 }
 
