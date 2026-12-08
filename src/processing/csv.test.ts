@@ -43,6 +43,9 @@ describe("processingCsv", () => {
     const { header, table } = split(processingCsv({ ...META, targetName: " \n" }, run));
     expect(table[2]).toBe("-0.500,0,,,0.5,,,,");
     expect(table[3]).toBe("0.000,598,1,0,0.5,0,0,,");
+    // A grid point a hair below zero prints without a sign.
+    const nearZero: Run = { ...run, response: { ...run.response, result: { ...result, velocity: { ...result.velocity, v0Kms: -1.0002 } } } };
+    expect(split(processingCsv(META, nearZero)).table[3]).toMatch(/^0\.000,/);
     expect(header).toContain("# Data pack: none");
     expect(header).toContain("# Target: Untitled observation");
     expect(header).not.toContain("attribution");

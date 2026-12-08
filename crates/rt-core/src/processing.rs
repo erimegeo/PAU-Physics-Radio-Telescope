@@ -84,13 +84,18 @@ pub struct Profile {
 impl Profile {
     /// Value at v by linear interpolation; 0 outside the grid.
     pub fn at(&self, v_kms: f64) -> f64 {
+        self.get(v_kms).unwrap_or(0.0)
+    }
+
+    /// Value at v by linear interpolation; `None` outside the grid.
+    pub fn get(&self, v_kms: f64) -> Option<f64> {
         let x = (v_kms - self.v0_kms) / self.dv_kms;
         if !(0.0..=self.values.len() as f64 - 1.0).contains(&x) {
-            return 0.0;
+            return None;
         }
         let k = x.floor() as usize;
         let f = x - k as f64;
-        if f == 0.0 { self.values[k] } else { (1.0 - f) * self.values[k] + f * self.values[k + 1] }
+        Some(if f == 0.0 { self.values[k] } else { (1.0 - f) * self.values[k] + f * self.values[k + 1] })
     }
 
     fn velocity(&self, j: usize) -> f64 {
@@ -654,14 +659,14 @@ pub fn tangent_velocity(
     Ok(v_kms[last] + f * (v_kms[next] - v_kms[last]))
 }
 
-/// The expected T_B = `model_k`/η at the grid points of `out` that hold data (`None` at gaps), and the
-/// rms of T_B − model/η over those inside the line window (`None` if there are none): the comparison
-/// with the pack (spec step 8, ruling R18).
+/// The expected T_B = `model_k`/η at the grid points of `out` that hold data and lie on the model's
+/// grid (`None` at gaps and past the pack's velocity range), and the rms of T_B − model/η over those
+/// inside the line window (`None` if there are none): the comparison with the pack (spec step 8, R18).
 pub fn model_residual(out: &Processed, model_k: &Profile, eta: f64) -> (Vec<Option<f64>>, Option<f64>) {
     let (lo, hi) = out.line_window_kms;
     let velocity = &out.velocity;
     let model: Vec<Option<f64>> = (0..velocity.values.len())
-        .map(|j| (velocity.values[j] > 0.0).then(|| model_k.at(velocity.velocity(j)) / eta))
+        .map(|j| if velocity.values[j] > 0.0 { model_k.get(velocity.velocity(j)).map(|m| m / eta) } else { None })
         .collect();
     let squares: Vec<f64> = (0..model.len())
         .filter(|&j| (lo..=hi).contains(&velocity.velocity(j)))

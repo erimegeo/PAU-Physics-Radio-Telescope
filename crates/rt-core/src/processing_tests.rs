@@ -626,6 +626,18 @@ fn the_residual_against_the_model_is_taken_inside_the_line_window() {
         .collect();
     let direct = (inside.iter().map(|t| t * t).sum::<f64>() / inside.len() as f64).sqrt();
     assert!((rms.unwrap() - direct).abs() < 1e-12);
+
+    // A manual window past the pack's grid (0 to 50 km/s): points off it have no model and no residual.
+    let short = Profile { v0_kms: 0.0, dv_kms: 1.0, values: vec![0.7; 51] };
+    let wide = Processed { line_window_kms: (-150.0, 250.0), ..out.clone() };
+    let (model, rms) = model_residual(&wide, &short, 0.7);
+    let covered = |k: usize| wide.velocity.values[k] > 0.0;
+    assert!((0..v.len()).any(|k| covered(k) && v[k] < 0.0), "the grid has data off the pack's grid");
+    assert!((0..v.len()).all(|k| model[k].is_some() == (covered(k) && (0.0..=50.0).contains(&v[k]))));
+    let on_pack: Vec<f64> = (0..v.len()).filter(|&k| model[k].is_some()).map(|k| wide.t_b[k] - 1.0).collect();
+    let direct = (on_pack.iter().map(|t| t * t).sum::<f64>() / on_pack.len() as f64).sqrt();
+    assert!((rms.unwrap() - direct).abs() < 1e-12);
+
     let narrow = Processed { line_window_kms: (1000.0, 1001.0), ..out };
     assert_eq!(model_residual(&narrow, &zero, 0.7).1, None);
 }

@@ -40,9 +40,9 @@ function cell(value: number): string {
   return Number.isFinite(value) ? String(value) : "";
 }
 
-/** Velocities to 0.001 km/s. */
+/** Velocities to 0.001 km/s; one that rounds to zero is "0.000", not "-0.000". */
 function velocity(value: number): string {
-  return formatNumber(value, 3);
+  return formatNumber(Math.abs(value) < 0.0005 ? 0 : value, 3);
 }
 
 export function processingCsv(observation: CsvObservation, run: Run): string {

@@ -95,6 +95,29 @@ describe("LatestRunner", () => {
     }
   });
 
+  it("goes on after a callback that throws, and reports a run that throws at once", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const run = vi.fn((input: number) => {
+        if (input === 2) throw new Error("bad input");
+        return Promise.resolve(input * 10);
+      });
+      const runner = new LatestRunner(run, 0);
+      const failure = new Error("callback failed");
+      await new Promise<void>((resolve) =>
+        runner.submit(1, () => {
+          resolve();
+          throw failure;
+        }),
+      );
+      expect(errors).toHaveBeenCalledWith(failure);
+      expect(await new Promise((resolve) => runner.submit(2, resolve))).toEqual({ ok: false, error: new Error("bad input") });
+      expect(await new Promise((resolve) => runner.submit(3, resolve))).toEqual({ ok: true, value: 30 });
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it("reports a failure of the newest run", async () => {
     const runner = new LatestRunner(() => Promise.reject("The mask window must be an odd number of spectra."), 0);
     const outcome = await new Promise((resolve) => runner.submit(1, resolve));

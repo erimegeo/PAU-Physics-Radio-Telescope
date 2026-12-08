@@ -189,7 +189,12 @@ fn tracking_with_a_sky_reference_against_the_acceptance_criteria() {
     assert!((out.residual_rms_k.unwrap() - rms).abs() < 1e-9, "{:?} vs {rms}", out.residual_rms_k);
     let on_grid = out.model_t_b_on_grid.as_ref().unwrap();
     assert_eq!(on_grid.len(), r.t_b.len());
-    assert!((0..r.t_b.len()).all(|j| on_grid[j].is_some() == (r.velocity.values[j] > 0.0)));
+    // Defined where data were averaged and the pack has velocities; the pack's range is narrower than the band.
+    let v = |j: usize| r.velocity.v0_kms + j as f64 * r.velocity.dv_kms;
+    assert!(
+        (0..r.t_b.len()).all(|j| on_grid[j].is_some() == (r.velocity.values[j] > 0.0 && model.get(v(j)).is_some()))
+    );
+    assert!((0..r.t_b.len()).any(|j| r.velocity.values[j] > 0.0 && on_grid[j].is_none()));
 
     // v_max against the same method (2.5 km/s boxcar, window, threshold) on the noise-free model.
     let tangent = r.tangent.unwrap();

@@ -44,12 +44,21 @@ export class LatestRunner<I, O> {
     this.busy = true;
     const finish = (outcome: Outcome<O>) => {
       this.busy = false;
-      if (seq === this.seq) done(outcome);
-      this.next();
+      try {
+        if (seq === this.seq) done(outcome);
+      } catch (error) {
+        // A failing callback is reported but must not stop the runs after it.
+        console.error(error);
+      } finally {
+        this.next();
+      }
     };
-    this.run(input).then(
-      (value) => finish({ ok: true, value }),
-      (error: unknown) => finish({ ok: false, error }),
-    );
+    // Started inside `then`, so a synchronous throw from `run` becomes a failed outcome.
+    Promise.resolve()
+      .then(() => this.run(input))
+      .then(
+        (value) => finish({ ok: true, value }),
+        (error: unknown) => finish({ ok: false, error }),
+      );
   }
 }
