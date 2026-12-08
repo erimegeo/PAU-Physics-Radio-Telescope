@@ -77,9 +77,13 @@ describe("processing.json", () => {
     );
     expect(sorted(response.result.velocity)).toEqual(p);
     expect(sorted(response.result.tangent)).toEqual(
-      keys<api.Tangent>({ vMaxKms: true, smoothingKms: true, rmsK: true, thresholdK: true, rKpc: true, vKms: true }),
+      keys<api.Tangent>({
+        vMaxKms: true, thresholdVKms: true, smoothingKms: true, rmsK: true, thresholdK: true, fitWindowKms: true, fitAmplitudesK: true,
+        fitRmsK: true, rKpc: true, vKms: true,
+      }),
     );
     expect(response.result.lineWindowKms).toHaveLength(2);
+    expect([response.result.tangent?.fitWindowKms.length, response.result.tangent?.fitAmplitudesK.length]).toEqual([2, 3]);
   });
 });
 
@@ -88,8 +92,8 @@ describe("rotation curve", () => {
   it("a point has the keys of the TypeScript type", () => {
     expect(sorted(point)).toEqual(
       keys<api.TangentPoint>({
-        id: true, targetName: true, startedAt: true, lDeg: true, bDeg: true, vMaxKms: true, smoothingKms: true, thresholdK: true,
-        rKpc: true, vKms: true,
+        id: true, targetName: true, startedAt: true, lDeg: true, bDeg: true, vMaxKms: true, thresholdVKms: true, smoothingKms: true,
+        thresholdK: true, rKpc: true, vKms: true,
       }),
     );
   });

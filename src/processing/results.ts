@@ -15,8 +15,9 @@ export function resultRows(run: Run): [string, string][] {
   const rows: [string, string][] = [];
   if (tangent) {
     rows.push(
-      ["v_max", kms(tangent.vMaxKms)],
-      ["Threshold", `${kelvin(tangent.thresholdK)} (3σ, at least 1 K)`],
+      ["Terminal velocity v_t", kms(tangent.vMaxKms)],
+      ["Edge fit rms", kelvin(tangent.fitRmsK)],
+      ["Threshold crossing (for comparison)", `${kms(tangent.thresholdVKms)} at ${kelvin(tangent.thresholdK)}`],
       // The span the boxcar averaged; older files only have the requested width.
       ["Smoothing", kms(result.smoothingSpanKms || tangent.smoothingKms)],
       ["R", `${formatNumber(tangent.rKpc, 2)} kpc`],

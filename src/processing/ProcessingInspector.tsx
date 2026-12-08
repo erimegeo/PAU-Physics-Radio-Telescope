@@ -283,7 +283,10 @@ export function ProcessingInspector({ form, update, errors, meta, locals, packs,
           <TextField id="processing-smoothing" label="Smoothing for the search" kind="decimal" unit="km/s" hint="0 for none" {...field("smoothing")} />
         </>,
         <HelpTip label="About the smoothing width">
-          <p>v_max is found on the profile smoothed to this width; on raw 0.25 km/s channels noise on the shallow line wing pushes it outward (ruling R16).</p>
+          <p>
+            The threshold crossing is found on the profile smoothed to this width; on raw 0.25 km/s channels noise on the shallow line wing pushes it outward
+            (ruling R16). It places the window of the edge fit, which runs on the unsmoothed profile and gives v_t.
+          </p>
         </HelpTip>,
       )}
 

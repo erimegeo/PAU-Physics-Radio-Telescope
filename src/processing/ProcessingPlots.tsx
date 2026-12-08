@@ -23,7 +23,7 @@ const STAGE_HELP: Record<Stage, string> = {
   bandpass:
     "The ON spectra divided by the reference mean channel by channel, then shifted to the LSR velocity grid and averaged. The baseline polynomial is fitted outside the shaded line window.",
   calibrated:
-    "Brightness temperature T_B after calibration and the baseline. Reference: the data pack's T_B for the same directions. Residual: T_B minus that. Baseline shape: the slope and curvature the polynomial took out, less its mean. v_max is found on the smoothed profile.",
+    "Brightness temperature T_B after calibration and the baseline. Reference: the data pack's T_B for the same directions. Residual: T_B minus that. Baseline shape: the slope and curvature the polynomial took out, less its mean. v_t is the terminal velocity of the edge fit; the lighter marker is the threshold crossing on the smoothed profile, shown for comparison.",
 };
 
 type Props = {
@@ -65,6 +65,11 @@ function Spectrum({ meta, placeholder, run, stage, overlays, onOverlay }: Pick<P
                 {entry.label}
               </Key>
             ))}
+          {view?.markers.map((marker) => (
+            <Key key={marker.name} tone={marker.quiet ? "quiet-marker" : "marker"}>
+              {marker.name}
+            </Key>
+          ))}
         </span>
         <div className="pane-tools">
           {entries

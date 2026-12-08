@@ -139,14 +139,18 @@ describe("main pane by stage", () => {
     expect(html).toContain('class="band"');
   });
 
-  it("Calibrated: T_B, the overlay toggles and the v_max marker", () => {
+  it("Calibrated: T_B, the overlay toggles and the v_t and threshold markers, named in the legend", () => {
     const html = plots("calibrated");
     expect(html).toContain("Brightness temperature T_B (K)");
     expect(html).toMatch(/aria-pressed="true">.*Reference \(pack T_B\)/);
     expect(html).toMatch(/aria-pressed="false">.*Residual/);
     expect(html).toMatch(/aria-pressed="true">.*T_B smoothed over 2.5 km\/s/);
     expect(html).toContain("v_LSR (km/s)");
-    expect(html).toContain("v_max 110.0 km/s");
+    expect(html).toContain("v_t 110.0 km/s");
+    expect(html).toContain('<line class="marker quiet"');
+    expect(html).toContain("threshold 128.5 km/s");
+    expect(html).toMatch(/<span class="pane-key"><svg[^>]*><line class="marker"[^>]*><\/line><\/svg>Terminal velocity v_t \(edge fit\)<\/span>/);
+    expect(html).toMatch(/<span class="pane-key"><svg[^>]*><line class="marker quiet"[^>]*><\/line><\/svg>Threshold crossing \(for comparison\)<\/span>/);
     expect(html).toContain('<path class="series fine"');
     // The residual is off by default: its toggle is there, its line is not.
     expect(html).not.toContain('<path class="series context"');
@@ -209,7 +213,7 @@ describe("empty and error states", () => {
     expect(atStep).toMatch(/<span>Flagging<\/span>.*The mask window must be an odd number of spectra\./s);
     // The collapsed Flagging section opens for its error.
     expect(atStep).toMatch(/aria-expanded="true"><span>Flagging/);
-    expect(atStep).toContain("v_max</dt><dd>110.0 km/s");
+    expect(atStep).toContain("Terminal velocity v_t</dt><dd>110.0 km/s");
     const atTop = inspector({}, { runError: { message: "Processing stopped unexpectedly.", step: null } });
     expect(atTop).toMatch(/^<p class="banner error inspector-banner" role="alert">Processing stopped unexpectedly\./);
   });
@@ -282,13 +286,19 @@ describe("inspector", () => {
     expect(html).toContain("Reid et al. 2019: 8.15 kpc, 236 km/s");
     expect(html).toContain('id="processing-smoothing"');
     expect(html).toContain(
-      "v_max is found on the profile smoothed to this width; on raw 0.25 km/s channels noise on the shallow line wing pushes it outward (ruling R16).",
+      "The threshold crossing is found on the profile smoothed to this width; on raw 0.25 km/s channels noise on the shallow line wing pushes it outward (ruling R16).",
     );
   });
 
   it("lists the results, the warnings and why there is no tangent", () => {
     const html = inspector();
     expect(html).toContain("Expected rms (radiometer, T_B)</dt><dd>0.48 K");
+    // v_t and the threshold crossing each explain themselves and name the source.
+    expect(html).toMatch(/Terminal velocity v_t<\/dt><dd>110.0 km\/s<button[^>]*aria-label="About the terminal velocity"/);
+    expect(html).toMatch(/Threshold crossing \(for comparison\)<\/dt><dd>128.5 km\/s at 1.00 K<button[^>]*aria-label="About the threshold crossing"/);
+    expect(html).toContain("6.3, 12.3 and 25.9 km/s");
+    expect(html).toContain("about 20 km/s on the HI4PI sky");
+    expect(html.match(/McClure-Griffiths and Dickey 2007, ApJ 671, 427/g)).toHaveLength(2);
     expect(html).toContain("The data pack is coarser than the beam; the model uses the pack&#x27;s resolution.");
     const note = "No tangent velocity: it is defined only for 0° < l < 90°, and the mean l is 120.00°.";
     const result = { ...RUN.response.result, tangent: null, tangentNote: note };

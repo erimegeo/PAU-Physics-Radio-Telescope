@@ -169,10 +169,21 @@
       "tRxK": 140.0,
       "tSysK": 150.0,
       "tangent": {
+        "fitAmplitudesK": [
+          3.25,
+          19.0,
+          1.75
+        ],
+        "fitRmsK": 0.125,
+        "fitWindowKms": [
+          88.5,
+          158.5
+        ],
         "rKpc": 4.25,
         "rmsK": 0.25,
         "smoothingKms": 2.5,
         "thresholdK": 1.0,
+        "thresholdVKms": 128.5,
         "vKms": 220.0,
         "vMaxKms": 110.0
       },

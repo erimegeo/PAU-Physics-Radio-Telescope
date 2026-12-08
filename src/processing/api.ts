@@ -61,12 +61,21 @@ export type ProcessRequest = {
 /** Values on the velocity grid v_j = v0Kms + j·dvKms [km/s]. */
 export type Profile = { v0Kms: number; dvKms: number; values: number[] };
 
-/** v_max on T_B smoothed over `smoothingKms`; threshold max(3·rmsK, 1 K), rmsK of the smoothed T_B. */
+/**
+ * `vMaxKms` is the terminal velocity v_t of the edge fit on the unsmoothed T_B over `fitWindowKms`; `thresholdVKms` the
+ * threshold crossing on T_B smoothed over `smoothingKms` (threshold max(3·rmsK, 1 K), rmsK of the smoothed T_B), kept for
+ * comparison. The fit fields are 0 in files written before the edge fit.
+ */
 export type Tangent = {
   vMaxKms: number;
+  thresholdVKms: number;
   smoothingKms: number;
   rmsK: number;
   thresholdK: number;
+  fitWindowKms: [number, number];
+  /** a_i of the widths 6.3, 12.3 and 25.9 km/s [K]. */
+  fitAmplitudesK: [number, number, number];
+  fitRmsK: number;
   rKpc: number;
   vKms: number;
 };
@@ -225,12 +234,15 @@ export type TangentPoint = {
   /** Mean direction of the ON spectra; its l is the one of the tangent point. */
   lDeg: number;
   bDeg: number;
+  /** Terminal velocity v_t from the edge fit [km/s]. */
   vMaxKms: number;
+  /** The threshold crossing, for comparison [km/s]. */
+  thresholdVKms: number;
   smoothingKms: number;
   thresholdK: number;
   /** R0·sin l with the requested R0 [kpc]. */
   rKpc: number;
-  /** v_max + V0·sin l with the requested V0 [km/s]. */
+  /** v_t + V0·sin l with the requested V0 [km/s]. */
   vKms: number;
 };
 

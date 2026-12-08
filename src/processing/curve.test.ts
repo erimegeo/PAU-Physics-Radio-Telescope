@@ -9,6 +9,7 @@ const POINT: TangentPoint = {
   lDeg: 30,
   bDeg: 0.25,
   vMaxKms: 110,
+  thresholdVKms: 128.5,
   smoothingKms: 2.5,
   thresholdK: 1,
   rKpc: 4.25,

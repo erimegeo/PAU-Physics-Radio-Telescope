@@ -1080,16 +1080,27 @@ tbody tr:hover td {
   fill: var(--muted);
 }
 
-/* Shaded range (the line window) and labelled vertical marker (v_max). */
+/* Shaded range (the line window) and labelled vertical marker (v_t); a quiet one (the threshold crossing) is lighter. */
 .plot .band {
   fill: var(--raised);
   opacity: 0.55;
 }
 
-.plot .marker {
+.plot .marker,
+.pane-key .marker {
   stroke: var(--ink);
   stroke-width: 1;
   stroke-dasharray: 2 3;
+}
+
+.plot .marker.quiet,
+.pane-key .marker.quiet {
+  stroke: var(--faint);
+  stroke-dasharray: 1 4;
+}
+
+.plot .marker-label.quiet {
+  fill: var(--muted);
 }
 
 .plot .marker-label {

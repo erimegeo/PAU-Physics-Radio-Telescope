@@ -8,7 +8,7 @@ use rt_core::astro::{
     to_equatorial, to_horizontal,
 };
 use rt_core::observation::{Hardware, ObservationSetup, Pointing, Site, TargetCoordinate};
-use rt_core::processing::{Tangent, boxcar, tangent_velocity};
+use rt_core::processing::{Tangent, boxcar, terminal_velocity};
 use rt_core::spectrum::{SourceKind, SpectrumSource};
 use rt_core::synthetic::{PackSky, SkyContext, SyntheticParams, SyntheticSource};
 use rt_observe::Draft;
@@ -151,16 +151,22 @@ fn in_window(r: &Processed) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// The tangent method on the noise-free model, as the data went through it: η·T_B sampled on the
-/// result's grid and coverage, the same boxcar, window and threshold (the spec's "same threshold").
-pub(super) fn noise_free_v_max(r: &Processed, model: &Profile) -> f64 {
-    let tangent = r.tangent.unwrap();
+/// The terminal velocity by the same method on the noise-free model, as the data went through it: η·T_B
+/// sampled on the result's grid and coverage; its own threshold crossing (the run's boxcar, line window and
+/// threshold, the spec's "same threshold") anchors the window of the edge fit. Err: the note.
+pub(super) fn noise_free_v_t(
+    r: &Processed,
+    model: &Profile,
+    smoothing_kms: f64,
+    threshold_k: f64,
+) -> Result<f64, String> {
+    let covered: Vec<usize> = (0..r.t_b.len()).filter(|&j| r.velocity.values[j] > 0.0).collect();
     let v: Vec<f64> = (0..r.t_b.len()).map(|j| r.velocity.v0_kms + j as f64 * r.velocity.dv_kms).collect();
     let t_b: Vec<f64> = v.iter().map(|v| model.at(*v) / ETA).collect();
-    let smoothed = boxcar(&t_b, &r.velocity.values, r.velocity.dv_kms, tangent.smoothing_kms);
-    let (vs, ts): (Vec<f64>, Vec<f64>) =
-        (0..v.len()).filter(|&j| r.velocity.values[j] > 0.0).map(|j| (v[j], smoothed[j])).unzip();
-    tangent_velocity(&vs, &ts, r.line_window_kms, tangent.threshold_k).unwrap()
+    let smoothed = boxcar(&t_b, &r.velocity.values, r.velocity.dv_kms, smoothing_kms);
+    let column = |values: &[f64]| covered.iter().map(|&j| values[j]).collect::<Vec<f64>>();
+    terminal_velocity(&column(&v), &column(&t_b), &column(&smoothed), r.line_window_kms, threshold_k)
+        .map(|(_, fit)| fit.v_t_kms)
 }
 
 fn centroid(points: impl Iterator<Item = (f64, f64)>) -> f64 {
@@ -208,11 +214,11 @@ fn tracking_with_a_sky_reference_against_the_acceptance_criteria() {
     );
     assert!((0..r.t_b.len()).any(|j| r.velocity.values[j] > 0.0 && on_grid[j].is_none()));
 
-    // v_max against the same method (2.5 km/s boxcar, window, threshold) on the noise-free model.
+    // v_t against the same method (2.5 km/s boxcar, window, threshold, edge fit) on the noise-free model.
     let tangent = r.tangent.unwrap();
     assert_eq!(tangent.smoothing_kms, 2.5);
-    let noise_free = noise_free_v_max(r, model);
-    assert!((tangent.v_max_kms - noise_free).abs() <= 3.0, "v_max {} vs {noise_free} km/s", tangent.v_max_kms);
+    let noise_free = noise_free_v_t(r, model, tangent.smoothing_kms, tangent.threshold_k).unwrap();
+    assert!((tangent.v_max_kms - noise_free).abs() <= 3.0, "v_t {} vs {noise_free} km/s", tangent.v_max_kms);
 
     // The line lands at its LSR velocities: the profile's centroid is the model's.
     let got = centroid(window.iter().copied());
@@ -220,13 +226,14 @@ fn tracking_with_a_sky_reference_against_the_acceptance_criteria() {
     assert!((got - want).abs() < 0.5, "centroid {got} vs {want} km/s");
 
     eprintln!(
-        "T_sys {:.3} K ({:+.2} %); residual rms {rms:.4} K, expected {:.4} K ({:.3}x); v_max {:.3} vs {noise_free:.3} km/s; \
-         threshold {:.3} K; window {:?}; centroid {got:.3} vs {want:.3} km/s",
+        "T_sys {:.3} K ({:+.2} %); residual rms {rms:.4} K, expected {:.4} K ({:.3}x); v_t {:.3} vs {noise_free:.3} km/s; \
+         threshold crossing {:.3} km/s at {:.3} K; window {:?}; centroid {got:.3} vs {want:.3} km/s",
         r.t_sys_k,
         100.0 * t_sys_error,
         r.expected_rms_k,
         rms / r.expected_rms_k,
         tangent.v_max_kms,
+        tangent.threshold_v_kms,
         tangent.threshold_k,
         r.line_window_kms,
     );
@@ -529,9 +536,13 @@ fn sample_file() -> ProcessingFile {
         expected_rms_k: 0.48,
         tangent: Some(Tangent {
             v_max_kms: 110.0,
+            threshold_v_kms: 128.5,
             smoothing_kms: 2.5,
             rms_k: 0.25,
             threshold_k: 1.0,
+            fit_window_kms: (88.5, 158.5),
+            fit_amplitudes_k: [3.25, 19.0, 1.75],
+            fit_rms_k: 0.125,
             r_kpc: 4.25,
             v_kms: 220.0,
         }),
@@ -867,6 +878,7 @@ fn the_rotation_curve_lists_the_stored_tangents_with_the_requested_constants() {
             l_deg: 30.0,
             b_deg: 0.25,
             v_max_kms: 110.0,
+            threshold_v_kms: 128.5,
             smoothing_kms: 2.5,
             threshold_k: 1.0,
             r_kpc: r0 * sin_l,
@@ -891,6 +903,7 @@ fn a_tangent_point_serializes_as_the_shared_fixture() {
         l_deg: 30.0,
         b_deg: 0.25,
         v_max_kms: 110.0,
+        threshold_v_kms: 128.5,
         smoothing_kms: 2.5,
         threshold_k: 1.0,
         r_kpc: 4.25,

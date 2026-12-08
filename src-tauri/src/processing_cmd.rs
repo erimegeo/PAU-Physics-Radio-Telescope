@@ -610,17 +610,20 @@ pub struct TangentPoint {
     /// Mean direction of the ON spectra; its l is the one of the tangent point.
     pub l_deg: f64,
     pub b_deg: f64,
+    /// Terminal velocity v_t from the edge fit (km/s).
     pub v_max_kms: f64,
+    /// The threshold crossing, for comparison (km/s).
+    pub threshold_v_kms: f64,
     pub smoothing_kms: f64,
     pub threshold_k: f64,
     /// R0·sin l (kpc).
     pub r_kpc: f64,
-    /// v_max + V0·sin l (km/s).
+    /// v_t + V0·sin l (km/s).
     pub v_kms: f64,
 }
 
 /// Every local observation whose `processing.json` holds a tangent result, sorted by R, with
-/// R = R0·sin l and V = v_max + V0·sin l recomputed for `r0_kpc` and `v0_kms`, so that all points use
+/// R = R0·sin l and V = v_t + V0·sin l recomputed for `r0_kpc` and `v0_kms`, so that all points use
 /// one set of constants. Damaged files and runs without a tangent are skipped.
 pub fn tangents(store: &Store, r0_kpc: f64, v0_kms: f64) -> Result<Vec<TangentPoint>, CommandError> {
     if !([r0_kpc, v0_kms].iter().all(|v| v.is_finite() && *v > 0.0)) {
@@ -639,6 +642,7 @@ pub fn tangents(store: &Store, r0_kpc: f64, v0_kms: f64) -> Result<Vec<TangentPo
                 l_deg,
                 b_deg,
                 v_max_kms: tangent.v_max_kms,
+                threshold_v_kms: tangent.threshold_v_kms,
                 smoothing_kms: tangent.smoothing_kms,
                 threshold_k: tangent.threshold_k,
                 r_kpc: r0_kpc * sin_l,

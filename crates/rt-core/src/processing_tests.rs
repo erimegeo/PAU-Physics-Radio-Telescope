@@ -400,15 +400,36 @@ fn fit_to_reference_finds_t_sys_the_window_and_the_tangent() {
 
     let tangent = out.tangent.unwrap();
     assert_eq!((tangent.threshold_k, tangent.smoothing_kms), (1.0, 0.0));
-    let v_max = 40.0 + sigma * (2.0 * (30.0 / 0.7f64).ln()).sqrt();
-    assert!((tangent.v_max_kms - v_max).abs() < 0.01, "{} vs {v_max}", tangent.v_max_kms);
+    let crossing = 40.0 + sigma * (2.0 * (30.0 / 0.7f64).ln()).sqrt();
+    assert!((tangent.threshold_v_kms - crossing).abs() < 0.01, "{} vs {crossing}", tangent.threshold_v_kms);
+    // v_t: the edge fit on the unsmoothed T_B from 40 km/s below to 30 km/s above the crossing, as the
+    // same fit on the exact line at the covered grid points gives it.
+    let window = (tangent.threshold_v_kms - 40.0, tangent.threshold_v_kms + 30.0);
+    assert_eq!(tangent.fit_window_kms, window);
+    let (v, t): (Vec<f64>, Vec<f64>) = grid(&out)
+        .into_iter()
+        .zip(&out.velocity.values)
+        .filter(|(_, c)| **c > 0.0)
+        .map(|(v, _)| (v, on_line(v) / 0.7))
+        .unzip();
+    let exact = edge_fit(&v, &t, window).unwrap();
+    assert!((tangent.v_max_kms - exact.v_t_kms).abs() <= 0.05, "v_t {} vs {}", tangent.v_max_kms, exact.v_t_kms);
+    assert!((tangent.fit_rms_k - exact.rms_k).abs() < 1e-3, "fit rms {} vs {}", tangent.fit_rms_k, exact.rms_k);
+    assert!(tangent.v_max_kms < crossing, "v_t {} lies inside the crossing {crossing}", tangent.v_max_kms);
     assert!((tangent.r_kpc - 4.25).abs() < 1e-12);
     assert!((tangent.v_kms - (tangent.v_max_kms + 110.0)).abs() < 1e-9);
 
-    // The default 2.5 km/s boxcar moves a noise-free crossing by f''·w²/24 / |f'|, under 0.1 km/s here.
+    // The default 2.5 km/s boxcar moves a noise-free crossing by f''·w²/24 / |f'|, under 0.1 km/s here;
+    // the fit runs on the unsmoothed T_B, so only its window moves with the crossing.
     let smoothed = a.run(&a.sky(), &fit, &params(None)).unwrap().tangent.unwrap();
     assert_eq!((smoothed.threshold_k, smoothed.smoothing_kms), (1.0, 2.5));
-    assert!((smoothed.v_max_kms - v_max).abs() < 0.1, "{} vs {v_max}", smoothed.v_max_kms);
+    assert!((smoothed.threshold_v_kms - crossing).abs() < 0.1, "{} vs {crossing}", smoothed.threshold_v_kms);
+    assert!(
+        (smoothed.v_max_kms - tangent.v_max_kms).abs() <= 0.1,
+        "v_t {} vs {}",
+        smoothed.v_max_kms,
+        tangent.v_max_kms
+    );
 
     let out = a.run(&a.sky(), &fit, &Params { galactic_l_deg: 120.0, ..params(None) }).unwrap();
     assert_eq!(out.tangent, None);
@@ -751,4 +772,72 @@ fn tangent_velocity_tells_why_there_is_no_crossing() {
     assert_eq!(tangent_velocity(&v, &t, (0.0, 5.0), 2.5), Err(NoCrossing::WindowEdge));
     let rising: Vec<f64> = v.clone();
     assert_eq!(tangent_velocity(&v, &rising, (0.0, 50.0), 2.5), Err(NoCrossing::DataEdge));
+}
+
+#[test]
+fn erfc_matches_the_tabulated_values() {
+    for (x, want) in [(0.0, 1.0), (0.5, 0.4795001222), (1.0, 0.1572992071), (2.0, 0.004677734981), (-1.0, 1.8427007929)]
+    {
+        assert!((erfc(x) - want).abs() <= 2e-7, "erfc({x}) = {} against {want}", erfc(x));
+    }
+}
+
+/// The edge model itself: a = [5, 30, 3] K, v_t = 100 km/s, on a 0.25 km/s grid from 0 to 200 km/s.
+fn edge_profile() -> (Vec<f64>, Vec<f64>) {
+    let v: Vec<f64> = (0..=800).map(|j| 0.25 * f64::from(j)).collect();
+    let model = |v: f64| [5.0, 30.0, 3.0].iter().zip(EDGE_WIDTHS_KMS).map(|(a, w)| a * erfc((v - 100.0) / w)).sum();
+    let t = v.iter().map(|&v| model(v)).collect();
+    (v, t)
+}
+
+#[test]
+fn the_edge_fit_recovers_the_terminal_velocity_of_its_model() {
+    let (v, t) = edge_profile();
+    let fit = edge_fit(&v, &t, (80.0, 150.0)).unwrap();
+    assert!((fit.v_t_kms - 100.0).abs() <= 0.05, "v_t {}", fit.v_t_kms);
+    assert!(
+        fit.amplitudes_k.iter().zip([5.0, 30.0, 3.0]).all(|(a, want)| (a - want).abs() < 1e-3),
+        "{:?}",
+        fit.amplitudes_k
+    );
+    assert!(fit.rms_k < 1e-3, "rms {}", fit.rms_k);
+    assert_eq!(fit.window_kms, (80.0, 150.0));
+}
+
+#[test]
+fn the_edge_fit_finds_the_terminal_velocity_in_noise() {
+    let (v, clean) = edge_profile();
+    for seed in 1..=12 {
+        let mut rng = Rng::new(seed);
+        let t: Vec<f64> = clean.iter().map(|t| t + 0.3 * rng.normal()).collect();
+        let fit = edge_fit(&v, &t, (80.0, 150.0)).unwrap();
+        assert!((fit.v_t_kms - 100.0).abs() <= 1.0, "seed {seed}: v_t {}", fit.v_t_kms);
+    }
+}
+
+#[test]
+fn the_edge_fit_tells_why_there_is_no_edge() {
+    let (v, t) = edge_profile();
+    // The window ends on the edge, so the best v_t sits at its upper end.
+    assert_eq!(edge_fit(&v, &t, (40.0, 90.0)), Err(NoEdge::WindowEdge));
+    assert_eq!(edge_fit(&v, &vec![0.0; v.len()], (80.0, 150.0)), Err(NoEdge::NoAmplitude));
+    // 100 to 102 km/s holds 9 points.
+    assert_eq!(edge_fit(&v, &t, (100.0, 102.0)), Err(NoEdge::TooFewPoints));
+    let notes = [NoEdge::TooFewPoints, NoEdge::NoAmplitude, NoEdge::WindowEdge].map(|e| e.note((88.9, 158.9)));
+    assert!(
+        notes.iter().all(|m| m.starts_with("No tangent velocity: ") && m.contains("88.9 to 158.9 km/s")),
+        "{notes:?}"
+    );
+    assert!(notes[2].contains("the edge fit ended at the edge of its window"), "{}", notes[2]);
+}
+
+#[test]
+fn a_tangent_from_an_older_file_reads_with_the_fit_fields_zero() {
+    let old = r#"{"vMaxKms": 128.9, "smoothingKms": 2.5, "rmsK": 0.1, "thresholdK": 1.0, "rKpc": 4.25, "vKms": 238.9}"#;
+    let t: Tangent = serde_json::from_str(old).unwrap();
+    assert_eq!(t.v_max_kms, 128.9);
+    assert_eq!(
+        (t.threshold_v_kms, t.fit_window_kms, t.fit_amplitudes_k, t.fit_rms_k),
+        (0.0, (0.0, 0.0), [0.0; 3], 0.0)
+    );
 }

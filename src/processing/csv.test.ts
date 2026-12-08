@@ -32,6 +32,8 @@ describe("processingCsv", () => {
       `# Data pack: hi4pi-sky v1, SHA-256 ${"ab".repeat(32)}, effective resolution 10.00°`,
       "# Data pack attribution (the pack used for this run): HI4PI Collaboration 2016, A&A 594, A116",
       "# Warning: The data pack is coarser than the beam; the model uses the pack's resolution.",
+      "# Terminal velocity: v_t = 110.000 km/s from an error-function fit to the edge of T_B, T(v) = sum of a_i erfc((v - v_t)/w_i), a_i >= 0, fixed widths w_i = 6.3, 12.3 and 25.9 km/s, over 88.500 to 158.500 km/s (40 km/s below to 30 km/s above the threshold crossing); fit rms 0.13 K (McClure-Griffiths and Dickey 2007, ApJ 671, 427, Eq. 4)",
+      "# Threshold crossing (for comparison): 128.500 km/s, where T_B smoothed over 2.5 km/s falls below 1.00 K; brightness-threshold methods over-estimate the terminal velocity (McClure-Griffiths and Dickey 2007)",
     ]) {
       expect(header).toContain(text);
     }
@@ -49,6 +51,13 @@ describe("processingCsv", () => {
     expect(header).toContain("# Data pack: none");
     expect(header).toContain("# Target: Untitled observation");
     expect(header).not.toContain("attribution");
+  });
+
+  it("says why there is no terminal velocity", () => {
+    const result = { ...RUN.response.result, tangent: null, tangentNote: "No tangent velocity: the edge fit ended at the edge of its window 30.3 to 100.3 km/s, so the profile has no clear edge there." };
+    const { header } = split(processingCsv(META, { ...RUN, response: { ...RUN.response, result } }));
+    expect(header).toContain("# Terminal velocity: none. No tangent velocity: the edge fit ended at the edge of its window 30.3 to 100.3 km/s");
+    expect(header).not.toContain("Threshold crossing");
   });
 
   it("keeps every header value on its own line", () => {

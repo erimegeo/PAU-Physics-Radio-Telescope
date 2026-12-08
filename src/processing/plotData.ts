@@ -41,7 +41,8 @@ export type StageView = {
   velocityRight?: boolean;
   entries: Entry[];
   bands: PlotBand[];
-  markers: PlotMarker[];
+  /** `name` is the marker's entry in the legend. */
+  markers: (PlotMarker & { name: string })[];
 };
 
 /** Columns on the velocity grid, ascending in velocity; NaN where undefined. */
@@ -129,6 +130,11 @@ export function stageView(stage: Stage, run: Run, format: SpectrumFormat, restHz
     entries.push({ label: `T_B smoothed over ${kms(span)}`, tone: "fine", values: line(result.tBSmoothed), overlay: "smoothed" });
   }
   const tangent = result.tangent;
-  const markers = tangent ? [{ hz: frequencyHz(tangent.vMaxKms, restHz), label: `v_max ${kms(tangent.vMaxKms)}` }] : [];
+  const markers = tangent
+    ? [
+        { hz: frequencyHz(tangent.vMaxKms, restHz), label: `v_t ${kms(tangent.vMaxKms)}`, name: "Terminal velocity v_t (edge fit)" },
+        { hz: frequencyHz(tangent.thresholdVKms, restHz), label: `threshold ${kms(tangent.thresholdVKms)}`, name: "Threshold crossing (for comparison)", quiet: true },
+      ]
+    : [];
   return { axis, ...V_LSR, unit: "kelvin", valueLabel: "Brightness temperature T_B (K)", entries, bands, markers };
 }

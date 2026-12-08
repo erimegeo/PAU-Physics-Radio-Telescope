@@ -37,8 +37,8 @@ export type PlotSeries = {
 
 /** A shaded frequency range [Hz]. */
 export type PlotBand = { lowHz: number; highHz: number; label: string };
-/** A labelled vertical line [Hz]. */
-export type PlotMarker = { hz: number; label: string };
+/** A labelled vertical line [Hz]; `quiet` draws it lighter, for a value shown only for comparison. */
+export type PlotMarker = { hz: number; label: string; quiet?: boolean };
 
 type Props = {
   axis: FrequencyAxis;
@@ -416,13 +416,15 @@ export function SpectrumPlot({
               ),
             )}
             {drawn.length > 0 &&
-              markers.map((marker) => {
+              markers.map((marker, index) => {
                 const mx = x(marker.hz);
                 const left = mx > MARGIN.left + plotWidth - 130;
+                const quiet = marker.quiet ? " quiet" : "";
                 return (
                   <g key={marker.label}>
-                    <line className="marker" x1={mx} x2={mx} y1={MARGIN.top} y2={bottom} />
-                    <text className="marker-label" x={mx + (left ? -6 : 6)} y={MARGIN.top + 24} textAnchor={left ? "end" : "start"}>
+                    <line className={`marker${quiet}`} x1={mx} x2={mx} y1={MARGIN.top} y2={bottom} />
+                    {/* One label per line of text, so neighbouring markers do not overprint. */}
+                    <text className={`marker-label${quiet}`} x={mx + (left ? -6 : 6)} y={MARGIN.top + 24 + index * 15} textAnchor={left ? "end" : "start"}>
                       {marker.label}
                     </text>
                   </g>

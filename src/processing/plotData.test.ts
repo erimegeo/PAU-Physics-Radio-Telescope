@@ -69,7 +69,7 @@ describe("stageView", () => {
     expect(velocityKms(band.highHz, HI_REST_HZ)).toBeCloseTo(-60, 9);
   });
 
-  it("plots T_B with its overlays and marks v_max", () => {
+  it("plots T_B with its overlays and marks v_t and, quieter, the threshold crossing", () => {
     expect(labels("calibrated")).toEqual([
       ["T_B", "primary", null],
       ["Reference (pack T_B)", "accent", "reference"],
@@ -80,8 +80,12 @@ describe("stageView", () => {
     const calibrated = view("calibrated");
     expect([calibrated.unit, calibrated.xLabel, calibrated.velocityRight]).toEqual(["kelvin", "v_LSR (km/s)", true]);
     expect(calibrated.entries[4].values).toEqual([0, 26.75, 0]);
-    expect(calibrated.markers.map((m) => m.label)).toEqual(["v_max 110.0 km/s"]);
+    expect(calibrated.markers.map((m) => [m.label, m.name, m.quiet ?? false])).toEqual([
+      ["v_t 110.0 km/s", "Terminal velocity v_t (edge fit)", false],
+      ["threshold 128.5 km/s", "Threshold crossing (for comparison)", true],
+    ]);
     expect(velocityKms(calibrated.markers[0].hz, HI_REST_HZ)).toBeCloseTo(110, 9);
+    expect(velocityKms(calibrated.markers[1].hz, HI_REST_HZ)).toBeCloseTo(128.5, 9);
   });
 
   it("names the span the boxcar averaged and hides the baseline shape of a constant baseline", () => {

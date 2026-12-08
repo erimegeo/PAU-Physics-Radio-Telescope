@@ -7,6 +7,7 @@
   "startedAt": "2026-12-08T20:00:00.000Z",
   "targetName": "l = 30°",
   "thresholdK": 1.0,
+  "thresholdVKms": 128.5,
   "vKms": 220.0,
   "vMaxKms": 110.0
 }

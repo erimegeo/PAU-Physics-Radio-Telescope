@@ -8,8 +8,9 @@ import { flaggedCounts } from "./useRecording";
 describe("resultRows", () => {
   it("gives every result with its unit and the agreed decimals", () => {
     expect(resultRows(RUN)).toEqual([
-      ["v_max", "110.0 km/s"],
-      ["Threshold", "1.00 K (3σ, at least 1 K)"],
+      ["Terminal velocity v_t", "110.0 km/s"],
+      ["Edge fit rms", "0.13 K"],
+      ["Threshold crossing (for comparison)", "128.5 km/s at 1.00 K"],
       ["Smoothing", "2.5 km/s"],
       ["R", "4.25 kpc"],
       ["V(R)", "220.0 km/s"],
@@ -33,7 +34,8 @@ describe("resultRows", () => {
       response: { ...RUN.response, result, sky: null, residualRmsK: null },
     };
     const labels = resultRows(run).map(([label]) => label);
-    expect(labels).not.toContain("v_max");
+    expect(labels).not.toContain("Terminal velocity v_t");
+    expect(labels).not.toContain("Threshold crossing (for comparison)");
     expect(labels).not.toContain("T_rx");
     expect(labels).toContain("T_sys on the load");
     expect(labels).not.toContain("rms of residual (T_B − model, line window)");

@@ -248,10 +248,16 @@ window, next to the rms the radiometer equation predicts for the ON and referenc
 the profile agrees with the survey within the noise. A ratio slightly above 1 is expected, since the
 line's own power adds noise; in a drift scan it can be well below 1, because spectra with different
 LSR corrections are interpolated between channels, which averages part of the noise.
-v<sub>max</sub> is the largest velocity where the profile, smoothed over 2.5 km s⁻¹, exceeds
-max(3σ, 1 K); without the smoothing, noise on the shallow edge of the line pushes v<sub>max</sub>
-outward by several km s⁻¹. *R* and *V*(*R*) follow from the tangent-point
-formula in [Scientific background](#scientific-background) with the mean *l* of the ON spectra.
+The terminal velocity v<sub>t</sub> comes from fitting the upper edge of the profile with three error
+functions of fixed widths 6.3, 12.3 and 25.9 km s⁻¹,
+*T*(*v*) = Σ *a*<sub>i</sub> erfc((*v* − v<sub>t</sub>)/Δ*v*<sub>i</sub>) with *a*<sub>i</sub> ≥ 0
+(McClure-Griffiths and Dickey 2007), over the unsmoothed profile from 40 km s⁻¹ below to 30 km s⁻¹
+above the threshold crossing. The threshold crossing, the largest velocity where the profile
+smoothed over 2.5 km s⁻¹ exceeds max(3σ, 1 K), is shown beside it for comparison: brightness
+thresholds over-estimate the terminal velocity, and with the 3.7° beam of a 4 m dish the crossing
+lies about 20 km s⁻¹ above v<sub>t</sub> on the HI4PI sky. *R* and *V*(*R*) follow from the
+tangent-point formula in [Scientific background](#scientific-background) with v<sub>t</sub> as
+v<sub>max</sub> and the mean *l* of the ON spectra.
 Each run is kept in the observation's `processing.json`; the rotation curve plots every observation
 with a tangent result beside a flat curve at *V*<sub>0</sub>.
 
@@ -503,7 +509,10 @@ from whatever repository its `.env` names.
 | `pnpm test:integration` | End-to-end upload of an observation produced by the Rust code |
 
 The acceptance cases also run against the real sky pack, which is not in the repository:
-`RT_REAL_PACK=path/to/hi4pi-sky-v1.rtpack cargo test -p pau-radio-telescope --release -- --ignored real_pack --nocapture`.
+`RT_REAL_PACK=path/to/hi4pi-sky-v1.rtpack cargo test -p pau-radio-telescope --release --lib -- --ignored real_pack --nocapture --test-threads=1`.
+With the 10° test pack the *l* = 60° profile has no edge the fit can place inside its window, so that
+case checks that the run and the noise-free profile agree there is none; with the real pack all five
+longitudes give v<sub>t</sub>.
 
 The astronomy tests compare against `crates/rt-core/tests/fixtures/astro.json`; regenerate it with `python3 scripts/astro-fixtures.py` in a virtualenv that has `astropy` (developer machines only, no network needed).
 
@@ -593,6 +602,8 @@ this project, **U** unverified, **T** a team decision.
 - Kraus, J. D. 1986, *Radio Astronomy*, 2nd ed., Cygnus-Quasar Books.
 - Li, H.-Y., and Hu, J.-H. 2024, The rotation curve and spiral structure of the Milky Way from the
   hydrogen 21-cm line detection with a campus radio telescope, arXiv:2404.17893.
+- McClure-Griffiths, N. M., and Dickey, J. M. 2007, *The Astrophysical Journal* 671, 427
+  (arXiv:0708.0870).
 - Reid, M. J., et al. 2019, *The Astrophysical Journal* 885, 131.
 - Rogers, A. E. E., and Kimball, L. 1999, Measurement of Galactic rotation curve using 21-cm
   hydrogen emission, Haystack Observatory SRT Memo 006.

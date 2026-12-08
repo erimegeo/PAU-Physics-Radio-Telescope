@@ -2,10 +2,12 @@
 //! synthetic recordings with the pack as the sky, written to a temporary store as the app writes them,
 //! processed through the command functions. Every case: 4 m dish, 1 s spectra, the default band (2048
 //! channels, 2.4 MHz), the default site, the target at least 30° high, the fit to the pack model and the
-//! default parameters (2.5 km/s tangent smoothing, ruling R16).
+//! default parameters (2.5 km/s smoothing for the threshold crossing, ruling R16). v_t is the edge fit's
+//! terminal velocity (ruling R21), compared with the same method on the noise-free pack profile.
 //!
 //! Each case runs with the committed test pack; its `real_pack_` twin is ignored and reads the pack file
-//! named by `RT_REAL_PACK` (`cargo test -p pau-radio-telescope --release -- --ignored real_pack --nocapture`).
+//! named by `RT_REAL_PACK` (`cargo test -p pau-radio-telescope --release --lib -- --ignored real_pack
+//! --nocapture --test-threads=1`).
 //! The manual T_sys and Y-factor paths are tested in rt-core (`manual_calibration_recovers_the_line`,
 //! `y_factor_gives_receiver_and_system_temperature`, `y_factor_calibration_runs_through_the_pipeline`).
 
@@ -15,7 +17,7 @@ use rt_core::synthetic::SyntheticParams;
 use rt_observe::SyncState;
 use serde_json::{Value, json};
 
-use super::tests::{ETA, Lab, T_SYS_K, noise_free_v_max, params, tracking, transit};
+use super::tests::{ETA, Lab, T_SYS_K, noise_free_v_t, params, tracking, transit};
 use super::*;
 
 /// System temperature on a 50 Ω load at the ambient 290 K: the receiver temperature of the synthetic sky
@@ -54,8 +56,12 @@ struct Outcome {
     /// Diagnostic only: √mean((T_on + T_A)²)/T_on over the residual's points. Radiometer noise scales with
     /// T_on + T_A, and `expected_k` takes T_A = 0 (outside the line window).
     line_factor: f64,
-    v_max_kms: f64,
+    v_t_kms: f64,
     noise_free_kms: f64,
+    /// For information: the threshold crossing, and the first-quadrant terminal velocity curve of
+    /// McClure-Griffiths and Dickey 2016 (ApJ 831, 124, Fig. 3), 172.5·(1 − sin l) + 20.7 km/s.
+    threshold_v_kms: f64,
+    published_kms: f64,
     l_deg: f64,
     r_kpc: f64,
     v_kms: f64,
@@ -63,23 +69,30 @@ struct Outcome {
 
 impl Outcome {
     fn of(case: impl Into<String>, out: &ProcessResponse, synthetic_t_sys_k: f64) -> Self {
+        let case = case.into();
         let r = &out.result;
-        let tangent = r.tangent.unwrap_or_else(|| panic!("no tangent: {:?}", r.tangent_note));
+        let tangent = r.tangent.unwrap_or_else(|| panic!("{case}: no tangent: {:?}", r.tangent_note));
         // Every ON recording here has T_sys = 150 K; the model on the grid is on the T_B scale.
         let (lo, hi) = r.line_window_kms;
         let squares: Vec<f64> = (out.model_t_b_on_grid.as_ref().unwrap().iter().enumerate())
             .filter(|(j, _)| (lo..=hi).contains(&(r.velocity.v0_kms + *j as f64 * r.velocity.dv_kms)))
             .filter_map(|(_, m)| m.map(|m| ((T_SYS_K + ETA * m) / T_SYS_K).powi(2)))
             .collect();
+        let residual_k = out.residual_rms_k.unwrap_or_else(|| panic!("{case}: no residual rms against the pack"));
+        let model = out.model_k.as_ref().unwrap();
+        let noise_free_kms = noise_free_v_t(r, model, tangent.smoothing_kms, tangent.threshold_k)
+            .unwrap_or_else(|note| panic!("{case}: no noise-free tangent: {note}"));
         Self {
-            case: case.into(),
+            case,
             t_sys_k: r.t_sys_k,
             synthetic_t_sys_k,
-            residual_k: out.residual_rms_k.unwrap(),
+            residual_k,
             expected_k: r.expected_rms_k,
             line_factor: (squares.iter().sum::<f64>() / squares.len() as f64).sqrt(),
-            v_max_kms: tangent.v_max_kms,
-            noise_free_kms: noise_free_v_max(r, out.model_k.as_ref().unwrap()),
+            v_t_kms: tangent.v_max_kms,
+            noise_free_kms,
+            threshold_v_kms: tangent.threshold_v_kms,
+            published_kms: 172.5 * (1.0 - out.direction.l_deg.to_radians().sin()) + 20.7,
             l_deg: out.direction.l_deg,
             r_kpc: tangent.r_kpc,
             v_kms: tangent.v_kms,
@@ -91,12 +104,12 @@ impl Outcome {
     }
 
     fn passes(&self) -> bool {
-        self.ratio() < 1.5 && (self.v_max_kms - self.noise_free_kms).abs() <= 3.0
+        self.ratio() < 1.5 && (self.v_t_kms - self.noise_free_kms).abs() <= 3.0
     }
 
     fn row(&self) -> String {
         format!(
-            "| {} | {:.2} | {:.0} | {:.4} | {:.4} | {:.3} | {:.3} | {:.2} | {:.2} | {:+.2} | {:.3} | {:.3} | {:.1} | {} |",
+            "| {} | {:.2} | {:.0} | {:.4} | {:.4} | {:.3} | {:.3} | {:.2} | {:.2} | {:+.2} | {:.2} | {:.1} | {:+.1} | {:.3} | {:.3} | {:.1} | {} |",
             self.case,
             self.t_sys_k,
             self.synthetic_t_sys_k,
@@ -104,9 +117,12 @@ impl Outcome {
             self.expected_k,
             self.ratio(),
             self.line_factor,
-            self.v_max_kms,
+            self.v_t_kms,
             self.noise_free_kms,
-            self.v_max_kms - self.noise_free_kms,
+            self.v_t_kms - self.noise_free_kms,
+            self.threshold_v_kms,
+            self.published_kms,
+            self.v_t_kms - self.published_kms,
             self.l_deg,
             self.r_kpc,
             self.v_kms,
@@ -118,22 +134,34 @@ impl Outcome {
 /// Prints every row before checking any, so a failure still reports all the numbers.
 fn check(outcomes: &[Outcome]) {
     eprintln!(
-        "| Case | T_sys fit (K) | synthetic (K) | residual rms (K) | expected (K) | ratio | line factor | v_max | noise-free | Δ (km/s) | l (°) | R (kpc) | V (km/s) | |"
+        "| Case | T_sys fit (K) | synthetic (K) | residual rms (K) | expected (K) | ratio | line factor | v_t | noise-free | Δ (km/s) | threshold crossing | MG&D 2016 | v_t − MG&D | l (°) | R (kpc) | V (km/s) | |"
     );
     for outcome in outcomes {
         eprintln!("{}", outcome.row());
     }
     for o in outcomes {
         assert!(o.ratio() < 1.5, "{}: residual rms {} K is not below 1.5 × {} K", o.case, o.residual_k, o.expected_k);
-        let off = o.v_max_kms - o.noise_free_kms;
+        let off = o.v_t_kms - o.noise_free_kms;
         assert!(
             off.abs() <= 3.0,
-            "{}: v_max {} km/s is {off:+.2} km/s from the noise-free {}",
+            "{}: v_t {} km/s is {off:+.2} km/s from the noise-free {}",
             o.case,
-            o.v_max_kms,
+            o.v_t_kms,
             o.noise_free_kms
         );
     }
+}
+
+/// Neither the run nor the same method on the noise-free pack profile finds an edge: both fits end at the
+/// edge of their windows. The noise-free search uses the default 2.5 km/s and the 1 K floor of the
+/// threshold (3σ of every run here is below 1 K).
+fn no_edge_in_either(out: &ProcessResponse, l: f64) {
+    let r = &out.result;
+    let note = r.tangent_note.as_deref().unwrap_or_else(|| panic!("l = {l}°: a tangent {:?}", r.tangent));
+    let noise_free = noise_free_v_t(r, out.model_k.as_ref().unwrap(), 2.5, 1.0).unwrap_err();
+    eprintln!("(a) l = {l}°: {note} Noise-free: {noise_free}");
+    let reason = "the edge fit ended at the edge of its window";
+    assert!(note.contains(reason) && noise_free.contains(reason), "l = {l}°: {note} / noise-free: {noise_free}");
 }
 
 fn no_spectra_below_the_horizon(out: &ProcessResponse) {
@@ -184,14 +212,20 @@ fn sky(id: &str) -> Value {
 }
 
 /// (a) l = 20° to 60°, tracking, each with a sky reference in the suggested direction; the rotation curve
-/// then has the five points.
-fn tracking_with_sky_references(lab: &Lab) {
+/// then has a point for each. `no_edge`: longitudes where the pack's own noise-free profile has no edge
+/// inside the fit window, and the run must agree (the 10° test pack at 60°: its wing is smeared over more
+/// than the 40 km/s below the threshold crossing, so the best v_t sits at the window's lower end).
+fn tracking_with_sky_references(lab: &Lab, no_edge: &[f64]) {
     let mut outcomes = Vec::new();
     let mut ids = Vec::new();
     for (k, l) in LONGITUDES.into_iter().enumerate() {
         let (on, off) = target_and_sky_reference(lab, l, 100 + 10 * k as u32);
         let out = fit(lab, &on, sky(&off));
         assert_eq!(out.direction.l_deg.round(), l);
+        if no_edge.contains(&l) {
+            no_edge_in_either(&out, l);
+            continue;
+        }
         outcomes.push(Outcome::of(format!("(a) l = {l}°"), &out, T_SYS_K));
         ids.push((on, l));
     }
@@ -199,7 +233,7 @@ fn tracking_with_sky_references(lab: &Lab) {
 
     for (r0, v0) in [(8.5, 220.0), (8.15, 236.0)] {
         let points = tangents(&lab.store, r0, v0).unwrap();
-        assert_eq!(points.len(), 5, "only the five targets were processed");
+        assert_eq!(points.len(), LONGITUDES.len() - no_edge.len(), "one point for each target with an edge");
         for (id, l) in &ids {
             let p = points.iter().find(|p| &p.id == id).unwrap();
             let sin_l = l.to_radians().sin();
@@ -327,7 +361,7 @@ fn old_and_downloaded_observations(lab: &Lab) {
 
 #[test]
 fn a_tracking_with_sky_references() {
-    tracking_with_sky_references(&Lab::new());
+    tracking_with_sky_references(&Lab::new(), &[60.0]);
 }
 
 #[test]
@@ -348,7 +382,7 @@ fn d_old_and_downloaded_observations() {
 #[test]
 #[ignore = "needs the real pack in RT_REAL_PACK"]
 fn real_pack_a_tracking_with_sky_references() {
-    tracking_with_sky_references(&real_lab());
+    tracking_with_sky_references(&real_lab(), &[]);
 }
 
 #[test]

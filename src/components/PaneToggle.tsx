@@ -17,12 +17,13 @@ export function Toggle({ pressed, onClick, tone, children }: { pressed: boolean;
   );
 }
 
-export function Key({ tone, children }: { tone: PlotSeries["tone"] | "burst"; children: ReactNode }) {
+/** A series' line, a vertical line (a burst, or a plot marker, `quiet` for a lighter one). */
+export function Key({ tone, children }: { tone: PlotSeries["tone"] | "burst" | "marker" | "quiet-marker"; children: ReactNode }) {
   return (
     <span className="pane-key">
       <svg className="key" viewBox="0 0 14 8" width="14" height="8" aria-hidden="true">
-        {tone === "burst" ? (
-          <line className="burst-line" x1="7" y1="0" x2="7" y2="8" />
+        {tone === "burst" || tone === "marker" || tone === "quiet-marker" ? (
+          <line className={{ burst: "burst-line", marker: "marker", "quiet-marker": "marker quiet" }[tone]} x1="7" y1="0" x2="7" y2="8" />
         ) : (
           <line className={`series ${tone}`} x1="1" y1="4" x2="13" y2="4" />
         )}

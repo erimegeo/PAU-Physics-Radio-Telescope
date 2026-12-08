@@ -36,6 +36,17 @@ function line(text: string): string {
   return text.replace(/\s*[\r\n]+\s*/g, " ");
 }
 
+/** The terminal velocity and the threshold crossing, with the method and its source; or why there is none. */
+function tangentText(run: Run): string[] {
+  const { tangent, tangentNote, smoothingSpanKms } = run.response.result;
+  if (!tangent) return [`Terminal velocity: none. ${tangentNote ?? ""}`];
+  const [lo, hi] = tangent.fitWindowKms;
+  return [
+    `Terminal velocity: v_t = ${velocity(tangent.vMaxKms)} km/s from an error-function fit to the edge of T_B, T(v) = sum of a_i erfc((v - v_t)/w_i), a_i >= 0, fixed widths w_i = 6.3, 12.3 and 25.9 km/s, over ${velocity(lo)} to ${velocity(hi)} km/s (40 km/s below to 30 km/s above the threshold crossing); fit rms ${formatNumber(tangent.fitRmsK, 2)} K (McClure-Griffiths and Dickey 2007, ApJ 671, 427, Eq. 4)`,
+    `Threshold crossing (for comparison): ${velocity(tangent.thresholdVKms)} km/s, where T_B smoothed over ${smoothingSpanKms || tangent.smoothingKms} km/s falls below ${formatNumber(tangent.thresholdK, 2)} K; brightness-threshold methods over-estimate the terminal velocity (McClure-Griffiths and Dickey 2007)`,
+  ];
+}
+
 function cell(value: number): string {
   return Number.isFinite(value) ? String(value) : "";
 }
@@ -65,6 +76,7 @@ export function processingCsv(observation: CsvObservation, run: Run): string {
     `Main-beam efficiency eta = ${params.eta}${params.eta === DEFAULT_PARAMS.eta ? " (assumed team value)" : ""}`,
     `Baseline: degree ${params.baselineDegree}; line window ${velocity(lo)} to ${velocity(hi)} km/s (${params.lineWindowKms ? "manual" : "from the sky model"})`,
     `Rotation constants: R0 = ${params.r0Kpc} kpc, V0 = ${params.v0Kms} km/s${preset ? ` (${preset.label})` : ""}; tangent smoothing ${params.tangentSmoothingKms} km/s`,
+    ...tangentText(run),
     `Beam FWHM: ${formatNumber(response.beamFwhmDeg, 2)}°`,
     sky
       ? `Data pack: ${sky.name} v${sky.version}, SHA-256 ${sky.sha256}, effective resolution ${formatNumber(sky.effectiveFwhmDeg, 2)}°`

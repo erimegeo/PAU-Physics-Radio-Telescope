@@ -36,17 +36,26 @@ its release notes and shown to users in the update dialog.
   averaged.
 - Baseline: a polynomial of degree 0 to 3 (default 1) fitted outside the line window, which by
   default is where the pack's T_B exceeds 0.5 K, widened by 10 km/s on each side.
-- Tangent velocity: v_max is the largest velocity where T_B exceeds max(3σ, 1 K), and R = R0 sin l,
-  V = v_max + V0 sin l (Binney and Merrifield 1998) with the IAU constants 8.5 kpc and 220 km/s
-  (Kerr and Lynden-Bell 1986) or 8.15 kpc and 236 km/s (Reid et al. 2019). The search runs on T_B
-  smoothed over 2.5 km/s, about two HI4PI channels: on the raw 0.25 km/s channels the noise on the
-  shallow edge of the line moved the last crossing outward, by 2.9 to 12.3 km/s in all 12 synthetic
-  test runs; smoothed, it stays within 3 km/s of the noise-free value. Fitting an error function to
-  the line edge (McClure-Griffiths and Dickey 2007, ApJ 671, 427) is the alternative; it is not
-  implemented.
-- Results: v_max, R, V(R), the mean (l, b), the rms of the residual against the pack's profile next
-  to the rms the radiometer equation predicts for the ON and reference times, the flagged share,
-  T_sys and the data pack used.
+- Terminal velocity: v_t is fitted to the upper edge of the line as three error functions,
+  T(v) = Σ a_i erfc((v − v_t)/Δv_i) with a_i ≥ 0 and the widths Δv_i = 6.3, 12.3 and 25.9 km/s
+  held fixed (McClure-Griffiths and Dickey 2007, ApJ 671, 427, Eq. 4, mirrored for the first
+  quadrant; the widths are their cold, warm and fast components), over the unsmoothed T_B from
+  40 km/s below to 30 km/s above the threshold crossing, with v_t tried in steps of 0.05 km/s. Then
+  R = R0 sin l and V = v_t + V0 sin l (Binney and Merrifield 1998) with the IAU constants 8.5 kpc
+  and 220 km/s (Kerr and Lynden-Bell 1986) or 8.15 kpc and 236 km/s (Reid et al. 2019). On the
+  HI4PI pack with the 4 m beam the fit gives 129.7, 109.0, 81.2, 66.3 and 40.1 km/s at l = 20°,
+  30°, 40°, 50° and 60°.
+- Threshold crossing, shown beside v_t for comparison and placing the fit's window: the largest
+  velocity where T_B smoothed over 2.5 km/s, about two HI4PI channels, exceeds max(3σ, 1 K).
+  Brightness-threshold methods over-estimate the terminal velocity (McClure-Griffiths and Dickey
+  2007); with the 3.7° beam of a 4 m dish the crossing lies 14 to 24 km/s above the fitted v_t at
+  l = 20° to 60° on the HI4PI pack. The smoothing keeps noise on the shallow edge of the line from
+  moving the crossing outward, by 2.9 to 12.3 km/s on the raw 0.25 km/s channels in 12 synthetic
+  test runs.
+- Results: v_t with the rms of its fit, the threshold crossing, R, V(R), the mean (l, b), the rms of
+  the residual against the pack's profile next to the rms the radiometer equation predicts for the ON
+  and reference times, the flagged share, T_sys and the data pack used. The calibrated profile marks
+  v_t, and the threshold crossing more lightly.
 - Rotation curve: V against R for every observation on this computer whose processing found a
   tangent velocity, all with the chosen constants, beside a flat curve at V0. A point opens its
   observation, and the points export as CSV with the constants and their sources.
@@ -67,8 +76,8 @@ its release notes and shown to users in the update dialog.
   computer.
 - New file `processing.json` next to the spectra: the last processing run of the observation, its
   request (ranges, reference, calibration, pack and parameters) and its result (the channel means,
-  every series on the velocity grid, the results, the pack's name, version, SHA-256 and attribution,
-  the warnings), with its own schema version 1, the app version and the time. Each run replaces it;
+  every series on the velocity grid, the results with v_t, its fit window, amplitudes and rms and the
+  threshold crossing, the pack's name, version, SHA-256 and attribution, the warnings), with its own schema version 1, the app version and the time. Each run replaces it;
   it stays on the computer and is never uploaded.
 - Spectrum values, units and the observation schema (version 2) are unchanged.
 

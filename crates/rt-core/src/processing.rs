@@ -9,8 +9,8 @@
 //! | Temperature | T = r·(T_sys + T_ref) − T_sys, so after the baseline projection P: T = P(r)·T_sys + P(r·T_ref) | derived; T_ref = 0 gives T = (P_on − P_ref)/P_ref·T_sys |
 //! | Y factor | Y = P̄_hot/P̄_cold, T_rx = (T_hot − Y·T_cold)/(Y − 1), T_sys = T_rx + T_cold | arXiv:0903.0562; Pozar, Microwave Engineering |
 //! | Fit | T_sys = Σ P(a)·(T_model − P(b)) / Σ P(a)² over the line window | least squares |
-//! | Smoothing | T_B averaged over a boxcar of `tangent_smoothing_kms` (default 2.5 km/s, about two HI4PI channels) before the tangent search | the last crossing on 0.25 km/s channels is biased outward by noise on a shallow wing (task 3 review, ruling R16); fitting an error function to the wing (McClure-Griffiths and Dickey 2007, ApJ 671, 427, arXiv:0708.0870) is the alternative, not implemented |
-//! | Tangent | threshold max(3σ, 1 K), σ the rms of the smoothed T_B outside the line window; v_max the largest velocity in the window where the smoothed T_B exceeds it; R = R0·sin l, V = v_max + V0·sin l, for 0° < l < 90° | Binney and Merrifield 1998 |
+//! | Smoothing | T_B averaged over a boxcar of `tangent_smoothing_kms` (default 2.5 km/s, about two HI4PI channels); it feeds only the threshold crossing that anchors the edge fit's window | the last crossing on 0.25 km/s channels is biased outward by noise on a shallow wing (task 3 review, ruling R16) |
+//! | Tangent | threshold crossing v_thr: the largest velocity in the line window where the smoothed T_B exceeds max(3σ, 1 K), σ its rms outside the line window (kept for comparison); terminal velocity v_t: least-squares fit of T(v) = Σ a_i·erfc((v − v_t)/Δv_i), a_i ≥ 0, Δv_i = 6.3, 12.3, 25.9 km/s fixed, to the unsmoothed T_B in [v_thr − 40, v_thr + 30] km/s, v_t searched in 0.05 km/s steps; R = R0·sin l, V = v_t + V0·sin l, for 0° < l < 90° | McClure-Griffiths and Dickey 2007, ApJ 671, 427 (arXiv:0708.0870): Eq. 4 (written for the fourth quadrant, mirrored here), the widths of their abstract, and their Conclusions (threshold methods over-estimate the terminal velocity); the window is our choice; Binney and Merrifield 1998 |
 //! | Noise | σ = (T_sys + T̄)·√(1/(Δν·t_on) + 1/(Δν·t_ref)) | radiometer equation |
 //!
 //! T_ref is the expected line η·T_B in the reference direction (0 for a load). a and b are the
@@ -37,6 +37,18 @@ const LINE_LEVEL_K: f64 = 0.5;
 const LINE_MARGIN_KMS: f64 = 10.0;
 /// Lower limit of the tangent threshold (K).
 const MIN_THRESHOLD_K: f64 = 1.0;
+/// The widths McClure-Griffiths and Dickey 2007 fitted (abstract: cold, warm and fast components;
+/// Δv = √2·σ_v), fixed here so the fit is linear in the amplitudes (km/s).
+const EDGE_WIDTHS_KMS: [f64; 3] = [6.3, 12.3, 25.9];
+/// The edge fit's window reaches this far below and above the threshold crossing (km/s): our choice,
+/// the paper states no velocity window.
+pub const EDGE_FIT_BELOW_KMS: f64 = 40.0;
+pub const EDGE_FIT_ABOVE_KMS: f64 = 30.0;
+/// Step of the v_t search (km/s), the fewest points a fit needs, and how close to a window end a v_t
+/// counts as stuck there (km/s).
+const EDGE_STEP_KMS: f64 = 0.05;
+const EDGE_MIN_POINTS: usize = 10;
+const EDGE_END_KMS: f64 = 1.0;
 /// A fractional channel position this close to a channel is taken as that channel.
 const SNAP: f64 = 1e-6;
 
@@ -139,7 +151,8 @@ pub struct Params {
     pub v0_kms: f64,
     /// Integration time of one spectrum (s), the same for the ON and reference recordings.
     pub integration_s: f64,
-    /// Width of the boxcar applied to T_B before the tangent search (km/s, default 2.5); 0 for none.
+    /// Width of the boxcar applied to T_B for the threshold crossing that anchors the edge fit (km/s,
+    /// default 2.5); 0 for none.
     pub tangent_smoothing_kms: f64,
 }
 
@@ -194,8 +207,8 @@ pub struct Processed {
     pub t_a: Vec<f64>,
     /// T_B = T_A/η.
     pub t_b: Vec<f64>,
-    /// T_B smoothed with the boxcar of `tangent_smoothing_kms` ([`boxcar`]), the profile the tangent
-    /// search runs on; 0 at uncovered points. Empty in older files.
+    /// T_B smoothed with the boxcar of `tangent_smoothing_kms` ([`boxcar`]), the profile the threshold
+    /// crossing is found on; 0 at uncovered points. Empty in older files.
     #[serde(default)]
     pub t_b_smoothed: Vec<f64>,
     /// Velocity span the boxcar actually averaged ([`boxcar_span_kms`]); 0 in older files.
@@ -212,26 +225,42 @@ pub struct Processed {
     /// line window (the ON system temperature, T̄ = 0 there); t_on and t_ref are the numbers of ON and
     /// reference spectra with at least one unflagged channel times `integration_s`.
     pub expected_rms_k: f64,
-    /// Only for 0° < l < 90°, a threshold crossing inside the line window and covered data.
+    /// Only for 0° < l < 90°, a threshold crossing inside the line window and covered data, and an edge
+    /// fit around it.
     pub tangent: Option<Tangent>,
     /// Why `tangent` is `None`, one sentence; `None` when there is a tangent.
     pub tangent_note: Option<String>,
 }
 
+/// The terminal velocity from the edge fit, and the threshold crossing that anchored its window.
+/// Fields added with the edge fit are 0 in older files, whose `v_max_kms` is the threshold crossing.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tangent {
-    /// Largest velocity where the smoothed T_B exceeds the threshold, interpolated at the crossing (km/s).
+    /// Terminal velocity v_t from the edge fit ([`edge_fit`], km/s).
     pub v_max_kms: f64,
-    /// Boxcar width applied to T_B (km/s).
+    /// Largest velocity where the smoothed T_B exceeds the threshold, interpolated at the crossing (km/s);
+    /// kept for comparison.
+    #[serde(default)]
+    pub threshold_v_kms: f64,
+    /// Boxcar width applied to T_B for the threshold crossing (km/s).
     pub smoothing_kms: f64,
     /// Rms of the smoothed T_B outside the line window (K).
     pub rms_k: f64,
     /// max(3·rms_k, 1 K) on the T_B scale.
     pub threshold_k: f64,
+    /// Velocities the edge fit used (km/s).
+    #[serde(default)]
+    pub fit_window_kms: (f64, f64),
+    /// a_i of the widths 6.3, 12.3 and 25.9 km/s (K).
+    #[serde(default)]
+    pub fit_amplitudes_k: [f64; 3],
+    /// Rms of T_B less the fitted edge inside the fit window (K).
+    #[serde(default)]
+    pub fit_rms_k: f64,
     /// R = R0·sin l (kpc).
     pub r_kpc: f64,
-    /// V = v_max + V0·sin l (km/s).
+    /// V = v_t + V0·sin l (km/s).
     pub v_kms: f64,
 }
 
@@ -518,12 +547,19 @@ pub fn polyfit(x: &[f64], y: &[f64], w: &[f64], degree: usize) -> Vec<f64> {
             a[r][m] += w * powers[r] * y;
         }
     }
-    let norm = a[0][0];
+    solve(a).unwrap_or_default()
+}
+
+/// Solves the augmented system [A | b] (m rows of m + 1 values) by Gaussian elimination with partial
+/// pivoting; `None` when it is singular (a pivot at most 1e-12 of A's first diagonal element).
+fn solve(mut a: Vec<Vec<f64>>) -> Option<Vec<f64>> {
+    let m = a.len();
+    let norm = a[0][0].abs();
     for col in 0..m {
         let pivot = (col..m).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs())).unwrap_or(col);
         let size = a[pivot][col].abs();
         if size.is_nan() || size <= 1e-12 * norm {
-            return Vec::new();
+            return None;
         }
         a.swap(col, pivot);
         let pivot_row = a[col].clone();
@@ -532,12 +568,12 @@ pub fn polyfit(x: &[f64], y: &[f64], w: &[f64], degree: usize) -> Vec<f64> {
             row.iter_mut().zip(&pivot_row).skip(col).for_each(|(x, p)| *x -= factor * p);
         }
     }
-    let mut coefficients = vec![0.0; m];
+    let mut x = vec![0.0; m];
     for r in (0..m).rev() {
-        let known: f64 = (r + 1..m).map(|c| a[r][c] * coefficients[c]).sum();
-        coefficients[r] = (a[r][m] - known) / a[r][r];
+        let known: f64 = (r + 1..m).map(|c| a[r][c] * x[c]).sum();
+        x[r] = (a[r][m] - known) / a[r][r];
     }
-    coefficients
+    Some(x)
 }
 
 fn polyval(coefficients: &[f64], x: f64) -> f64 {
@@ -657,6 +693,138 @@ pub fn tangent_velocity(
     }
     let f = (t_b[last] - threshold_k) / (t_b[last] - t_b[next]);
     Ok(v_kms[last] + f * (v_kms[next] - v_kms[last]))
+}
+
+/// erfc(x) by Abramowitz and Stegun 1964, eq. 7.1.26 (absolute error ≤ 1.5e-7).
+fn erfc(x: f64) -> f64 {
+    if x < 0.0 {
+        return 2.0 - erfc(-x);
+    }
+    let t = 1.0 / (1.0 + 0.3275911 * x);
+    t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429)))) * (-x * x).exp()
+}
+
+/// The fitted edge T(v) = Σ a_i·erfc((v − v_t)/Δv_i) of [`edge_fit`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EdgeFit {
+    pub v_t_kms: f64,
+    /// a_i of the widths 6.3, 12.3 and 25.9 km/s (K).
+    pub amplitudes_k: [f64; 3],
+    /// √(residual sum of squares / points) (K).
+    pub rms_k: f64,
+    pub window_kms: (f64, f64),
+}
+
+/// Why [`edge_fit`] found no edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoEdge {
+    /// Fewer than 10 points in the window.
+    TooFewPoints,
+    /// Every amplitude of the best fit is 0.
+    NoAmplitude,
+    /// The best v_t lies within 1 km/s of a window end.
+    WindowEdge,
+}
+
+impl NoEdge {
+    fn note(self, (lo, hi): (f64, f64)) -> String {
+        match self {
+            Self::TooFewPoints => format!(
+                "No tangent velocity: the edge fit window {lo:.1} to {hi:.1} km/s holds fewer than 10 points with data."
+            ),
+            Self::NoAmplitude => format!(
+                "No tangent velocity: the edge fit finds no emission edge in its window {lo:.1} to {hi:.1} km/s (every amplitude is 0)."
+            ),
+            Self::WindowEdge => format!(
+                "No tangent velocity: the edge fit ended at the edge of its window {lo:.1} to {hi:.1} km/s, so the profile has no clear edge there."
+            ),
+        }
+    }
+}
+
+/// Fits T(v) = Σ a_i·erfc((v − v_t)/Δv_i), a_i ≥ 0, Δv_i = 6.3, 12.3 and 25.9 km/s, to the points with v
+/// inside `window_kms` (McClure-Griffiths and Dickey 2007, Eq. 4, mirrored for the first quadrant, where
+/// the edge is at positive velocity). v_t runs from the window's lower to its upper end in steps of
+/// 0.05 km/s; for each, the amplitudes are the non-negative least-squares solution, and the v_t with the
+/// smallest residual is kept (the first on ties).
+pub fn edge_fit(v_kms: &[f64], t_b: &[f64], window_kms: (f64, f64)) -> Result<EdgeFit, NoEdge> {
+    let (lo, hi) = window_kms;
+    let points: Vec<(f64, f64)> =
+        v_kms.iter().zip(t_b).filter(|(v, _)| (lo..=hi).contains(*v)).map(|(v, t)| (*v, *t)).collect();
+    if points.len() < EDGE_MIN_POINTS {
+        return Err(NoEdge::TooFewPoints);
+    }
+    let tt: f64 = points.iter().map(|(_, t)| t * t).sum();
+    let steps = ((hi - lo) / EDGE_STEP_KMS + SNAP).floor() as usize;
+    let mut best = (f64::INFINITY, lo, [0.0; 3]);
+    for k in 0..=steps {
+        let v_t = lo + k as f64 * EDGE_STEP_KMS;
+        // Normal equations G·a = g of the three columns erfc((v − v_t)/Δv_i).
+        let (mut gram, mut g) = ([[0.0; 3]; 3], [0.0; 3]);
+        for &(v, t) in &points {
+            let column = EDGE_WIDTHS_KMS.map(|w| erfc((v - v_t) / w));
+            for i in 0..3 {
+                g[i] += column[i] * t;
+                for j in 0..3 {
+                    gram[i][j] += column[i] * column[j];
+                }
+            }
+        }
+        let (residual, a) = nonnegative_least_squares(&gram, &g, tt);
+        if residual < best.0 {
+            best = (residual, v_t, a);
+        }
+    }
+    let (residual, v_t, a) = best;
+    if a.iter().all(|a| *a == 0.0) {
+        return Err(NoEdge::NoAmplitude);
+    }
+    if v_t - lo < EDGE_END_KMS || hi - v_t < EDGE_END_KMS {
+        return Err(NoEdge::WindowEdge);
+    }
+    Ok(EdgeFit { v_t_kms: v_t, amplitudes_k: a, rms_k: (residual.max(0.0) / points.len() as f64).sqrt(), window_kms })
+}
+
+/// Least squares with a ≥ 0 from the normal equations G·a = g and tᵀt: a = 0, or the solution of the
+/// subset of columns (of the 7 non-empty ones) that is non-negative and leaves the smallest residual
+/// tᵀt − 2·aᵀg + aᵀG·a. Singular subsets are skipped. Returns (residual, a).
+fn nonnegative_least_squares(gram: &[[f64; 3]; 3], g: &[f64; 3], tt: f64) -> (f64, [f64; 3]) {
+    let mut best = (tt, [0.0; 3]);
+    for subset in 1..8 {
+        let columns: Vec<usize> = (0..3).filter(|i| subset & (1 << i) != 0).collect();
+        let system = columns.iter().map(|&i| columns.iter().map(|&j| gram[i][j]).chain([g[i]]).collect()).collect();
+        let Some(x) = solve(system) else { continue };
+        if x.iter().any(|x| *x < 0.0) {
+            continue;
+        }
+        let mut a = [0.0; 3];
+        columns.iter().zip(&x).for_each(|(&i, &x)| a[i] = x);
+        let quadratic: f64 =
+            (0..3).flat_map(|i| (0..3).map(move |j| (i, j))).map(|(i, j)| a[i] * gram[i][j] * a[j]).sum();
+        let residual = tt - 2.0 * (0..3).map(|i| a[i] * g[i]).sum::<f64>() + quadratic;
+        if residual < best.0 {
+            best = (residual, a);
+        }
+    }
+    best
+}
+
+/// The terminal velocity of a profile on ascending velocities `v_kms`: the threshold crossing of
+/// `smoothed` ([`tangent_velocity`]) anchors the window [v_thr − 40, v_thr + 30] km/s of the edge fit
+/// to `t_b` ([`edge_fit`]). Returns v_thr and the fit, or the note saying why there is none.
+pub fn terminal_velocity(
+    v_kms: &[f64],
+    t_b: &[f64],
+    smoothed: &[f64],
+    line_window_kms: (f64, f64),
+    threshold_k: f64,
+) -> Result<(f64, EdgeFit), String> {
+    let v_thr =
+        tangent_velocity(v_kms, smoothed, line_window_kms, threshold_k).map_err(|miss| miss.note(threshold_k))?;
+    let window = (v_thr - EDGE_FIT_BELOW_KMS, v_thr + EDGE_FIT_ABOVE_KMS);
+    let fit = edge_fit(v_kms, t_b, window).map_err(|miss| miss.note(window))?;
+    Ok((v_thr, fit))
 }
 
 /// The expected T_B = `model_k`/η at the grid points of `out` that hold data and lie on the model's
@@ -880,7 +1048,8 @@ pub fn process(
     let expected_rms_k = t_total * (1.0 / (dnu * t_on) + 1.0 / (dnu * t_off)).sqrt() / params.eta;
     let t_b_baseline = baseline.iter().map(|x| (x - t_total) / params.eta).collect();
 
-    // Tangent search on T_B smoothed over `tangent_smoothing_kms`, its threshold from the smoothed rms.
+    // Threshold crossing on T_B smoothed over `tangent_smoothing_kms`, its threshold from the smoothed
+    // rms; the edge fit around it on the unsmoothed T_B gives v_t.
     let l = params.galactic_l_deg;
     let smoothing_kms = params.tangent_smoothing_kms;
     let smoothed = boxcar(&t_b, &velocity.values, dv, smoothing_kms);
@@ -888,21 +1057,26 @@ pub fn process(
         (outside.iter().map(|&j| smoothed[j] * smoothed[j]).sum::<f64>() / outside.len() as f64).sqrt();
     let threshold_k = (3.0 * smoothed_rms_k).max(MIN_THRESHOLD_K);
     let (tangent, tangent_note) = if l > 0.0 && l < 90.0 {
-        let (vs, ts): (Vec<f64>, Vec<f64>) = (0..n).filter(|&j| covered(j)).map(|j| (v[j], smoothed[j])).unzip();
-        match tangent_velocity(&vs, &ts, window, threshold_k) {
-            Ok(v_max) => {
+        let points: Vec<usize> = (0..n).filter(|&j| covered(j)).collect();
+        let column = |values: &[f64]| points.iter().map(|&j| values[j]).collect::<Vec<f64>>();
+        match terminal_velocity(&column(&v), &column(&t_b), &column(&smoothed), window, threshold_k) {
+            Ok((threshold_v_kms, fit)) => {
                 let sin_l = l.to_radians().sin();
                 let tangent = Tangent {
-                    v_max_kms: v_max,
+                    v_max_kms: fit.v_t_kms,
+                    threshold_v_kms,
                     smoothing_kms,
                     rms_k: smoothed_rms_k,
                     threshold_k,
+                    fit_window_kms: fit.window_kms,
+                    fit_amplitudes_k: fit.amplitudes_k,
+                    fit_rms_k: fit.rms_k,
                     r_kpc: params.r0_kpc * sin_l,
-                    v_kms: v_max + params.v0_kms * sin_l,
+                    v_kms: fit.v_t_kms + params.v0_kms * sin_l,
                 };
                 (Some(tangent), None)
             }
-            Err(miss) => (None, Some(miss.note(threshold_k))),
+            Err(note) => (None, Some(note)),
         }
     } else {
         (None, Some(format!("No tangent velocity: it is defined only for 0° < l < 90°, and the mean l is {l:.2}°.")))
