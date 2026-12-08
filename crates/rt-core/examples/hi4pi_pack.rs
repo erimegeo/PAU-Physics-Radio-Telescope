@@ -264,7 +264,8 @@ fn validate_header(cards: &Cards) -> Result<(), String> {
 /// `N1 * N2 * nv` values, NAXIS1 fastest). Rows 1 and 363 (|b| = 90.5 deg) are dropped. Columns 1
 /// and 723 (|l| = 180.5 deg) lie outside the map and are NaN in the file, so the 720 unique
 /// longitudes come from columns 2..721; column 722 (l = -180 deg) must equal column 2 (l = +180 deg),
-/// and columns 1 and 723, where they hold data, must equal their copies 721 and 3. NaN in a used
+/// and columns 1 and 723, where they hold data, must equal their copies 721 and 3, bitwise or
+/// within a relative 1e-6. NaN in a used
 /// value is an error.
 fn native_cube(data: &[u8], nv: usize) -> Result<Vec<f32>, String> {
     let at = |i0: usize, j0: usize, k: usize| {

@@ -17,17 +17,25 @@ export type ServerPack = {
   storagePath: string;
 };
 
-export type PackStatus = "upToDate" | "update" | "serverOnly" | "localOnly";
+export type PackStatus = "upToDate" | "update" | "serverOnly" | "localOnly" | "differs";
 
 export type PackRow = { name: string; status: PackStatus; installed: InstalledPack | null; server: ServerPack | null };
 
-/** Installed and server packs by name; a pack is "update" only when the server version is higher. */
+/** Installed and server packs by name; "update" only when the server version is higher, "differs" when a lower or equal version has other content. */
 export function mergePacks(installed: InstalledPack[], server: ServerPack[]): PackRow[] {
   const names = [...new Set([...installed.map((p) => p.name), ...server.map((p) => p.name)])].sort();
   return names.map((name) => {
     const local = installed.find((p) => p.name === name) ?? null;
     const remote = server.find((p) => p.name === name) ?? null;
-    const status: PackStatus = !local ? "serverOnly" : !remote ? "localOnly" : remote.version > local.version ? "update" : "upToDate";
+    const status: PackStatus = !local
+      ? "serverOnly"
+      : !remote
+        ? "localOnly"
+        : remote.version > local.version
+          ? "update"
+          : remote.version < local.version || remote.sha256 !== local.sha256
+            ? "differs"
+            : "upToDate";
     return { name, status, installed: local, server: remote };
   });
 }
@@ -37,7 +45,7 @@ export function hasDataUpdate(rows: PackRow[]): boolean {
   return rows.some((row) => row.status === "update");
 }
 
-/** Active server packs. A missing table (old schema) or no connection gives an empty list; other errors throw. */
+/** Active server packs. A missing table (old schema: 42P01, or PGRST205 from PostgREST 13+) or no connection gives an empty list; other errors throw. */
 export async function fetchServerPacks(client: SupabaseClient): Promise<ServerPack[]> {
   let result;
   try {
@@ -51,7 +59,7 @@ export async function fetchServerPacks(client: SupabaseClient): Promise<ServerPa
   }
   const { data, error } = result;
   if (error) {
-    if (error.code === "42P01" || isNetworkError(error)) return [];
+    if (error.code === "42P01" || error.code === "PGRST205" || isNetworkError(error)) return [];
     throw error;
   }
   return (data ?? []).map((row) => ({
@@ -77,6 +85,7 @@ export function parsePackFile(bytes: ArrayBuffer): { name: string; version: numb
     if (view[i] !== MAGIC.charCodeAt(i)) throw new Error("This file is not a data pack.");
   }
   const end = 12 + new DataView(bytes).getUint32(8, true);
+  if (end % 8 !== 0) throw new Error("The header of this data pack is misaligned.");
   if (end > view.length) throw new Error("This data pack file is truncated.");
   let header: { name?: unknown; version?: unknown };
   try {

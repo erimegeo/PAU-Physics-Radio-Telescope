@@ -11,15 +11,23 @@ const STATUS_TEXT: Record<PackStatus, string> = {
   update: "Update available",
   serverOnly: "Not installed",
   localOnly: "Installed (not on the server)",
+  differs: "Differs from the server",
 };
+
+const CC_BY = "CC BY 4.0";
+const KIND_UNKNOWN = "This app version cannot use this kind of pack.";
+const RECORDING_NOTE = "Packs cannot change during a recording.";
+const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+const signed = (x: number, digits: number) => formatNumber(x, digits).replace("-", "\u2212");
 
 /** One line each for the sky grid and the velocity axis, from the pack header. */
 export function resolutionLines(header: PackHeader): string[] {
-  const { resolution: r, grid: g, velocity: v } = header;
+  const { resolution: r, grid: g, velocity: v } = header ?? {};
+  if (![r?.fwhmDeg, g?.dlDeg, g?.dbDeg, v?.v0Kms, v?.dvKms, v?.nv].every(finite)) return [];
   const last = v.v0Kms + (v.nv - 1) * v.dvKms;
   return [
-    `Beam ${formatNumber(r.fwhmDeg, 1)}° FWHM, grid step ${formatNumber(g.dlDeg, 1)}° × ${formatNumber(g.dbDeg, 1)}°`,
-    `Velocity ${formatNumber(v.v0Kms, 1)} to ${formatNumber(last, 1)} km/s in steps of ${formatNumber(v.dvKms, 2)} km/s`,
+    `${formatNumber(r.fwhmDeg, 1)}° FWHM, grid step ${formatNumber(g.dlDeg, 1)}° × ${formatNumber(g.dbDeg, 1)}°`,
+    `Velocity ${signed(v.v0Kms, 1)} to ${signed(last, 1)} km/s in steps of ${formatNumber(v.dvKms, 2)} km/s`,
   ];
 }
 
@@ -31,7 +39,11 @@ function PackCard({ row, packs }: { row: PackRow; packs: Packs }) {
   const attribution = installed?.header.source.attribution ?? server?.attribution ?? "";
   const working = packs.busy[row.name];
   const error = packs.errors[row.name];
-  const canDownload = server !== null && row.status !== "upToDate" && row.status !== "localOnly";
+  const kind = installed?.kind ?? server?.kind;
+  const known = kind === "hi-cube";
+  const idle = packs.canInstall && !packs.recording && working === undefined;
+  const canDownload = known && server !== null && row.status !== "upToDate" && row.status !== "localOnly";
+  const lines = known && shown ? resolutionLines(shown) : [];
   const size = installed?.sizeBytes ?? server?.sizeBytes;
 
   return (
@@ -42,7 +54,7 @@ function PackCard({ row, packs }: { row: PackRow; packs: Packs }) {
       </header>
       <dl className="pack-facts">
         <dt>Kind</dt>
-        <dd>{installed?.kind ?? server?.kind}</dd>
+        <dd>{kind}</dd>
         <dt>Installed</dt>
         <dd>{installed ? `version ${installed.version}` : "none"}</dd>
         <dt>On the server</dt>
@@ -53,11 +65,11 @@ function PackCard({ row, packs }: { row: PackRow; packs: Packs }) {
             <dd>{formatBytes(size)}</dd>
           </>
         )}
-        {shown && (
+        {lines.length > 0 && (
           <>
             <dt>Resolution</dt>
             <dd>
-              {resolutionLines(shown).map((line) => (
+              {lines.map((line) => (
                 <span key={line} className="pack-line">
                   {line}
                 </span>
@@ -68,17 +80,19 @@ function PackCard({ row, packs }: { row: PackRow; packs: Packs }) {
         <dt>License</dt>
         <dd>{license}</dd>
       </dl>
-      <p className="field-hint">{attribution}</p>
+      {attribution && <p className="field-hint">{attribution}</p>}
+      {license === CC_BY && <p className="field-hint">Smoothed and resampled from the original survey; see the pack's source. Licence: creativecommons.org/licenses/by/4.0</p>}
+      {!known && <p className="muted">{KIND_UNKNOWN}</p>}
 
       <div className="actions">
         {canDownload && (
-          <button type="button" className="btn primary" disabled={!packs.canInstall || working !== undefined} onClick={() => void packs.install(row)}>
-            {working ?? (row.status === "update" ? "Update" : "Install")}
+          <button type="button" className="btn primary" disabled={!idle} onClick={() => void packs.install(row)}>
+            {working ?? (row.status === "update" ? "Update" : row.status === "differs" ? "Reinstall" : "Install")}
           </button>
         )}
         {!canDownload && working && <span className="muted">{working}</span>}
         {installed && !confirming && (
-          <button type="button" className="btn" disabled={!packs.canInstall || working !== undefined} onClick={() => setConfirming(true)}>
+          <button type="button" className="btn" disabled={!idle} onClick={() => setConfirming(true)}>
             Remove
           </button>
         )}
@@ -124,6 +138,11 @@ export function PacksView({ packs }: { packs: Packs }) {
           Installing and removing packs needs the desktop app. Start it with <code>pnpm app:dev</code>.
         </p>
       )}
+      {packs.canInstall && packs.recording && (
+        <p className="banner" role="note">
+          {RECORDING_NOTE}
+        </p>
+      )}
       {packs.serverError && (
         <p className="banner error" role="alert">
           Could not read the packs on the server: {packs.serverError}
@@ -147,7 +166,7 @@ export function PacksView({ packs }: { packs: Packs }) {
             if (file) void packs.importFile(file);
           }}
         />
-        <button type="button" className="btn" disabled={!packs.canInstall} onClick={() => picker.current?.click()}>
+        <button type="button" className="btn" disabled={!packs.canInstall || packs.recording} onClick={() => picker.current?.click()}>
           Import from file…
         </button>
       </div>

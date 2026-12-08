@@ -128,8 +128,12 @@ impl PacksState {
         fs::create_dir_all(&dir)?;
         let state = Self { dir, write: Mutex::new(()), cubes: Mutex::new(HashMap::new()) };
         for entry in fs::read_dir(&state.dir)?.flatten() {
-            if let Some(name) = entry.file_name().to_str().and_then(|f| f.strip_suffix(".rtpack.bak")) {
+            let file = entry.file_name();
+            let file = file.to_str().unwrap_or_default();
+            if let Some(name) = file.strip_suffix(".rtpack.bak") {
                 state.recover(name);
+            } else if file.ends_with(".rtpack.partial") {
+                let _ = fs::remove_file(entry.path());
             }
         }
         Ok(state)
@@ -272,7 +276,12 @@ impl PacksState {
             return fail(RECORDING_MESSAGE);
         }
         // The record goes first: without it the pack no longer counts as installed.
-        for file in [format!("{name}.json"), format!("{name}.rtpack")] {
+        for file in [
+            format!("{name}.json"),
+            format!("{name}.rtpack"),
+            format!("{name}.rtpack.partial"),
+            format!("{name}.rtpack.bak"),
+        ] {
             match fs::remove_file(self.dir.join(file)) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -318,7 +327,7 @@ fn install_request(request: &tauri::ipc::Request<'_>) -> Result<InstallRequest, 
 
 /// Installs a data pack. The body is the pack file as raw bytes; `{ name, version, sha256 }` is in
 /// the `x-pack` header.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn packs_install(
     state: State<'_, PacksState>,
     observe: State<'_, ObserveState>,
@@ -331,7 +340,7 @@ pub fn packs_install(
     state.install(&parsed, bytes, || observe.is_recording())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn packs_remove(
     state: State<'_, PacksState>,
     observe: State<'_, ObserveState>,
@@ -606,6 +615,20 @@ mod tests {
         fs::write(reopened.dir.join("hi4pi-sky.rtpack.bak"), b"old").unwrap();
         let reopened = PacksState::open(&reopened.dir).unwrap();
         assert_eq!(files(&reopened), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
+    }
+
+    #[test]
+    fn stale_partial_files_are_removed_on_open_and_on_remove() {
+        let (_dir, state) = state();
+        let (bytes, request) = pack("hi4pi-sky", 1);
+        state.install(&request, &bytes, || false).unwrap();
+        fs::write(state.dir.join("other.rtpack.partial"), b"junk").unwrap();
+        let reopened = PacksState::open(&state.dir).unwrap();
+        assert_eq!(files(&reopened), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
+        fs::write(reopened.dir.join("hi4pi-sky.rtpack.partial"), b"junk").unwrap();
+        fs::write(reopened.dir.join("hi4pi-sky.rtpack.bak"), b"junk").unwrap();
+        reopened.remove("hi4pi-sky", || false).unwrap();
+        assert!(files(&reopened).is_empty());
     }
 
     #[test]

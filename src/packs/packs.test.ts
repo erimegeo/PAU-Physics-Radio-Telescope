@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { InstalledPack } from "./api";
 import { fetchServerPacks, hasDataUpdate, mergePacks, parsePackFile, type ServerPack } from "./packs";
 
-const installed = (name: string, version: number) => ({ name, version }) as InstalledPack;
-const server = (name: string, version: number) => ({ name, version }) as ServerPack;
+const installed = (name: string, version: number, sha256 = "h") => ({ name, version, sha256 }) as InstalledPack;
+const server = (name: string, version: number, sha256 = "h") => ({ name, version, sha256 }) as ServerPack;
 
 describe("mergePacks", () => {
   it("classifies the four cases", () => {
@@ -18,8 +18,10 @@ describe("mergePacks", () => {
       ["d", "serverOnly"],
     ]);
   });
-  it("treats a newer installed version as up to date", () => {
-    expect(mergePacks([installed("a", 3)], [server("a", 2)])[0].status).toBe("upToDate");
+  it("marks a lower server version or equal version with other content as differing", () => {
+    expect(mergePacks([installed("a", 3)], [server("a", 2)])[0].status).toBe("differs");
+    expect(mergePacks([installed("a", 2, "x")], [server("a", 2, "y")])[0].status).toBe("differs");
+    expect(hasDataUpdate(mergePacks([installed("a", 3)], [server("a", 2)]))).toBe(false);
   });
 });
 
@@ -48,6 +50,9 @@ describe("fetchServerPacks", () => {
   });
   it("is silently empty without the table", async () => {
     expect(await fetchServerPacks(clientReturning({ error: { code: "42P01", message: "x" } }))).toEqual([]);
+  });
+  it("is silently empty when PostgREST 13+ reports the table missing", async () => {
+    expect(await fetchServerPacks(clientReturning({ error: { code: "PGRST205", message: "Could not find the table" } }))).toEqual([]);
   });
   it("is silently empty offline", async () => {
     expect(await fetchServerPacks(clientReturning({ throws: new TypeError("Failed to fetch") }))).toEqual([]);
@@ -79,5 +84,8 @@ describe("parsePackFile", () => {
     expect(() => parsePackFile(packFile({ name: "A b", version: 1 }))).toThrow(/name/);
     expect(() => parsePackFile(packFile({ name: "a", version: 0 }))).toThrow(/version/);
     expect(() => parsePackFile(packFile({ name: "a", version: 1 }).slice(0, 14))).toThrow(/truncated/);
+    const odd = new Uint8Array(packFile({ name: "a", version: 1 }));
+    new DataView(odd.buffer).setUint32(8, new DataView(odd.buffer).getUint32(8, true) - 1, true);
+    expect(() => parsePackFile(odd.buffer)).toThrow(/misaligned/);
   });
 });

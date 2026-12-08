@@ -9,6 +9,7 @@ import { describeError } from "../auth/messages";
 import { useAuth } from "../auth/session";
 import { insideTauri } from "../lib/api";
 import { sha256Hex } from "../lib/spectra";
+import { useRecorder } from "../observe/recorder";
 import { supabase } from "../lib/supabase";
 import { packsInstall, packsList, packsRemove, type InstalledPack } from "./api";
 import { fetchServerPacks, hasDataUpdate, mergePacks, parsePackFile, type PackRow, type ServerPack } from "./packs";
@@ -22,6 +23,8 @@ export type Packs = {
   dataUpdate: boolean;
   /** Packs are installed through the desktop app only. */
   canInstall: boolean;
+  /** An observation is recording; the Rust side refuses pack changes then. */
+  recording: boolean;
   /** Failure of the server query other than "table missing" or "offline". */
   serverError: string | null;
   /** Failure of reading the installed list. */
@@ -50,6 +53,7 @@ export function usePacks(): Packs {
   const client = supabase;
   const online = client !== null && auth.status === "signedIn";
   const canInstall = insideTauri();
+  const recording = useRecorder().recording !== null;
 
   const [installed, setInstalled] = useState<InstalledPack[]>([]);
   const [server, setServer] = useState<ServerPack[]>([]);
@@ -127,8 +131,9 @@ export function usePacks(): Packs {
   const install = useCallback(
     async (row: PackRow) => {
       const remote = row.server;
-      if (!client || !remote) return;
+      if (!client || !remote || recording) return;
       setError(row.name, null);
+      setImportNote(null);
       setState(row.name, "Downloading…");
       try {
         const { data, error } = await client.storage.from(BUCKET).download(remote.storagePath);
@@ -144,12 +149,13 @@ export function usePacks(): Packs {
         setState(row.name, null);
       }
     },
-    [client, refreshLocal],
+    [client, recording, refreshLocal],
   );
 
   const remove = useCallback(
     async (name: string) => {
       setError(name, null);
+      setImportNote(null);
       try {
         await packsRemove(name);
         await refreshLocal();
@@ -162,6 +168,7 @@ export function usePacks(): Packs {
 
   const importFile = useCallback(
     async (file: File) => {
+      if (recording) return;
       setImportNote(null);
       try {
         const bytes = await file.arrayBuffer();
@@ -174,7 +181,7 @@ export function usePacks(): Packs {
         if (alive.current) setImportNote({ kind: "error", text: describeError(failure) });
       }
     },
-    [refreshLocal],
+    [recording, refreshLocal],
   );
 
   const rows = useMemo(() => mergePacks(installed, server), [installed, server]);
@@ -182,6 +189,7 @@ export function usePacks(): Packs {
     rows,
     dataUpdate: hasDataUpdate(rows),
     canInstall,
+    recording,
     serverError,
     localError,
     busy,

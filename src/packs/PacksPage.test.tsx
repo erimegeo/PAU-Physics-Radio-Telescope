@@ -23,6 +23,7 @@ function view(overrides: Partial<Packs>) {
     rows: mergePacks([installed], [server]),
     dataUpdate: true,
     canInstall: true,
+    recording: false,
     serverError: null,
     localError: null,
     busy: {},
@@ -46,6 +47,27 @@ describe("PacksView", () => {
     expect(html).toContain("CC BY 4.0");
     expect(html).toContain("A&amp;A 594, A116");
     expect(html).toContain(">Update<");
+  });
+  it("renders an unknown kind without a header and offers no install", () => {
+    const odd = { name: "x-cat", version: 1, kind: "catalog", sizeBytes: 5, header: {}, license: "MIT", attribution: "" } as unknown as ServerPack;
+    const html = view({ rows: mergePacks([], [odd]) });
+    expect(html).toContain("catalog");
+    expect(html).toContain("cannot use this kind");
+    expect(html).not.toContain(">Install<");
+    expect(html).not.toContain("Resolution");
+  });
+  it("offers Reinstall when the server differs, and a CC BY change note", () => {
+    const html = view({ rows: mergePacks([installed], [{ ...server, version: 1, sha256: "other" } as ServerPack]) });
+    expect(html).toContain("Differs from the server");
+    expect(html).toContain(">Reinstall<");
+    expect(html).toContain("Smoothed and resampled");
+    expect(html).toContain("\u2212220.2");
+    expect(html).not.toContain("Beam");
+  });
+  it("disables actions during a recording", () => {
+    const html = view({ recording: true });
+    expect(html).toContain("cannot change during a recording");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Update/);
   });
   it("shows progress and the install error", () => {
     const html = view({ busy: { "hi4pi-sky": "Downloading…" }, errors: { "hi4pi-sky": "Checksum mismatch." } });
