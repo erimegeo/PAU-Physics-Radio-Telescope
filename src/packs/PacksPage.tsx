@@ -1,0 +1,190 @@
+/** Data packs: reference data such as the HI sky model, installed from the server or from a file. */
+
+import { useRef, useState } from "react";
+import { formatBytes, formatNumber } from "../lib/format";
+import type { PackHeader } from "./api";
+import type { PackRow, PackStatus } from "./packs";
+import { usePacksContext, type Packs } from "./usePacks";
+
+const STATUS_TEXT: Record<PackStatus, string> = {
+  upToDate: "Up to date",
+  update: "Update available",
+  serverOnly: "Not installed",
+  localOnly: "Installed (not on the server)",
+  differs: "Differs from the server",
+};
+
+const CC_BY = "CC BY 4.0";
+const KIND_UNKNOWN = "This app version cannot use this kind of pack.";
+const RECORDING_NOTE = "Packs cannot change during a recording.";
+const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+const signed = (x: number, digits: number) => formatNumber(x, digits).replace("-", "\u2212");
+
+/** One line each for the sky grid and the velocity axis, from the pack header. */
+export function resolutionLines(header: PackHeader): string[] {
+  const { resolution: r, grid: g, velocity: v } = header ?? {};
+  if (![r?.fwhmDeg, g?.dlDeg, g?.dbDeg, v?.v0Kms, v?.dvKms, v?.nv].every(finite)) return [];
+  const last = v.v0Kms + (v.nv - 1) * v.dvKms;
+  return [
+    `${formatNumber(r.fwhmDeg, 1)}° FWHM, grid step ${formatNumber(g.dlDeg, 1)}° × ${formatNumber(g.dbDeg, 1)}°`,
+    `Velocity ${signed(v.v0Kms, 1)} to ${signed(last, 1)} km/s in steps of ${formatNumber(v.dvKms, 2)} km/s`,
+  ];
+}
+
+function PackCard({ row, packs }: { row: PackRow; packs: Packs }) {
+  const [confirming, setConfirming] = useState(false);
+  const { installed, server } = row;
+  const shown = installed?.header ?? server?.header ?? null;
+  const license = installed?.header.source.license ?? server?.license ?? "";
+  const attribution = installed?.header.source.attribution ?? server?.attribution ?? "";
+  const working = packs.busy[row.name];
+  const error = packs.errors[row.name];
+  const kind = installed?.kind ?? server?.kind;
+  const known = kind === "hi-cube";
+  const idle = packs.canInstall && !packs.recording && working === undefined;
+  const canDownload = known && server !== null && row.status !== "upToDate" && row.status !== "localOnly";
+  const lines = known && shown ? resolutionLines(shown) : [];
+  const size = installed?.sizeBytes ?? server?.sizeBytes;
+
+  return (
+    <section className="panel pack" aria-label={row.name}>
+      <header className="pack-head">
+        <h2>{row.name}</h2>
+        <span className={row.status === "update" ? "update-pill" : "pack-status"}>{STATUS_TEXT[row.status]}</span>
+      </header>
+      <dl className="pack-facts">
+        <dt>Kind</dt>
+        <dd>{kind}</dd>
+        <dt>Installed</dt>
+        <dd>{installed ? `version ${installed.version}` : "none"}</dd>
+        <dt>On the server</dt>
+        <dd>{server ? `version ${server.version}` : "none"}</dd>
+        {size !== undefined && (
+          <>
+            <dt>Size</dt>
+            <dd>{formatBytes(size)}</dd>
+          </>
+        )}
+        {lines.length > 0 && (
+          <>
+            <dt>Resolution</dt>
+            <dd>
+              {lines.map((line) => (
+                <span key={line} className="pack-line">
+                  {line}
+                </span>
+              ))}
+            </dd>
+          </>
+        )}
+        <dt>License</dt>
+        <dd>{license}</dd>
+      </dl>
+      {attribution && <p className="field-hint">{attribution}</p>}
+      {license === CC_BY && <p className="field-hint">Smoothed and resampled from the original survey; see the pack's source. Licence: creativecommons.org/licenses/by/4.0</p>}
+      {!known && <p className="muted">{KIND_UNKNOWN}</p>}
+
+      <div className="actions">
+        {canDownload && (
+          <button type="button" className="btn primary" disabled={!idle} onClick={() => void packs.install(row)}>
+            {working ?? (row.status === "update" ? "Update" : row.status === "differs" ? "Reinstall" : "Install")}
+          </button>
+        )}
+        {!canDownload && working && <span className="muted">{working}</span>}
+        {installed && !confirming && (
+          <button type="button" className="btn" disabled={!idle} onClick={() => setConfirming(true)}>
+            Remove
+          </button>
+        )}
+        {installed && confirming && (
+          <>
+            <span className="muted">Remove {row.name} from this computer?</span>
+            <button
+              type="button"
+              className="btn danger"
+              onClick={() => {
+                setConfirming(false);
+                void packs.remove(row.name);
+              }}
+            >
+              Remove
+            </button>
+            <button type="button" className="btn" onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+          </>
+        )}
+      </div>
+      {error && (
+        <p className="banner error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function PacksView({ packs }: { packs: Packs }) {
+  const picker = useRef<HTMLInputElement>(null);
+  return (
+    <div className="tool packs">
+      <header className="tool-head">
+        <h1>Data packs</h1>
+        <p className="lead">Reference data such as the HI sky model. Packs are installed on this computer and stay available offline.</p>
+      </header>
+
+      {!packs.canInstall && (
+        <p className="banner" role="note">
+          Installing and removing packs needs the desktop app. Start it with <code>pnpm app:dev</code>.
+        </p>
+      )}
+      {packs.canInstall && packs.recording && (
+        <p className="banner" role="note">
+          {RECORDING_NOTE}
+        </p>
+      )}
+      {packs.serverError && (
+        <p className="banner error" role="alert">
+          Could not read the packs on the server: {packs.serverError}
+        </p>
+      )}
+      {packs.localError && (
+        <p className="banner error" role="alert">
+          Could not read the installed packs: {packs.localError}
+        </p>
+      )}
+
+      <div className="actions">
+        <input
+          ref={picker}
+          type="file"
+          accept=".rtpack"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void packs.importFile(file);
+          }}
+        />
+        <button type="button" className="btn" disabled={!packs.canInstall || packs.recording} onClick={() => picker.current?.click()}>
+          Import from file…
+        </button>
+      </div>
+      {packs.importNote && (
+        <p className={`banner ${packs.importNote.kind}`} role={packs.importNote.kind === "error" ? "alert" : "status"}>
+          {packs.importNote.text}
+        </p>
+      )}
+
+      {packs.rows.length === 0 ? (
+        <p className="muted">No data packs yet.</p>
+      ) : (
+        packs.rows.map((row) => <PackCard key={row.name} row={row} packs={packs} />)
+      )}
+    </div>
+  );
+}
+
+export function PacksPage() {
+  return <PacksView packs={usePacksContext()} />;
+}

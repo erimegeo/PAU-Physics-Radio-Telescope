@@ -1,0 +1,85 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { InstalledPack } from "./api";
+import { PacksView } from "./PacksPage";
+import { mergePacks, type ServerPack } from "./packs";
+import type { Packs } from "./usePacks";
+
+const ATTRIBUTION = "HI4PI Collaboration, Ben Bekhti, N., et al. 2016, A&A 594, A116; data: Zenodo, doi:10.5281/zenodo.5500447 (CC BY 4.0)";
+const header = {
+  name: "hi4pi-sky",
+  version: 1,
+  kind: "hi-cube",
+  source: { license: "CC BY 4.0", attribution: ATTRIBUTION },
+  grid: { dlDeg: 1, dbDeg: 1 },
+  velocity: { v0Kms: -220.2, dvKms: 1.29, nv: 343 },
+  resolution: { fwhmDeg: 2.5 },
+} as never;
+const installed = { name: "hi4pi-sky", version: 1, kind: "hi-cube", sizeBytes: 44_700_000, header } as unknown as InstalledPack;
+const server = { name: "hi4pi-sky", version: 2, kind: "hi-cube", sizeBytes: 44_700_000, header, license: "CC BY 4.0", attribution: ATTRIBUTION } as unknown as ServerPack;
+
+function view(overrides: Partial<Packs>) {
+  const packs: Packs = {
+    rows: mergePacks([installed], [server]),
+    dataUpdate: true,
+    canInstall: true,
+    recording: false,
+    serverError: null,
+    localError: null,
+    busy: {},
+    errors: {},
+    importNote: null,
+    install: async () => undefined,
+    remove: async () => undefined,
+    importFile: async () => undefined,
+    ...overrides,
+  };
+  return renderToStaticMarkup(<PacksView packs={packs} />);
+}
+
+describe("PacksView", () => {
+  it("shows versions, resolution, license and the attribution text", () => {
+    const html = view({});
+    expect(html).toContain("Update available");
+    expect(html).toContain("version 1");
+    expect(html).toContain("version 2");
+    expect(html).toContain("2.5° FWHM");
+    expect(html).toContain("CC BY 4.0");
+    expect(html).toContain("A&amp;A 594, A116");
+    expect(html).toContain(">Update<");
+  });
+  it("renders an unknown kind without a header and offers no install", () => {
+    const odd = { name: "x-cat", version: 1, kind: "catalog", sizeBytes: 5, header: {}, license: "MIT", attribution: "" } as unknown as ServerPack;
+    const html = view({ rows: mergePacks([], [odd]) });
+    expect(html).toContain("catalog");
+    expect(html).toContain("cannot use this kind");
+    expect(html).not.toContain(">Install<");
+    expect(html).not.toContain("Resolution");
+  });
+  it("offers Reinstall when the server differs, and a CC BY change note", () => {
+    const html = view({ rows: mergePacks([installed], [{ ...server, version: 1, sha256: "other" } as ServerPack]) });
+    expect(html).toContain("Differs from the server");
+    expect(html).toContain(">Reinstall<");
+    expect(html).toContain("Smoothed and resampled");
+    expect(html).toContain("\u2212220.2");
+    expect(html).not.toContain("Beam");
+  });
+  it("disables actions during a recording", () => {
+    const html = view({ recording: true });
+    expect(html).toContain("cannot change during a recording");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Update/);
+  });
+  it("shows progress and the install error", () => {
+    const html = view({ busy: { "hi4pi-sky": "Downloading…" }, errors: { "hi4pi-sky": "Checksum mismatch." } });
+    expect(html).toContain("Downloading…");
+    expect(html).toContain("Checksum mismatch.");
+  });
+  it("disables actions outside the desktop app", () => {
+    const html = view({ canInstall: false });
+    expect(html).toContain("needs the desktop app");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Import from file…/);
+  });
+  it("shows no server text when the server side is empty", () => {
+    expect(view({ rows: [], dataUpdate: false })).not.toContain("Could not read");
+  });
+});

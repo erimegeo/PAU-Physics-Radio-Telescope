@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TOOL_GROUPS } from "./registry";
 
 const tools = TOOL_GROUPS.flatMap((g) => g.tools);
-const SOON = ["Data packs", "Mount control", "Data processing", "Continuum", "RFI survey", "Pulsar", "Sky planner", "Feed (cantenna)", "Noise budget"];
+const SOON = ["Mount control", "Data processing", "Continuum", "RFI survey", "Pulsar", "Sky planner", "Feed (cantenna)", "Noise budget"];
 
 describe("tool registry", () => {
   it("has unique tool ids", () => {

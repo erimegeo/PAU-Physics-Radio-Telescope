@@ -4,8 +4,9 @@ import { useAuth, type AuthState } from "./auth/session";
 import { insideTauri } from "./lib/api";
 import { supabase } from "./lib/supabase";
 import { NavContext } from "./nav";
+import { PacksContext, usePacks } from "./packs/usePacks";
 import { initRecorder, useRecorder } from "./observe/recorder";
-import { ACCOUNT_ID, DEFAULT_TOOL_ID, LIVE_TOOL_ID, TOOL_GROUPS } from "./tools/registry";
+import { ACCOUNT_ID, DEFAULT_TOOL_ID, LIVE_TOOL_ID, PACKS_ID, TOOL_GROUPS } from "./tools/registry";
 import { UpdateModal } from "./update/UpdateModal";
 import { useUpdater, useUpdaterSource, type Updater } from "./update/useUpdater";
 import { sidebarView } from "./update/view";
@@ -45,6 +46,17 @@ function LocalStorageNote() {
   );
 }
 
+/** Quiet notice under the tools: an installed data pack has a newer version on the server. */
+function DataUpdateEntry({ onOpen }: { onOpen: () => void }) {
+  return (
+    <div className="updater data-update">
+      <button type="button" className="update-pill" onClick={onOpen}>
+        Data update
+      </button>
+    </div>
+  );
+}
+
 /** Quiet line above the account entry: running version, manual check, and the update pill. */
 function UpdateEntry({ updater }: { updater: Updater }) {
   const view = sidebarView(updater.state, updater.upToDate);
@@ -73,6 +85,7 @@ export function App() {
   const auth = useAuth();
   const recorder = useRecorder();
   const updater = useUpdater(useUpdaterSource());
+  const packs = usePacks();
   const active = TOOL_GROUPS.flatMap((group) => group.tools).find((tool) => tool.id === activeId);
   const ActiveTool = remote && activeId === ACCOUNT_ID ? AccountPage : active?.component;
   const activeLayout = ActiveTool === active?.component ? active?.layout : undefined;
@@ -84,6 +97,7 @@ export function App() {
 
   return (
     <NavContext.Provider value={setActiveId}>
+      <PacksContext.Provider value={packs}>
       <div className="shell">
         <aside className="sidebar">
           <div className="brand">
@@ -122,6 +136,7 @@ export function App() {
             ))}
           </nav>
 
+          {packs.dataUpdate && <DataUpdateEntry onOpen={() => setActiveId(PACKS_ID)} />}
           {updater.enabled && <UpdateEntry updater={updater} />}
 
           {remote ? (
@@ -134,6 +149,7 @@ export function App() {
         <main className={activeLayout === "workspace" ? "main main-workspace" : "main"}>{ActiveTool ? <ActiveTool /> : null}</main>
       </div>
       {updater.enabled && <UpdateModal updater={updater} />}
+      </PacksContext.Provider>
     </NavContext.Provider>
   );
 }
