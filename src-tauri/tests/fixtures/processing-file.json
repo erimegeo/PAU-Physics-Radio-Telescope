@@ -80,6 +80,11 @@
         0.0
       ]
     },
+    "modelTBOnGrid": [
+      0.0,
+      52.75,
+      0.0
+    ],
     "onRanges": [
       [
         100,
@@ -99,6 +104,7 @@
         0.0
       ]
     },
+    "residualRmsK": 0.43,
     "result": {
       "a": [
         1.0,
@@ -139,6 +145,7 @@
         1.0
       ],
       "rmsK": 0.5,
+      "smoothingSpanKms": 2.5,
       "tA": [
         0.0,
         37.5,
@@ -181,6 +188,7 @@
       }
     },
     "sky": {
+      "attribution": "HI4PI Collaboration 2016, A&A 594, A116",
       "effectiveFwhmDeg": 10.0,
       "name": "hi4pi-sky",
       "sha256": "abababababababababababababababababababababababababababababababab",

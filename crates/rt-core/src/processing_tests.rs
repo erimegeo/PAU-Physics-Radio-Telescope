@@ -593,6 +593,41 @@ fn boxcar_averages_the_covered_points_within_half_the_width() {
     assert_eq!(out[6], 0.0, "a gap stays a gap");
     assert_eq!(out[7], (6.0 + 8.0) / 2.0, "the gap is left out of the mean");
     assert_eq!(boxcar(&values, &coverage, 0.5, 0.0), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 0.0, 8.0]);
+    // The span averaged: 5 points of 0.5 km/s for 2 km/s; one point below a step.
+    assert_eq!((boxcar_span_kms(0.5, 2.0), boxcar_span_kms(-0.5, 2.4), boxcar_span_kms(0.5, 0.0)), (2.5, 2.5, 0.5));
+}
+
+#[test]
+fn the_residual_against_the_model_is_taken_inside_the_line_window() {
+    let a = analytic(120.0);
+    let fit = Calibration::FitReference { model_k: profile(on_line) };
+    let out = a.run(&a.sky(), &fit, &params(None)).unwrap();
+    assert_eq!(out.smoothing_span_kms, boxcar_span_kms(out.velocity.dv_kms, 2.5));
+    assert!((out.smoothing_span_kms - 2.5).abs() < out.velocity.dv_kms, "{}", out.smoothing_span_kms);
+
+    // Noise-free and fitted to the same profile: the residual vanishes.
+    let (model, rms) = model_residual(&out, &profile(on_line), 0.7);
+    assert_eq!(model.len(), out.t_b.len());
+    assert!(rms.unwrap() < 1e-3, "{rms:?}");
+    let v = grid(&out);
+    let j = v.iter().position(|v| (v - 40.0).abs() < 0.05).unwrap();
+    assert!((model[j].unwrap() - on_line(v[j]) / 0.7).abs() < 1e-3, "{:?} at {}", model[j], v[j]);
+
+    // Against no line, the residual is T_B itself inside the window; gaps have no model value.
+    let zero = Profile { v0_kms: -300.0, dv_kms: 1.0, values: vec![0.0; 601] };
+    let mut gappy = out.clone();
+    gappy.velocity.values[j] = 0.0;
+    let (model, rms) = model_residual(&gappy, &zero, 0.7);
+    assert_eq!(model[j], None);
+    let (lo, hi) = out.line_window_kms;
+    let inside: Vec<f64> = (0..v.len())
+        .filter(|&k| k != j && (lo..=hi).contains(&v[k]) && out.velocity.values[k] > 0.0)
+        .map(|k| out.t_b[k])
+        .collect();
+    let direct = (inside.iter().map(|t| t * t).sum::<f64>() / inside.len() as f64).sqrt();
+    assert!((rms.unwrap() - direct).abs() < 1e-12);
+    let narrow = Processed { line_window_kms: (1000.0, 1001.0), ..out };
+    assert_eq!(model_residual(&narrow, &zero, 0.7).1, None);
 }
 
 #[test]

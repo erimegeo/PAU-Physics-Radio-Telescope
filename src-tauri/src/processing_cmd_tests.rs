@@ -185,6 +185,11 @@ fn tracking_with_a_sky_reference_against_the_acceptance_criteria() {
     let window = in_window(r);
     let rms = (window.iter().map(|(v, t)| (t - model.at(*v) / ETA).powi(2)).sum::<f64>() / window.len() as f64).sqrt();
     assert!(rms < 1.5 * r.expected_rms_k, "residual rms {rms} K, expected {} K", r.expected_rms_k);
+    // The response carries the same residual and the model on the grid for the screen.
+    assert!((out.residual_rms_k.unwrap() - rms).abs() < 1e-9, "{:?} vs {rms}", out.residual_rms_k);
+    let on_grid = out.model_t_b_on_grid.as_ref().unwrap();
+    assert_eq!(on_grid.len(), r.t_b.len());
+    assert!((0..r.t_b.len()).all(|j| on_grid[j].is_some() == (r.velocity.values[j] > 0.0)));
 
     // v_max against the same method (2.5 km/s boxcar, window, threshold) on the noise-free model.
     let tangent = r.tangent.unwrap();
@@ -215,7 +220,14 @@ fn tracking_with_a_sky_reference_against_the_acceptance_criteria() {
     assert!((reference.l_deg - 110.0).abs() < 1e-9 && (reference.b_deg - 60.0).abs() < 1e-9, "{reference:?}");
     assert!(out.reference_line_k.as_ref().unwrap().values.iter().all(|t| *t < 1.0), "η·T_B at the reference");
     assert_eq!(out.beam_fwhm_deg, beam_fwhm_deg(4.0, HI_REST_HZ));
-    let sky = SkyInfo { name: PACK.into(), version: 1, sha256: lab.sha256.clone(), effective_fwhm_deg: 10.0 };
+    let attribution = "HI4PI Collaboration, Ben Bekhti, N., et al. 2016, A&A 594, A116; data: Zenodo, doi:10.5281/zenodo.5500447 (CC BY 4.0)";
+    let sky = SkyInfo {
+        name: PACK.into(),
+        version: 1,
+        sha256: lab.sha256.clone(),
+        effective_fwhm_deg: 10.0,
+        attribution: attribution.into(),
+    };
     assert_eq!(out.sky, Some(sky));
     // The test pack has a 10° beam, the dish 3.7°.
     assert_eq!(out.warnings, [COARSE_PACK_WARNING]);
@@ -492,6 +504,7 @@ fn sample_file() -> ProcessingFile {
         t_a: vec![0.0, 37.5, 0.0],
         t_b: vec![0.0, 53.5, 0.0],
         t_b_smoothed: vec![0.0, 26.75, 0.0],
+        smoothing_span_kms: 2.5,
         t_sys_k: 150.0,
         t_rx_k: Some(140.0),
         line_window_kms: (-60.0, 140.0),
@@ -513,9 +526,17 @@ fn sample_file() -> ProcessingFile {
         direction: Direction { l_deg: 30.0, b_deg: 0.25 },
         reference_direction: Some(Direction { l_deg: 110.0, b_deg: 60.0 }),
         beam_fwhm_deg: 3.75,
-        sky: Some(SkyInfo { name: "hi4pi-sky".into(), version: 1, sha256: "ab".repeat(32), effective_fwhm_deg: 10.0 }),
+        sky: Some(SkyInfo {
+            name: "hi4pi-sky".into(),
+            version: 1,
+            sha256: "ab".repeat(32),
+            effective_fwhm_deg: 10.0,
+            attribution: "HI4PI Collaboration 2016, A&A 594, A116".into(),
+        }),
         model_k: Some(grid(vec![0.0, 37.0, 0.0])),
         reference_line_k: Some(grid(vec![0.0, 0.5, 0.0])),
+        model_t_b_on_grid: Some(vec![Some(0.0), Some(52.75), Some(0.0)]),
+        residual_rms_k: Some(0.43),
         warnings: vec![COARSE_PACK_WARNING.into()],
     };
     ProcessingFile {
@@ -540,11 +561,18 @@ fn the_file_serializes_as_the_shared_fixture() {
 
     // A file written before the display series existed still reads, with them empty.
     let mut older = fixture;
-    for key in ["aBaseline", "tBBaseline", "tBSmoothed"] {
+    for key in ["aBaseline", "tBBaseline", "tBSmoothed", "smoothingSpanKms"] {
         older["response"]["result"].as_object_mut().unwrap().remove(key);
     }
-    let read = serde_json::from_value::<ProcessingFile>(older).unwrap().response.result;
+    for key in ["modelTBOnGrid", "residualRmsK"] {
+        older["response"].as_object_mut().unwrap().remove(key);
+    }
+    older["response"]["sky"].as_object_mut().unwrap().remove("attribution");
+    let response = serde_json::from_value::<ProcessingFile>(older).unwrap().response;
+    let read = &response.result;
     assert!(read.a_baseline.is_empty() && read.t_b_baseline.is_empty() && read.t_b_smoothed.is_empty());
+    assert_eq!((read.smoothing_span_kms, response.model_t_b_on_grid, response.residual_rms_k), (0.0, None, None));
+    assert_eq!(response.sky.unwrap().attribution, "");
 }
 
 #[test]

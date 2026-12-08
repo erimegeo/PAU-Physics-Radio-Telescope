@@ -22,6 +22,7 @@ use std::fmt;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rt_core::observation::{MAX_NOTES, MAX_TARGET_NAME, ObservationMeta, ObservationSetup, RfiSummary, SCHEMA_VERSION};
 use rt_core::spectrum::{Integration, MAX_PREVIEW_POINTS, RunningMean, SourceKind, SpectrumFormat, preview};
@@ -200,11 +201,18 @@ fn le_bytes(spectrum: &[f32]) -> Vec<u8> {
     bytes
 }
 
-/// Written to a temporary file and renamed, so an interrupted write never leaves a partial file.
+/// Written to a temporary file and renamed, so an interrupted write never leaves a partial file. The
+/// temporary name is unique per write, so two writers of the same file never write into one another's.
 pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, contents)?;
-    fs::rename(&temporary, path)
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let temporary = path.with_file_name(name);
+    let written = fs::write(&temporary, contents).and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
 }
 
 fn write_meta(dir: &Path, meta: &ObservationMeta) -> Result<(), StoreError> {

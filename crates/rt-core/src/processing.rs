@@ -193,6 +193,9 @@ pub struct Processed {
     /// search runs on; 0 at uncovered points. Empty in older files.
     #[serde(default)]
     pub t_b_smoothed: Vec<f64>,
+    /// Velocity span the boxcar actually averaged ([`boxcar_span_kms`]); 0 in older files.
+    #[serde(default)]
+    pub smoothing_span_kms: f64,
     /// The scale multiplying a: T_sys for a sky reference, the system temperature on the load for a load.
     pub t_sys_k: f64,
     /// Receiver temperature from the Y factor.
@@ -573,11 +576,22 @@ pub fn y_factor(p_hot: f64, p_cold: f64, t_hot_k: f64, t_cold_k: f64) -> Result<
     Ok((t_rx, t_rx + t_cold_k))
 }
 
+/// Points on each side of the centre that [`boxcar`] averages.
+fn boxcar_half(dv_kms: f64, width_kms: f64) -> usize {
+    (width_kms / 2.0 / dv_kms.abs() + SNAP).floor() as usize
+}
+
+/// The velocity span [`boxcar`] actually averages, (2·⌊w/(2·dv)⌋ + 1)·dv: one step when `width_kms` is
+/// below one step.
+pub fn boxcar_span_kms(dv_kms: f64, width_kms: f64) -> f64 {
+    (2 * boxcar_half(dv_kms, width_kms) + 1) as f64 * dv_kms.abs()
+}
+
 /// Boxcar average on a uniform grid of step `dv_kms`: each covered point (`coverage` > 0) becomes the
 /// mean of the covered points within ±`width_kms`/2 of it; uncovered points stay gaps (0). A width
 /// below one step leaves the values as they are.
 pub fn boxcar(values: &[f64], coverage: &[f64], dv_kms: f64, width_kms: f64) -> Vec<f64> {
-    let half = (width_kms / 2.0 / dv_kms.abs() + SNAP).floor() as usize;
+    let half = boxcar_half(dv_kms, width_kms);
     let n = values.len().min(coverage.len());
     (0..n)
         .map(|j| {
@@ -638,6 +652,23 @@ pub fn tangent_velocity(
     }
     let f = (t_b[last] - threshold_k) / (t_b[last] - t_b[next]);
     Ok(v_kms[last] + f * (v_kms[next] - v_kms[last]))
+}
+
+/// The expected T_B = `model_k`/η at the grid points of `out` that hold data (`None` at gaps), and the
+/// rms of T_B − model/η over those inside the line window (`None` if there are none): the comparison
+/// with the pack (spec step 8, ruling R18).
+pub fn model_residual(out: &Processed, model_k: &Profile, eta: f64) -> (Vec<Option<f64>>, Option<f64>) {
+    let (lo, hi) = out.line_window_kms;
+    let velocity = &out.velocity;
+    let model: Vec<Option<f64>> = (0..velocity.values.len())
+        .map(|j| (velocity.values[j] > 0.0).then(|| model_k.at(velocity.velocity(j)) / eta))
+        .collect();
+    let squares: Vec<f64> = (0..model.len())
+        .filter(|&j| (lo..=hi).contains(&velocity.velocity(j)))
+        .filter_map(|j| model[j].map(|m| (out.t_b[j] - m).powi(2)))
+        .collect();
+    let rms = (!squares.is_empty()).then(|| (squares.iter().sum::<f64>() / squares.len() as f64).sqrt());
+    (model, rms)
 }
 
 /// Where T_B = profile/η exceeds 0.5 K, widened by 10 km/s on each side; `None` where it never does.
@@ -886,6 +917,7 @@ pub fn process(
         t_a,
         t_b,
         t_b_smoothed: smoothed,
+        smoothing_span_kms: boxcar_span_kms(dv, smoothing_kms),
         t_sys_k: t_sys,
         t_rx_k: t_rx,
         line_window_kms: window,

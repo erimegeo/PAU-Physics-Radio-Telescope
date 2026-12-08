@@ -594,6 +594,9 @@ fn process_observation_saves_the_run_and_processing_get_reads_it() {
     assert_eq!(response["result"]["tSysK"], 150.0);
     assert_eq!(response["result"]["lineWindowKms"], json!([-50.0, 50.0]));
     assert_eq!(response["onRanges"], json!([[0, 1]]));
+    // Without a pack there is no model on the grid and no residual; the boxcar span is always there.
+    assert_eq!((&response["modelTBOnGrid"], &response["residualRmsK"]), (&Value::Null, &Value::Null));
+    assert!(response["result"]["smoothingSpanKms"].as_f64().unwrap() > 0.0);
 
     let file = harness.call("processing_get", json!({ "id": id })).unwrap();
     assert_eq!(file["schemaVersion"], 1);

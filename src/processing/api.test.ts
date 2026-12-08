@@ -57,20 +57,20 @@ describe("processing.json", () => {
     expect(sorted(response)).toEqual(
       keys<api.ProcessResponse>({
         result: true, onRanges: true, direction: true, referenceDirection: true, beamFwhmDeg: true, sky: true,
-        modelK: true, referenceLineK: true, warnings: true,
+        modelK: true, referenceLineK: true, modelTBOnGrid: true, residualRmsK: true, warnings: true,
       }),
     );
     expect(sorted(response.direction)).toEqual(direction);
     expect(sorted(response.referenceDirection)).toEqual(direction);
     expect(sorted(response.sky)).toEqual(
-      keys<api.SkyInfo>({ name: true, version: true, sha256: true, effectiveFwhmDeg: true }),
+      keys<api.SkyInfo>({ name: true, version: true, sha256: true, effectiveFwhmDeg: true, attribution: true }),
     );
     expect(sorted(response.modelK)).toEqual(p);
     expect(sorted(response.referenceLineK)).toEqual(p);
     expect(sorted(response.result)).toEqual(
       keys<api.Processed>({
         rawMean: true, flaggedMean: true, refMean: true, flaggedFraction: true, velocity: true, a: true, b: true,
-        aBaseline: true, baseline: true, tBBaseline: true, tA: true, tB: true, tBSmoothed: true, tSysK: true,
+        aBaseline: true, baseline: true, tBBaseline: true, tA: true, tB: true, tBSmoothed: true, smoothingSpanKms: true, tSysK: true,
         tRxK: true, lineWindowKms: true, rmsK: true, expectedRmsK: true, tangent: true, tangentNote: true,
       }),
     );

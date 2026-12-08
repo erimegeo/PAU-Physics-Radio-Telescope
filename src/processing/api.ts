@@ -91,6 +91,8 @@ export type Processed = {
   tB: number[];
   /** T_B smoothed to `params.tangentSmoothingKms`, the profile of the tangent search [K]; empty in older files. */
   tBSmoothed: number[];
+  /** Width the boxcar actually averaged, (2·⌊w/2dv⌋+1)·dv [km/s]; 0 in older files. */
+  smoothingSpanKms: number;
   tSysK: number;
   tRxK: number | null;
   lineWindowKms: [number, number];
@@ -101,7 +103,8 @@ export type Processed = {
   tangentNote: string | null;
 };
 
-export type SkyInfo = { name: string; version: number; sha256: string; effectiveFwhmDeg: number };
+/** The pack used for a run; `attribution` is its source credit (empty in older files). */
+export type SkyInfo = { name: string; version: number; sha256: string; effectiveFwhmDeg: number; attribution: string };
 
 export type ProcessResponse = {
   result: Processed;
@@ -115,6 +118,10 @@ export type ProcessResponse = {
   /** Expected ON profile η·T_B from the data pack. */
   modelK: Profile | null;
   referenceLineK: Profile | null;
+  /** The model on the result's grid on the T_B scale, model/η; `null` where no spectrum was averaged. */
+  modelTBOnGrid: (number | null)[] | null;
+  /** rms of T_B − model/η over the covered points inside the line window [K]; `null` without a model. */
+  residualRmsK: number | null;
   warnings: string[];
 };
 

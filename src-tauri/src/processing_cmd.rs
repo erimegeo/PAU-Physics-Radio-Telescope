@@ -125,6 +125,9 @@ pub struct SkyInfo {
     pub sha256: String,
     /// Resolution of the model profiles: the beam, or the pack's own when it is coarser.
     pub effective_fwhm_deg: f64,
+    /// The pack's source attribution, kept with the run that used it.
+    #[serde(default)]
+    pub attribution: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -143,6 +146,12 @@ pub struct ProcessResponse {
     pub model_k: Option<Profile>,
     /// Expected line η·T_B in the reference direction; `None` for a load or without a pack.
     pub reference_line_k: Option<Profile>,
+    /// The model on the result's velocity grid on the T_B scale (model/η); `None` in gaps.
+    #[serde(default, rename = "modelTBOnGrid")]
+    pub model_t_b_on_grid: Option<Vec<Option<f64>>>,
+    /// rms of T_B − model/η over the covered points inside the line window.
+    #[serde(default)]
+    pub residual_rms_k: Option<f64>,
     pub warnings: Vec<String>,
 }
 
@@ -442,7 +451,13 @@ pub fn process(store: &Store, packs: &PacksState, request: &ProcessRequest) -> R
             let line = (!is_load).then(|| ref_rec.expected_profile(&cube, &ref_ranges, p.eta));
             let header = &cube.header;
             let effective_fwhm_deg = if kernel.is_some() { beam } else { pack_fwhm };
-            let info = SkyInfo { name: header.name.clone(), version: header.version, sha256, effective_fwhm_deg };
+            let info = SkyInfo {
+                name: header.name.clone(),
+                version: header.version,
+                sha256,
+                effective_fwhm_deg,
+                attribution: header.source.attribution.clone(),
+            };
             (Some(info), Some(model), line)
         }
     };
@@ -501,6 +516,13 @@ pub fn process(store: &Store, packs: &PacksState, request: &ProcessRequest) -> R
         tangent_smoothing_kms: p.tangent_smoothing_kms,
     };
     let result = processing::process(&on.recording(), &on_ranges, &reference, &calibration, &params).map_err(failed)?;
+    let (model_t_b_on_grid, residual_rms_k) = match &model_k {
+        Some(model) => {
+            let (grid, rms) = processing::model_residual(&result, model, p.eta);
+            (Some(grid), rms)
+        }
+        None => (None, None),
+    };
 
     Ok(ProcessResponse {
         result,
@@ -511,6 +533,8 @@ pub fn process(store: &Store, packs: &PacksState, request: &ProcessRequest) -> R
         sky,
         model_k,
         reference_line_k,
+        model_t_b_on_grid,
+        residual_rms_k,
         warnings,
     })
 }

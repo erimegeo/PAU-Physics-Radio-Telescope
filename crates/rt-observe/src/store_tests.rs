@@ -662,6 +662,28 @@ fn processing_file_is_replaced_atomically_and_changes_nothing_else() {
 }
 
 #[test]
+fn concurrent_processing_writes_each_leave_a_whole_file() {
+    let (_dir, store) = store();
+    let meta = finished(&store);
+    let runs: Vec<Vec<u8>> =
+        (0..8).map(|k| format!("{{\"run\":{k},\"pad\":\"{}\"}}", "x".repeat(50_000)).into_bytes()).collect();
+    std::thread::scope(|scope| {
+        for run in &runs {
+            let (store, id) = (&store, &meta.id);
+            scope.spawn(move || (0..20).for_each(|_| store.write_processing(id, run).unwrap()));
+        }
+    });
+    let read = store.read_processing(&meta.id).unwrap().unwrap();
+    assert!(runs.contains(&read), "the file is one writer's whole contents");
+    let mut files: Vec<String> = fs::read_dir(store.root().join(&meta.id))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    files.sort();
+    assert_eq!(files, [FLAGS_FILE, META_FILE, PROCESSING_FILE, SPECTRA_FILE], "no temporary file is left");
+}
+
+#[test]
 fn reference_flag_of_the_setup_reaches_meta_and_survives_a_reload() {
     let (_dir, store) = store();
     assert!(!finished(&store).reference);
