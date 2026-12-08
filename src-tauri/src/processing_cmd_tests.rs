@@ -640,3 +640,88 @@ fn the_mean_longitude_is_circular() {
     assert!((mean_direction(&[g(350.0), g(20.0)]).l_deg - 5.0).abs() < 1e-9);
     assert!((mean_direction(&[g(10.0), g(20.0), g(30.0)]).l_deg - 20.0).abs() < 1e-9);
 }
+
+fn same_reference(
+    lab: &Lab,
+    id: &str,
+    on: Value,
+    pack: Option<&str>,
+    duration: Option<f64>,
+) -> Result<Vec<SpectrumRange>, String> {
+    let request: SameReferenceRequest =
+        serde_json::from_value(json!({ "id": id, "onRanges": on, "pack": pack, "durationS": duration })).unwrap();
+    suggest_same_reference(&lab.store, &lab.packs, &request).map_err(|e| match e {
+        CommandError::Message(m) => m,
+        CommandError::Fields(f) => panic!("unexpected field errors {f:?}"),
+    })
+}
+
+#[test]
+fn outside_lists_the_gaps_between_ranges() {
+    assert_eq!(outside(&[], 5), vec![0..5]);
+    assert_eq!(outside(&[2..3, 0..1], 5), vec![1..2, 3..5]);
+    assert_eq!(outside(&[0..2, 1..5], 5), Vec::<Range<usize>>::new());
+    assert_eq!(outside(&[1..2, 3..3], 3), vec![0..1, 2..3]);
+}
+
+/// A 4-hour drift of 60 s spectra with the ON range in the middle: the default 10 minute reference is
+/// the window outside it with the smallest mean W, checked against a brute-force scan of every window
+/// with W computed directly for each spectrum (the command reuses a profile within 0.1 deg).
+#[test]
+fn the_same_recording_reference_is_the_weakest_window_outside_the_on_range() {
+    let lab = Lab::new();
+    let site = Site::default();
+    let (n, integration_s) = (240usize, 60.0);
+    let start = (transit(30.0, 0.0) - n as f64 * integration_s / 2.0).round() as i64;
+    let pointing = Pointing { elevation_deg: 60.0, ..Pointing::default() };
+    let id = lab.record(SyntheticParams { integration_s, ..lab.sky(31) }, pointing, start, n);
+    let on = [110usize, 130];
+
+    let got = same_reference(&lab, &id, json!([on]), Some(PACK), None).unwrap();
+    assert_eq!(got.len(), 1);
+    let [from, to] = got[0];
+    assert_eq!(to - from, 10, "600 s of 60 s spectra");
+    assert!(to <= on[0] as u64 || from >= on[1] as u64, "{got:?} overlaps the ON range");
+
+    let beam = beam_fwhm_deg(4.0, HI_REST_HZ);
+    let w: Vec<f64> = (0..n)
+        .map(|i| {
+            let jd = julian_date(rt_core::observation::spectrum_time_unix_s(start as f64, i as u64, integration_s));
+            let e =
+                to_equatorial(Horizontal { az_deg: pointing.azimuth_deg, el_deg: pointing.elevation_deg }, &site, jd);
+            let g = rt_core::astro::to_galactic(e);
+            velocity_integral(&beam_profile(&lab.cube, g.l_deg, g.b_deg, beam).profile)
+        })
+        .collect();
+    let mean = |s: usize| w[s..s + 10].iter().sum::<f64>() / 10.0;
+    let allowed: Vec<usize> = (0..=n - 10).filter(|&s| s + 10 <= on[0] || s >= on[1]).collect();
+    let best = allowed.iter().map(|&s| mean(s)).fold(f64::INFINITY, f64::min);
+    let worst = allowed.iter().map(|&s| mean(s)).fold(0.0, f64::max);
+    eprintln!(
+        "window {from}..{to}: mean W {:.2}, brute-force minimum {best:.2}, maximum {worst:.2} K km/s",
+        mean(from as usize)
+    );
+    assert!(worst > 1.5 * best, "the test sky does not vary along the drift");
+    assert!(mean(from as usize) <= best * 1.02, "{} vs {best}", mean(from as usize));
+}
+
+#[test]
+fn the_same_recording_reference_handles_short_blocks_and_errors() {
+    let lab = Lab::new();
+    let id = lab.record(SyntheticParams { integration_s: 60.0, ..lab.sky(32) }, Pointing::default(), 1_796_700_000, 30);
+    // No pack.
+    assert_eq!(
+        same_reference(&lab, &id, json!([[0, 5]]), None, None).unwrap_err(),
+        "Choosing a reference by hydrogen needs an installed data pack."
+    );
+    // Outside blocks 0..5 (5), 8..20 (12), 25..30 (5); a 10-spectrum window fits only the second.
+    let on = json!([[5, 8], [20, 25]]);
+    let got = same_reference(&lab, &id, on.clone(), Some(PACK), None).unwrap();
+    assert!(got[0][0] >= 8 && got[0][1] <= 20 && got[0][1] - got[0][0] == 10, "{got:?}");
+    // 20 spectra do not fit anywhere: the largest block.
+    assert_eq!(same_reference(&lab, &id, on, Some(PACK), Some(1200.0)).unwrap(), vec![[8, 20]]);
+    // The whole recording is ON.
+    assert!(same_reference(&lab, &id, json!([[0, 30]]), Some(PACK), None).unwrap_err().contains("cover the whole"));
+    assert!(same_reference(&lab, &id, json!([[0, 31]]), Some(PACK), None).is_err());
+    assert!(same_reference(&lab, &id, json!([[0, 5]]), Some(PACK), Some(0.0)).is_err());
+}

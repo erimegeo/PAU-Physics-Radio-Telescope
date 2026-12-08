@@ -122,6 +122,9 @@ pub struct ObservationSetup {
     pub pointing: Pointing,
     pub hardware: Hardware,
     pub device_name: String,
+    /// Off-source reference recording (for the bandpass); stored in `meta.reference`.
+    #[serde(default)]
+    pub reference: bool,
 }
 
 /// Mid time of spectrum `index` of a recording whose first integration starts at `start_unix_s`

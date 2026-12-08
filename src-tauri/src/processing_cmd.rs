@@ -16,9 +16,10 @@ use std::ops::Range;
 
 use rt_core::astro::{self, Equatorial, Galactic, Horizontal};
 use rt_core::constants::HI_REST_HZ;
-use rt_core::observation::{MountMode, ObservationMeta, TargetFrame, spectrum_time_unix_s};
+use rt_core::observation::{MountMode, ObservationMeta, Site, TargetFrame, spectrum_time_unix_s};
 use rt_core::pack::HiCube;
 use rt_core::processing::{self, Calibration, Params, ProcessError, Processed, Profile, Recording, Reference};
+use rt_core::reference::{ReferenceSuggestion, suggest_reference, velocity_integral};
 use rt_core::sky::{PROFILE_STEP_DEG, beam_fwhm_deg, beam_profile, smoothing_kernel_deg};
 use rt_observe::{Store, StoreError};
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,9 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 pub const COARSE_PACK_WARNING: &str = "The data pack is coarser than the beam; the model uses the pack's resolution.";
 const FIT_NEEDS_PACK: &str = "Fitting to the reference model needs an installed data pack.";
+const SAME_NEEDS_PACK: &str = "Choosing a reference by hydrogen needs an installed data pack.";
+/// Default length of the same-recording reference (s), from the spec.
+const SAME_REFERENCE_S: f64 = 600.0;
 const NON_FINITE: &str = "The result contains non-finite values; processing.json was not written.";
 
 /// Spectrum indices [start, end).
@@ -281,6 +285,51 @@ impl Loaded {
         Profile { v0_kms: axis.v0_kms, dv_kms: axis.dv_kms, values }
     }
 
+    /// The window of `len` consecutive spectra outside `on` (checked) with the smallest mean W = ∫T_B dv
+    /// of the beam profile (beam-averaged model, profiles recomputed after `PROFILE_STEP_DEG` as in
+    /// [`Self::expected_profile`]). Spectra taken below the horizon have no line and are not
+    /// eligible. When no outside block holds `len` spectra, the largest block (the earliest of equals).
+    fn weakest_outside(&self, cube: &HiCube, on: &[Range<usize>], len: usize) -> Result<Range<usize>, CommandError> {
+        let blocks = outside(on, self.lsr_kms.len());
+        let Some(largest) = blocks.iter().reduce(|best, r| if r.len() > best.len() { r } else { best }) else {
+            return fail("The ON ranges cover the whole recording; no spectra are left for a reference.");
+        };
+        if largest.len() < len {
+            return Ok(largest.clone());
+        }
+        let mut cached: Option<(Equatorial, f64)> = None;
+        let mut best: Option<(f64, usize)> = None;
+        for block in blocks.iter().filter(|b| b.len() >= len) {
+            // Prefix sums of W; a spectrum without a usable sky counts as infinite.
+            let mut prefix = vec![0.0];
+            for i in block.clone() {
+                let w = if self.below_horizon[i] {
+                    f64::INFINITY
+                } else {
+                    let e = self.equatorial[i];
+                    if !cached.as_ref().is_some_and(|(at, _)| astro::separation_deg(*at, e) <= PROFILE_STEP_DEG) {
+                        let g = self.galactic[i];
+                        let profile = beam_profile(cube, g.l_deg, g.b_deg, self.beam_fwhm_deg()).profile;
+                        cached = Some((e, velocity_integral(&profile)));
+                    }
+                    cached.as_ref().map_or(0.0, |(_, w)| *w)
+                };
+                prefix.push(prefix[prefix.len() - 1] + w);
+            }
+            for start in 0..=block.len() - len {
+                // inf - inf is NaN: a window with any infinite spectrum is skipped.
+                let sum = prefix[start + len] - prefix[start];
+                if sum.is_finite() && best.is_none_or(|(b, _)| sum < b) {
+                    best = Some((sum, block.start + start));
+                }
+            }
+        }
+        match best {
+            Some((_, start)) => Ok(start..start + len),
+            None => fail("No part of the recording outside the ON ranges has the target above the horizon."),
+        }
+    }
+
     /// Spectra in `ranges` taken with the target below the horizon.
     fn below_horizon(&self, ranges: &[Range<usize>]) -> usize {
         ranges.iter().flat_map(|r| &self.below_horizon[r.clone()]).filter(|b| **b).count()
@@ -311,6 +360,23 @@ impl Loaded {
         }
         Ok(kept)
     }
+}
+
+/// The parts of `0..n` not covered by `ranges`, in order.
+fn outside(ranges: &[Range<usize>], n: usize) -> Vec<Range<usize>> {
+    let mut sorted = ranges.to_vec();
+    sorted.sort_by_key(|r| r.start);
+    let (mut blocks, mut from) = (Vec::new(), 0);
+    for r in sorted {
+        if r.start > from {
+            blocks.push(from..r.start);
+        }
+        from = from.max(r.end);
+    }
+    if from < n {
+        blocks.push(from..n);
+    }
+    blocks
 }
 
 /// Every recording must integrate as long per spectrum as the ON recording (the channels and
@@ -511,6 +577,91 @@ pub fn read(store: &Store, id: &str) -> Result<Option<ProcessingFile>, CommandEr
             Ok(None)
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestRequest {
+    /// Installed `hi-cube` pack.
+    pub pack: String,
+    pub site: Site,
+    /// Unix time (UTC seconds) the direction must be visible at.
+    pub unix_s: f64,
+    pub target_elevation_deg: f64,
+    pub dish_diameter_m: f64,
+    /// Rest frequency (Hz); the HI line when absent.
+    #[serde(default)]
+    pub rest_hz: Option<f64>,
+}
+
+/// Suggested sky reference direction; `None` when no direction qualifies.
+pub fn suggest(packs: &PacksState, request: &SuggestRequest) -> Result<Option<ReferenceSuggestion>, CommandError> {
+    let rest_hz = request.rest_hz.unwrap_or(HI_REST_HZ);
+    let (site, finite) = (&request.site, |v: f64| v.is_finite());
+    if !(finite(site.latitude_deg) && finite(site.longitude_deg) && finite(request.unix_s)) {
+        return fail("The site and time must be finite numbers.");
+    }
+    if !(finite(request.target_elevation_deg) && (-90.0..=90.0).contains(&request.target_elevation_deg)) {
+        return fail("The target elevation must be between −90° and 90°.");
+    }
+    if !(finite(request.dish_diameter_m) && request.dish_diameter_m > 0.0 && finite(rest_hz) && rest_hz > 0.0) {
+        return fail("The dish diameter and rest frequency must be greater than zero.");
+    }
+    let cube = packs.load_hi_cube(&request.pack)?;
+    let beam = beam_fwhm_deg(request.dish_diameter_m, rest_hz);
+    Ok(suggest_reference(&cube, site, request.unix_s, request.target_elevation_deg, beam))
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SameReferenceRequest {
+    pub id: String,
+    pub on_ranges: Vec<SpectrumRange>,
+    pub pack: Option<String>,
+    /// Length of the reference window (s); 600 when absent.
+    #[serde(default)]
+    pub duration_s: Option<f64>,
+}
+
+/// The default reference of a fixed (drift) recording: one window of `duration_s` outside the ON
+/// ranges where the pack's hydrogen is weakest (see [`Loaded::weakest_outside`]).
+pub fn suggest_same_reference(
+    store: &Store,
+    packs: &PacksState,
+    request: &SameReferenceRequest,
+) -> Result<Vec<SpectrumRange>, CommandError> {
+    let Some(name) = &request.pack else { return fail(SAME_NEEDS_PACK) };
+    let duration = request.duration_s.unwrap_or(SAME_REFERENCE_S);
+    if !(duration.is_finite() && duration > 0.0) {
+        return fail("The reference duration must be greater than zero.");
+    }
+    let on = Loaded::read(store, &request.id, "ON")?;
+    let on_ranges = on.ranges(&request.on_ranges, "ON")?;
+    let cube = packs.load_hi_cube(name)?;
+    let len = ((duration / on.meta.format.integration_s).round() as usize).max(1);
+    Ok(pairs(&[on.weakest_outside(&cube, &on_ranges, len)?]))
+}
+
+#[tauri::command]
+pub async fn reference_suggest<R: Runtime>(
+    app: AppHandle<R>,
+    request: SuggestRequest,
+) -> Result<Option<ReferenceSuggestion>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || suggest(&app.state::<PacksState>(), &request))
+        .await
+        .map_err(|e| CommandError::Message(format!("The search stopped unexpectedly: {e}")))?
+}
+
+#[tauri::command]
+pub async fn processing_suggest_same_reference<R: Runtime>(
+    app: AppHandle<R>,
+    request: SameReferenceRequest,
+) -> Result<Vec<SpectrumRange>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        suggest_same_reference(app.state::<ObserveState>().store(), &app.state::<PacksState>(), &request)
+    })
+    .await
+    .map_err(|e| CommandError::Message(format!("The search stopped unexpectedly: {e}")))?
 }
 
 /// Runs the processing off the async runtime; it reads whole recordings.

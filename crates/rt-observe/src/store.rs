@@ -299,7 +299,7 @@ impl Store {
             rest_frequency_hz: draft.rest_frequency_hz,
             max_hold: None,
             rfi: None,
-            reference: false,
+            reference: draft.setup.reference,
         };
         // Draft metadata is written first, so that recovery knows the spectrum format.
         write_meta(&partial_dir, &meta)?;

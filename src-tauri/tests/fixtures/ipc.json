@@ -17,7 +17,8 @@
         "site": { "latitudeDeg": 37.78, "longitudeDeg": 29.09, "heightM": 350 },
         "pointing": { "mode": "fixed", "azimuthDeg": 180, "elevationDeg": 45, "target": null },
         "hardware": { "dish": "", "feed": "", "lna": "", "sdr": "", "gain": "", "dishDiameterM": 3.5 },
-        "deviceName": "lab-mac"
+        "deviceName": "lab-mac",
+        "reference": false
       },
       "source": "synthetic",
       "synthetic": {
@@ -74,5 +75,23 @@
       "params": { "maskK": 5.0, "maskWindow": 61, "baselineDegree": 1, "lineWindowKms": null, "eta": 0.7, "r0Kpc": 8.5, "v0Kms": 220.0, "tangentSmoothingKms": 2.5 }
     }
   },
-  "processing_get": { "id": "00000000-0000-4000-8000-000000000000" }
+  "processing_get": { "id": "00000000-0000-4000-8000-000000000000" },
+  "reference_suggest": {
+    "request": {
+      "pack": "hi4pi-sky",
+      "site": { "latitudeDeg": 37.78, "longitudeDeg": 29.09, "heightM": 350 },
+      "unixS": 1796688000,
+      "targetElevationDeg": 45,
+      "dishDiameterM": 4,
+      "restHz": 1420405751.768
+    }
+  },
+  "processing_suggest_same_reference": {
+    "request": {
+      "id": "00000000-0000-4000-8000-000000000000",
+      "onRanges": [[0, 600]],
+      "pack": "hi4pi-sky",
+      "durationS": 600
+    }
+  }
 }

@@ -600,3 +600,82 @@ fn process_observation_saves_the_run_and_processing_get_reads_it() {
     assert_eq!(file["request"], body["request"]);
     assert_eq!(file["response"], response);
 }
+
+/// Installs the committed test pack, named "hi4pi-sky-test" in its header.
+fn install_test_pack(harness: &Harness) {
+    use sha2::{Digest, Sha256};
+    let bytes = include_bytes!("../../crates/rt-core/tests/fixtures/hi4pi-test.rtpack").to_vec();
+    let sha256: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    let header = pack_header(&json!({ "name": "hi4pi-sky-test", "version": 1, "sha256": sha256 }).to_string());
+    harness.raw_body("packs_install", bytes, &[("x-pack", &header)]).unwrap();
+}
+
+#[test]
+fn reference_suggest_answers_with_a_direction_or_a_message() {
+    let harness = Harness::new();
+    let error = harness.call("reference_suggest", harness.body("reference_suggest")).unwrap_err();
+    assert_eq!(error, "Data pack \"hi4pi-sky\" is not installed.");
+
+    install_test_pack(&harness);
+    let mut body = harness.body("reference_suggest");
+    body["request"]["pack"] = json!("hi4pi-sky-test");
+    let s = harness.call("reference_suggest", body).unwrap();
+    for key in ["azDeg", "elDeg", "lDeg", "bDeg", "wKKms", "nHiCm2"] {
+        assert!(s[key].is_number(), "{key} in {s}");
+    }
+    assert!((35.0..=55.0).contains(&s["elDeg"].as_f64().unwrap()));
+    let n_hi = s["nHiCm2"].as_f64().unwrap();
+    assert!((n_hi / (1.823e18 * s["wKKms"].as_f64().unwrap()) - 1.0).abs() < 1e-12);
+
+    // The rest frequency is optional; a target below the horizon has no candidates.
+    let mut body = harness.body("reference_suggest");
+    body["request"]["pack"] = json!("hi4pi-sky-test");
+    body["request"].as_object_mut().unwrap().remove("restHz");
+    assert_eq!(harness.call("reference_suggest", body.clone()).unwrap(), s);
+    body["request"]["targetElevationDeg"] = json!(-30);
+    assert_eq!(harness.call("reference_suggest", body.clone()).unwrap(), Value::Null);
+    body["request"]["dishDiameterM"] = json!(0);
+    assert!(harness.call("reference_suggest", body).is_err());
+}
+
+#[test]
+fn processing_suggest_same_reference_answers_with_one_range() {
+    let harness = Harness::new();
+    let finished = harness.finished_events();
+    let missing = harness.call("processing_suggest_same_reference", harness.body("processing_suggest_same_reference"));
+    assert_eq!(missing.unwrap_err(), "The ON recording cannot be read: Observation not found on this device.");
+
+    harness.ok("observe_start");
+    let outcome = finished.recv_timeout(Duration::from_secs(10)).expect("recording did not finish");
+    let id = outcome["meta"]["id"].as_str().unwrap();
+    install_test_pack(&harness);
+
+    // Two 1 s spectra, the first ON: the 600 s window does not fit, so the largest outside block.
+    let mut body = harness.body("processing_suggest_same_reference");
+    body["request"]["id"] = json!(id);
+    body["request"]["onRanges"] = json!([[0, 1]]);
+    body["request"]["pack"] = json!("hi4pi-sky-test");
+    assert_eq!(harness.call("processing_suggest_same_reference", body.clone()).unwrap(), json!([[1, 2]]));
+    body["request"]["pack"] = Value::Null;
+    let error = harness.call("processing_suggest_same_reference", body).unwrap_err();
+    assert_eq!(error, "Choosing a reference by hydrogen needs an installed data pack.");
+}
+
+#[test]
+fn the_reference_flag_is_stored_in_meta() {
+    let harness = Harness::new();
+    let finished = harness.finished_events();
+    let mut body = harness.body("observe_start");
+    assert_eq!(body["request"]["setup"]["reference"], false);
+    body["request"]["setup"]["reference"] = json!(true);
+    harness.call("observe_start", body).unwrap();
+    let outcome = finished.recv_timeout(Duration::from_secs(10)).expect("recording did not finish");
+    assert_eq!(outcome["meta"]["reference"], true);
+
+    // A request without the field (older UI) records a normal observation.
+    let mut body = harness.body("observe_start");
+    body["request"]["setup"].as_object_mut().unwrap().remove("reference");
+    harness.call("observe_start", body).unwrap();
+    let outcome = finished.recv_timeout(Duration::from_secs(10)).expect("recording did not finish");
+    assert_eq!(outcome["meta"]["reference"], false);
+}

@@ -660,3 +660,16 @@ fn processing_file_is_replaced_atomically_and_changes_nothing_else() {
     assert!(matches!(store.read_processing(missing), Err(StoreError::NotFound)));
     assert!(matches!(store.write_processing(missing, b"{}"), Err(StoreError::NotFound)));
 }
+
+#[test]
+fn reference_flag_of_the_setup_reaches_meta_and_survives_a_reload() {
+    let (_dir, store) = store();
+    assert!(!finished(&store).reference);
+    let mut flagged = draft();
+    flagged.setup.reference = true;
+    let mut writer = store.begin(flagged).unwrap();
+    writer.append(&integ(&spectrum(0.0))).unwrap();
+    let meta = writer.finish().unwrap();
+    assert!(meta.reference);
+    assert!(store.get(&meta.id).unwrap().meta.reference);
+}
