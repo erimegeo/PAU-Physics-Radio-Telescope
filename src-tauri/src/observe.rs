@@ -151,6 +151,13 @@ impl ObserveState {
         }
     }
 
+    /// Whether a recording is running; data packs must not change meanwhile.
+    pub fn is_recording(&self) -> bool {
+        let mut active = lock(&self.active);
+        self.reap_finished(&mut active);
+        active.is_some()
+    }
+
     /// Stops a running recording and saves the collected data. Called on window close.
     pub fn shutdown(&self) {
         if let Some(active) = lock(&self.active).take() {

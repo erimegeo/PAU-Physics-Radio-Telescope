@@ -3,6 +3,7 @@
 mod astro_cmd;
 mod commands;
 pub mod observe;
+pub mod packs;
 
 use tauri::{Manager, Runtime, WindowEvent};
 
@@ -29,6 +30,9 @@ pub fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         observe::observe_clear_uploaded,
         observe::observe_import,
         observe::observe_update_text,
+        packs::packs_list,
+        packs::packs_install,
+        packs::packs_remove,
     ])
 }
 
@@ -57,6 +61,7 @@ pub fn run() {
             let observations = app.path().app_data_dir()?.join("observations");
             let settings = app.path().app_config_dir()?.join("settings.json");
             app.manage(observe::ObserveState::open(observations, settings, &device_name())?);
+            app.manage(packs::PacksState::open(app.path().app_data_dir()?.join("packs"))?);
             Ok(())
         })
         .on_window_event(|window, event| {
