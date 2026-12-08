@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 use rt_core::constants::HI_REST_HZ;
 use rt_core::observation::{ObservationMeta, ObservationSetup};
 use rt_core::spectrum::{SourceKind, SpectrumFormat, SpectrumSource};
-use rt_core::synthetic::{SyntheticParams, SyntheticSource};
+use rt_core::synthetic::{PackSky, SkyContext, SyntheticParams, SyntheticSource};
 use rt_core::validation::FieldError;
 use rt_observe::rtl_sdr::{MAX_CENTER_HZ, MAX_SAMPLE_RATE_HZ, MIN_CENTER_HZ, MIN_SAMPLE_RATE_HZ};
 use rt_observe::{
     Draft, Event, Limits, LocalList, LocalObservation, MAX_UPLOAD_BYTES, Outcome, RowReader, RtlSdrParams,
-    RtlSdrSource, Session, Settings, Store, StoreError, SyncState, Update, settings,
+    RtlSdrSource, Session, Settings, Store, StoreError, SyncState, Update, settings, stored_now,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Runtime, State};
@@ -292,6 +292,31 @@ pub fn observe_synthetic_defaults() -> SyntheticParams {
     SyntheticParams::default()
 }
 
+/// The synthetic source of a request: the built-in components, or the HI sky of the installed pack.
+fn synthetic_source(
+    packs: &crate::packs::PacksState,
+    request: &StartRequest,
+    start_unix_s: f64,
+) -> Result<Box<dyn SpectrumSource>, CommandError> {
+    let params = request.synthetic.clone();
+    let Some(PackSky { name, version, sha256, .. }) = params.sky.clone() else {
+        return Ok(Box::new(SyntheticSource::new(params).map_err(CommandError::Fields)?));
+    };
+    let record = packs.record(&name)?;
+    if record.version != version || record.sha256 != sha256 {
+        return Err(CommandError::Message("The selected data pack has changed; choose it again.".into()));
+    }
+    let context = SkyContext {
+        cube: packs.load_hi_cube(&name)?,
+        site: request.setup.site,
+        pointing: request.setup.pointing,
+        start_unix_s,
+        dish_diameter_m: request.setup.hardware.dish_diameter_m,
+        rest_hz: request.rest_frequency_hz,
+    };
+    Ok(Box::new(SyntheticSource::with_sky(params, context).map_err(CommandError::Fields)?))
+}
+
 #[tauri::command]
 pub fn observe_start<R: Runtime>(
     app: AppHandle<R>,
@@ -315,6 +340,8 @@ pub fn observe_start<R: Runtime>(
     }
 
     let hardware = request.source == SourceKind::Sdr;
+    // One instant for the draft and the sky, already cut to what meta.json stores.
+    let started_at = stored_now();
     let source: Box<dyn SpectrumSource> = if hardware {
         let band = &request.synthetic;
         Box::new(
@@ -328,7 +355,7 @@ pub fn observe_start<R: Runtime>(
             .map_err(CommandError::Message)?,
         )
     } else {
-        Box::new(SyntheticSource::new(request.synthetic.clone()).map_err(CommandError::Fields)?)
+        synthetic_source(&packs, &request, started_at.unix_timestamp_nanos() as f64 / 1e9)?
     };
     let format = source.format();
     let kind = source.kind();
@@ -339,6 +366,7 @@ pub fn observe_start<R: Runtime>(
     let limits = Limits { time_scale: wait_scale, max_spectra: planned, max_bytes: MAX_UPLOAD_BYTES };
     let synthetic = (!hardware).then(|| request.synthetic.clone());
     let mut draft = Draft::starting_now(request.setup.clone(), format, kind, synthetic, APP_VERSION);
+    draft.started_at = started_at;
     draft.rest_frequency_hz = Some(request.rest_frequency_hz);
 
     *lock(&state.last_outcome) = None;
@@ -484,4 +512,86 @@ pub fn observe_update_text(
     notes: String,
 ) -> Result<ObservationMeta, CommandError> {
     Ok(state.store.update_text(&id, &target_name, &notes)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use rt_observe::Store;
+    use time::OffsetDateTime;
+    use time::format_description::well_known::Rfc3339;
+
+    use super::*;
+    use crate::packs::PacksState;
+
+    const PACK: &[u8] = include_bytes!("../../crates/rt-core/tests/fixtures/hi4pi-test.rtpack");
+
+    fn installed() -> (tempfile::TempDir, PacksState, PackSky) {
+        let dir = tempfile::tempdir().unwrap();
+        let packs = PacksState::open(dir.path().join("packs")).unwrap();
+        let sha256 = crate::packs::sha256_hex(PACK);
+        let request =
+            crate::packs::InstallRequest { name: "hi4pi-sky-test".into(), version: 1, sha256: sha256.clone() };
+        packs.install(&request, PACK, || false).unwrap();
+        (dir, packs, PackSky { name: "hi4pi-sky-test".into(), version: 1, sha256, eta: 0.7 })
+    }
+
+    fn request(sky: Option<PackSky>) -> StartRequest {
+        StartRequest {
+            setup: ObservationSetup::default(),
+            source: SourceKind::Synthetic,
+            synthetic: SyntheticParams { sky, ..SyntheticParams::default() },
+            time_scale: 1.0,
+            max_duration_s: None,
+            rest_frequency_hz: HI_REST_HZ,
+        }
+    }
+
+    fn refusal(result: Result<Box<dyn SpectrumSource>, CommandError>) -> String {
+        match result.err().expect("refused") {
+            CommandError::Message(m) => m,
+            CommandError::Fields(f) => format!("{f:?}"),
+        }
+    }
+
+    #[test]
+    fn a_pack_sky_starts_and_none_stays_built_in() {
+        let (_dir, packs, sky) = installed();
+        assert!(synthetic_source(&packs, &request(Some(sky)), 1.8e9).is_ok());
+        assert!(synthetic_source(&packs, &request(None), 1.8e9).is_ok());
+    }
+
+    #[test]
+    fn a_changed_or_missing_pack_is_refused() {
+        let (_dir, packs, sky) = installed();
+        let changed = "The selected data pack has changed; choose it again.";
+        let wrong_version = PackSky { version: 2, ..sky.clone() };
+        assert_eq!(refusal(synthetic_source(&packs, &request(Some(wrong_version)), 0.0)), changed);
+        let wrong_sha = PackSky { sha256: "0".repeat(64), ..sky.clone() };
+        assert_eq!(refusal(synthetic_source(&packs, &request(Some(wrong_sha)), 0.0)), changed);
+        let missing = PackSky { name: "hi4pi-sky".into(), ..sky };
+        assert_eq!(
+            refusal(synthetic_source(&packs, &request(Some(missing)), 0.0)),
+            "Data pack \"hi4pi-sky\" is not installed."
+        );
+    }
+
+    #[test]
+    fn the_source_start_time_equals_the_stored_one() {
+        let (_dir, _packs, sky) = installed();
+        let started = stored_now();
+        let start_unix_s = started.unix_timestamp_nanos() as f64 / 1e9;
+        let mut draft = Draft::starting_now(
+            ObservationSetup::default(),
+            SyntheticSource::new(SyntheticParams::default()).unwrap().format(),
+            SourceKind::Synthetic,
+            Some(request(Some(sky.clone())).synthetic),
+            "test",
+        );
+        draft.started_at = started;
+        let store_dir = tempfile::tempdir().unwrap();
+        let store = Store::open(store_dir.path()).unwrap();
+        let writer = store.begin(draft).unwrap();
+        let stored = OffsetDateTime::parse(writer.started_at(), &Rfc3339).unwrap();
+        assert_eq!(stored.unix_timestamp_nanos() as f64 / 1e9, start_unix_s);
+    }
 }

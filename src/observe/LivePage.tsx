@@ -16,10 +16,11 @@ import { formatDuration, formatNumber, parseNumber } from "../lib/format";
 import { HI_REST_HZ, type SyntheticParams } from "../lib/observation";
 import { valuesInBand, type FrequencyAxis } from "../lib/plot";
 import { useNav } from "../nav";
+import { packsList, type InstalledPack } from "../packs/api";
 import { observeSettingsGet, observeSyntheticDefaults, type Outcome } from "./api";
 import { LiveInspector, type Cursor } from "./LiveInspector";
 import { LiveToolbar } from "./LiveToolbar";
-import { buildRequest, initialForm, mapServerErrors, TOOLBAR_FIELDS, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
+import { buildRequest, chosenPack, initialForm, mapServerErrors, skyNote, TOOLBAR_FIELDS, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
 import { dismissOutcome, initRecorder, startRecording, stopRecording, useRecorder } from "./recorder";
 import { binRange, burstStarts, rowTarget, useLiveRows, useRangePower } from "./useLiveRows";
 import { usePointing } from "./usePointing";
@@ -104,6 +105,9 @@ export function LivePage() {
   const recorder = useRecorder();
   const [form, setForm] = useState<LiveForm | null>(remembered?.form ?? null);
   const [synthetic, setSynthetic] = useState<SyntheticParams | null>(remembered?.synthetic ?? null);
+  /** Installed data packs; `null` until listed. */
+  const [installedPacks, setInstalledPacks] = useState<InstalledPack[] | null>(null);
+  const packs = installedPacks ?? [];
   const [errors, setErrors] = useState<FormErrors>({});
   const [reveal, setReveal] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
@@ -127,6 +131,15 @@ export function LivePage() {
       })
       .catch((error: unknown) => setFailure(`Could not load observation settings: ${describeError(error)}`));
   }, []);
+
+  useEffect(() => {
+    if (insideTauri()) packsList().then(setInstalledPacks, () => setInstalledPacks([]));
+  }, []);
+
+  // A remembered pack that is gone or changed falls back to the built-in components, silently.
+  useEffect(() => {
+    if (installedPacks && form?.sky && !chosenPack(form, installedPacks)) setForm({ ...form, sky: "" });
+  }, [installedPacks, form]);
 
   useEffect(() => {
     if (form && synthetic) remembered = { form, synthetic };
@@ -160,6 +173,8 @@ export function LivePage() {
   const times = useMemo(() => Float32Array.from({ length: rows.count }, (_, i) => i * integrationS), [rows.count, integrationS]);
   const markers = useMemo(() => burstStarts(rows, integrationS), [rows, integrationS]);
 
+  const skyPack = form ? chosenPack(form, packs) : undefined;
+
   const set = (key: FormKey) => (value: string) => {
     setForm((current) => (current ? { ...current, [key]: value } : current));
     setErrors((current) => ({ ...current, [key]: undefined }));
@@ -171,7 +186,7 @@ export function LivePage() {
       form.mode === "tracking" && pointing.target
         ? { azimuthDeg: pointing.target.current.azDeg, elevationDeg: pointing.target.current.elDeg }
         : null;
-    const built = buildRequest(form, synthetic, tracking);
+    const built = buildRequest(form, synthetic, tracking, packs);
     setErrors(built.errors);
     setFailure(null);
     if (!built.request) {
@@ -264,6 +279,7 @@ export function LivePage() {
           starting={starting}
           stopping={stopping}
           components={synthetic.components.length}
+          sky={skyPack ? skyNote(skyPack, form.eta) : null}
           onStart={start}
           onStop={stop}
         />
@@ -278,6 +294,7 @@ export function LivePage() {
           shown={shown}
           pointing={pointing}
           cursor={cursor}
+          packs={packs}
         />
       }
     >

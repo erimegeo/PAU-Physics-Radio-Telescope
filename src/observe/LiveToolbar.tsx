@@ -125,11 +125,13 @@ type Props = {
   stopping: boolean;
   /** Number of HI components of the synthetic model, for the source note. */
   components: number;
+  /** Description of the data pack the synthetic line comes from (`skyNote`); `null` for the built-in components. */
+  sky: string | null;
   onStart: () => void;
   onStop: () => void;
 };
 
-export function LiveToolbar({ form, set, errors, locked, shown, running, starting, stopping, components, onStart, onStop }: Props) {
+export function LiveToolbar({ form, set, errors, locked, shown, running, starting, stopping, components, sky, onStart, onStop }: Props) {
   const sdr = form.source === "sdr";
   // A running recording decides the source note, not the form.
   const noteSdr = ((running ? shown?.info.source : undefined) ?? form.source) === "sdr";
@@ -193,8 +195,8 @@ export function LiveToolbar({ form, set, errors, locked, shown, running, startin
         ) : (
           <p>
             <strong>Source: synthetic.</strong> This data is generated on the computer, not received from the sky; it exercises
-            the pipeline until an SDR is connected. Model: system temperature {form.systemTemperature} K, {components} Gaussian
-            HI components, an uncorrected bandpass and noise that follows the radiometer equation. <span className="tag">T</span>
+            the pipeline until an SDR is connected. Model: system temperature {form.systemTemperature} K,{" "}
+            {sky ?? `${components} Gaussian HI components`}, an uncorrected bandpass and noise that follows the radiometer equation. <span className="tag">T</span>
           </p>
         )}
         <p>Center frequency: 1420.405 is the hydrogen line; an FM station near 100 MHz is an easy first test.</p>

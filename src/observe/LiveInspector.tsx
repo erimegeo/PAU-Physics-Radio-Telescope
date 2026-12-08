@@ -6,8 +6,9 @@ import { HelpTip } from "../components/HelpTip";
 import { InspectorSection } from "../components/InspectorSection";
 import { formatClock, formatDateTime, formatNumber, parseNumber } from "../lib/format";
 import type { Unit } from "../lib/observation";
+import type { InstalledPack } from "../packs/api";
 import { lsrVelocityKms, velocityKms } from "../lib/velocity";
-import { HI_REST_MHZ, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
+import { chosenPack, HI_REST_MHZ, skyChoice, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
 import type { LiveRecording } from "./recorder";
 import { meridianAzimuthDeg, pointingNotes, type PointingState } from "./usePointing";
 
@@ -43,6 +44,8 @@ const MORE_KEYS: FormKey[] = [
   "sdr",
   "deviceName",
   "systemTemperature",
+  "sky",
+  "eta",
   "rfi",
   "carrierOffset",
   "carrierK",
@@ -89,14 +92,22 @@ type Props = {
   shown: LiveRecording | null;
   pointing: PointingState;
   cursor: Cursor | null;
+  /** Installed data packs; the HI cubes among them are offered as the sky of a synthetic recording. */
+  packs: InstalledPack[];
 };
 
-export function LiveInspector({ form, set, errors, locked, reveal, shown, pointing, cursor }: Props) {
+export function LiveInspector({ form, set, errors, locked, reveal, shown, pointing, cursor, packs }: Props) {
   const sdr = form.source === "sdr";
   const rfi = shown?.latest?.rfi ?? null;
   const field = (key: FormKey) => ({ value: form[key], onChange: set(key), error: errors[key], disabled: locked });
   // Sections are remounted after each failed start (`key`), opening those that hold an error.
   const opens = (keys: FormKey[], byDefault = true) => byDefault || keys.some((key) => errors[key]);
+  const hiCubes = packs.filter((pack) => pack.kind === "hi-cube");
+  const skyPack = chosenPack(form, packs);
+  const skyOptions = [
+    { value: "", label: "Built-in components" },
+    ...hiCubes.map((pack) => ({ value: skyChoice(pack), label: `HI4PI sky (${pack.name} v${pack.version})` })),
+  ];
   const lsr = pointing.dish?.lsrCorrectionKms ?? null;
 
   return (
@@ -247,6 +258,26 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
         {!sdr && (
           <>
             <h3 className="inspector-subhead">Synthetic source</h3>
+            <SelectField id="live-sky" label="Sky model" options={skyOptions} {...field("sky")} />
+            {skyPack ? (
+              <>
+                <TextField
+                  id="live-eta"
+                  label="Main-beam efficiency η"
+                  kind="decimal"
+                  hint="T_A = η · T_B; 0 to 1"
+                  {...field("eta")}
+                />
+                <p className="field-hint">
+                  <span className="tag">U</span> The default 0.7 is an assumed team value, not a measurement. The built-in
+                  components are not used with a data pack.
+                </p>
+              </>
+            ) : (
+              hiCubes.length === 0 && (
+                <p className="field-hint">Install the HI4PI pack on the Data packs page to record the real HI sky.</p>
+              )
+            )}
             <TextField id="live-tsys" label="System temperature" kind="decimal" unit="K" {...field("systemTemperature")} />
             <SelectField id="live-rfi" label="Interference" options={RFI_OPTIONS} {...field("rfi")} />
             {form.rfi === "on" && (

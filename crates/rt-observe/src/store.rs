@@ -97,8 +97,15 @@ pub struct Draft {
     pub rest_frequency_hz: Option<f64>,
 }
 
+/// The current UTC time cut to the millisecond precision `meta.json` stores, so a start time
+/// used before recording (the synthetic sky) equals the one read back later.
+pub fn stored_now() -> OffsetDateTime {
+    let now = OffsetDateTime::now_utc();
+    now.replace_nanosecond(u32::from(now.millisecond()) * 1_000_000).unwrap_or(now)
+}
+
 impl Draft {
-    /// Draft with the start time set to the current UTC time.
+    /// Draft with the start time set to the current UTC time (to the millisecond).
     pub fn starting_now(
         setup: ObservationSetup,
         format: SpectrumFormat,
@@ -112,7 +119,7 @@ impl Draft {
             source,
             synthetic,
             app_version: app_version.to_string(),
-            started_at: OffsetDateTime::now_utc(),
+            started_at: stored_now(),
             rest_frequency_hz: None,
         }
     }

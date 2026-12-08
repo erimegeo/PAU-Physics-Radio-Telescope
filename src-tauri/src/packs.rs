@@ -78,7 +78,7 @@ fn check_name(name: &str) -> Result<(), CommandError> {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -290,6 +290,12 @@ impl PacksState {
         }
         lock(&self.cubes).remove(name);
         Ok(())
+    }
+
+    /// The install record of pack `name`.
+    pub(crate) fn record(&self, name: &str) -> Result<InstalledPack, CommandError> {
+        check_name(name)?;
+        read_record(&self.dir, name)
     }
 
     /// The installed HI cube `name`, parsed once per installed version (for the sky model).

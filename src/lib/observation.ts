@@ -41,6 +41,8 @@ export type RfiInjection = {
   burstWidthHz: number;
   burstK: number;
 };
+/** HI sky of an installed data pack; the synthetic source then ignores `components`. */
+export type PackSky = { name: string; version: number; sha256: string; eta: number };
 export type SyntheticParams = {
   centerFrequencyHz: number;
   sampleRateHz: number;
@@ -51,6 +53,8 @@ export type SyntheticParams = {
   seed: number;
   /** `null` or absent leaves the spectra clean. */
   rfi?: RfiInjection | null;
+  /** Absent or `null` uses the built-in components. */
+  sky?: PackSky | null;
 };
 
 export type ObservationSetup = {

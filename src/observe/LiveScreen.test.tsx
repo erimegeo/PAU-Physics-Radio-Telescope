@@ -1,10 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { SyntheticParams } from "../lib/observation";
+import type { InstalledPack } from "../packs/api";
 import type { Settings, StartInfo, Update } from "./api";
 import { LiveInspector } from "./LiveInspector";
 import { LiveToolbar } from "./LiveToolbar";
-import { initialForm } from "./liveForm";
+import { initialForm, skyChoice, skyNote } from "./liveForm";
 import type { LiveRecording } from "./recorder";
 
 const SETTINGS: Settings = {
@@ -59,6 +60,7 @@ function toolbar(overrides: Partial<Parameters<typeof LiveToolbar>[0]> = {}) {
       starting={false}
       stopping={false}
       components={2}
+      sky={null}
       onStart={() => undefined}
       onStop={() => undefined}
       {...overrides}
@@ -77,10 +79,42 @@ function inspector(overrides: Partial<Parameters<typeof LiveInspector>[0]> = {})
       shown={null}
       pointing={{ dish: null, target: null, error: null }}
       cursor={null}
+      packs={[]}
       {...overrides}
     />,
   );
 }
+
+const PACK = {
+  name: "hi4pi-sky",
+  version: 1,
+  kind: "hi-cube",
+  sha256: "ab".repeat(32),
+  header: { source: { attribution: "HI4PI Collaboration, Ben Bekhti, N., et al. 2016, A&A 594, A116; data: Zenodo" } },
+} as unknown as InstalledPack;
+
+describe("sky model", () => {
+  it("offers the installed HI cubes and the efficiency once one is chosen", () => {
+    // An error on the field opens the collapsed "More settings" section.
+    const open = { errors: { sky: "Check." } };
+    const none = inspector(open);
+    expect(none).toContain("Install the HI4PI pack on the Data packs page");
+    expect(none).not.toContain("live-eta");
+    const choice = skyChoice(PACK);
+    const chosen = inspector({ ...open, packs: [PACK], form: { ...FORM, sky: choice } });
+    expect(chosen).toContain("HI4PI sky (hi4pi-sky v1)");
+    expect(chosen).toContain("Built-in components");
+    expect(chosen).toContain('id="live-eta"');
+    expect(chosen).not.toContain("Install the HI4PI pack");
+  });
+
+  it("says in the source note that the line comes from the pack", () => {
+    expect(toolbar({ sky: skyNote(PACK, "0.7") })).toContain(
+      "HI from the hi4pi-sky v1 data pack (HI4PI Collaboration, Ben Bekhti, N., et al. 2016, A&amp;A 594, A116), η = 0.7",
+    );
+    expect(toolbar()).toContain("2 Gaussian HI components");
+  });
+});
 
 describe("LiveToolbar", () => {
   it("offers Start and the synthetic speed before a recording", () => {

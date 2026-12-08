@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_DISH_DIAMETER_M, HI_REST_HZ, type SyntheticParams } from "../lib/observation";
+import type { InstalledPack } from "../packs/api";
 import type { Settings } from "./api";
-import { buildRequest, HI_REST_MHZ, initialForm, mapServerErrors, megahertzText, NUMBER_MESSAGE } from "./liveForm";
+import { buildRequest, chosenPack, HI_REST_MHZ, initialForm, mapServerErrors, megahertzText, NUMBER_MESSAGE, skyChoice } from "./liveForm";
 
 const SETTINGS: Settings = {
   site: { latitudeDeg: 37.78, longitudeDeg: 29.09, heightM: 350 },
@@ -88,6 +89,30 @@ describe("buildRequest", () => {
       elevationDeg: 49.61,
       target: { frame: "galactic", lonDeg: 30, latDeg: 0 },
     });
+  });
+});
+
+describe("pack sky", () => {
+  const PACK = { name: "hi4pi-sky", version: 2, kind: "hi-cube", sha256: "cd".repeat(32) } as unknown as InstalledPack;
+  const chosen = { ...initialForm(SETTINGS, DEFAULTS), sky: skyChoice(PACK) };
+
+  it("sends the sky exactly when an installed pack is chosen", () => {
+    const built = buildRequest(chosen, DEFAULTS, null, [PACK]).request;
+    expect(built?.synthetic.sky).toEqual({ name: "hi4pi-sky", version: 2, sha256: PACK.sha256, eta: 0.7 });
+    expect(buildRequest(initialForm(SETTINGS, DEFAULTS), DEFAULTS, null, [PACK]).request?.synthetic).not.toHaveProperty("sky");
+    // The RTL-SDR has no sky.
+    expect(buildRequest({ ...chosen, source: "sdr" }, DEFAULTS, null, [PACK]).request?.synthetic).not.toHaveProperty("sky");
+  });
+
+  it("falls back to the built-in components when the pack is gone or changed", () => {
+    expect(chosenPack(chosen, [])).toBeUndefined();
+    const changed = { ...PACK, sha256: "ef".repeat(32) };
+    expect(buildRequest(chosen, DEFAULTS, null, [changed]).request?.synthetic).not.toHaveProperty("sky");
+  });
+
+  it("requires η above 0 and at most 1", () => {
+    for (const eta of ["0", "1.2", "abc"]) expect(buildRequest({ ...chosen, eta }, DEFAULTS, null, [PACK]).request).toBeNull();
+    expect(buildRequest({ ...chosen, eta: "1" }, DEFAULTS, null, [PACK]).request?.synthetic.sky?.eta).toBe(1);
   });
 });
 

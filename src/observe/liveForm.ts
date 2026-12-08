@@ -7,6 +7,7 @@
 import type { FieldError } from "../lib/api";
 import { formatInput, parseNumber } from "../lib/format";
 import { HI_REST_HZ, type Pointing, type RfiInjection, type SyntheticParams, type TargetFrame } from "../lib/observation";
+import type { InstalledPack } from "../packs/api";
 import type { Settings, StartRequest } from "./api";
 
 export type FormKey =
@@ -43,7 +44,9 @@ export type FormKey =
   | "burstsPerMinute"
   | "burstDuration"
   | "burstWidth"
-  | "burstK";
+  | "burstK"
+  | "sky"
+  | "eta";
 
 export type LiveForm = Record<FormKey, string>;
 export type FormErrors = Partial<Record<FormKey, string>>;
@@ -83,6 +86,7 @@ const SERVER_FIELDS: Record<string, FormKey> = {
   "synthetic.channels": "channels",
   "synthetic.systemTemperatureK": "systemTemperature",
   "synthetic.rfi": "rfi",
+  "synthetic.sky": "sky",
   maxDurationS: "durationMin",
   timeScale: "timeScale",
   restFrequencyHz: "restFrequency",
@@ -148,7 +152,25 @@ export function initialForm(settings: Settings, defaults: SyntheticParams): Live
     burstDuration: "0.3",
     burstWidth: "100",
     burstK: "10",
+    sky: "",
+    // Assumed team value, not measured.
+    eta: "0.7",
   };
+}
+
+/** Form value of the sky choice: the pack and the exact file, so a changed pack is not chosen silently. */
+export function skyChoice(pack: InstalledPack): string {
+  return `${pack.name}@${pack.sha256}`;
+}
+
+/** The installed HI cube the form chose; `undefined` for the built-in components or a pack that is gone or changed. */
+export function chosenPack(form: LiveForm, packs: InstalledPack[]): InstalledPack | undefined {
+  return form.sky ? packs.find((pack) => pack.kind === "hi-cube" && skyChoice(pack) === form.sky) : undefined;
+}
+
+/** The source note's description of the line, e.g. "HI from the hi4pi-sky v1 data pack (HI4PI Collaboration 2016), η = 0.7". */
+export function skyNote(pack: InstalledPack, eta: string): string {
+  return `HI from the ${pack.name} v${pack.version} data pack (${pack.header.source.attribution.split(";")[0]}), η = ${eta.trim()}`;
 }
 
 function randomSeed(): number {
@@ -163,6 +185,7 @@ export function buildRequest(
   form: LiveForm,
   synthetic: SyntheticParams,
   tracking: { azimuthDeg: number; elevationDeg: number } | null,
+  packs: InstalledPack[] = [],
 ): { request: StartRequest | null; errors: FormErrors } {
   const errors: FormErrors = {};
   const number = (key: FormKey): number => {
@@ -211,6 +234,12 @@ export function buildRequest(
       burstK: number("burstK"),
     };
   }
+  const pack = sdr ? undefined : chosenPack(form, packs);
+  let eta = 0;
+  if (pack) {
+    eta = number("eta");
+    if (!errors.eta && !(eta > 0 && eta <= 1)) errors.eta = "Efficiency must be greater than 0 and at most 1.";
+  }
   const systemTemperatureK = sdr ? synthetic.systemTemperatureK : number("systemTemperature");
 
   if (Object.keys(errors).length > 0) return { request: null, errors };
@@ -243,6 +272,7 @@ export function buildRequest(
         systemTemperatureK,
         seed: randomSeed(),
         rfi,
+        ...(pack && { sky: { name: pack.name, version: pack.version, sha256: pack.sha256, eta } }),
       },
       timeScale: sdr ? 1 : Number(form.timeScale),
       maxDurationS: minutes === null ? null : minutes * 60,
