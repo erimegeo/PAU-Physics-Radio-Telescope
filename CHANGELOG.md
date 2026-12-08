@@ -24,6 +24,15 @@ its release notes and shown to users in the update dialog.
 - The synthetic source can add a steady carrier and random bursts to test the detectors.
 - A rest frequency setting (HI preset or any value) and a center frequency from 24 MHz to
   2.2 GHz; the sidebar groups the tools of the planned observing hub.
+- Data packs: reference data downloaded from the team server and kept on the computer. The first
+  pack is the HI4PI all-sky HI survey (HI4PI Collaboration, Ben Bekhti et al. 2016, A&A 594,
+  A116; CC BY 4.0) smoothed to 2.5° on a 1° grid, 343 velocity channels from −220 to +220 km/s,
+  about 45 MB. The Data packs page installs, updates and removes packs or imports a file, and the
+  sidebar shows "Data update" when the server has a newer version. Every install is checked
+  against its SHA-256 and a damaged download never replaces a working pack; packs cannot change
+  during a recording.
+- Server: a `data_packs` table and a private storage bucket; admins publish a pack with
+  `supabase/scripts/upload-data-pack.mjs`.
 
 ### Recorded data
 
