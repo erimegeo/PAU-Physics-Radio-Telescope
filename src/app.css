@@ -2367,3 +2367,57 @@ tbody tr:hover td {
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
+
+/* Data packs */
+.packs {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+
+.pack-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.pack-head h2 {
+  margin: 0;
+}
+
+.pack-status {
+  color: var(--faint);
+  font-size: 0.8125rem;
+}
+
+.pack-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.pack-facts dt {
+  color: var(--muted);
+}
+
+.pack-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pack-line {
+  display: block;
+}
+
+/* The notice sits above the update entry (which then no longer pushes to the bottom itself). */
+.data-update {
+  margin-bottom: 6px;
+}
+
+.data-update + .updater {
+  margin-top: 0;
+}

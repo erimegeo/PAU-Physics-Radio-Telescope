@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 import { DashboardPage } from "../dashboard/DashboardPage";
 import { LivePage } from "../observe/LivePage";
+import { PacksPage } from "../packs/PacksPage";
 import { DishTool } from "./dish/DishTool";
 
 export type ToolEntry = {
@@ -26,7 +27,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
         summary: "Observations on this computer and on the server, and the team",
         component: DashboardPage,
       },
-      { id: "packs", title: "Data packs", summary: "Reference data such as the HI sky model" },
+      { id: "packs", title: "Data packs", summary: "Reference data such as the HI sky model", component: PacksPage },
     ],
   },
   {
@@ -71,3 +72,6 @@ export const ACCOUNT_ID = "account";
 
 /** Page marked in the menu while a recording is running. */
 export const LIVE_TOOL_ID = "observe";
+
+/** Data packs page; the sidebar "Data update" notice opens it. */
+export const PACKS_ID = "packs";
