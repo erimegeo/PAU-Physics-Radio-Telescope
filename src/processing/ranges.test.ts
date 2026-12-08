@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addBand, moveBand, removeBand, resizeBand, type Bands } from "./ranges";
+import { addBand, moveBand, outsideOf, removeBand, resizeBand, type Bands } from "./ranges";
 
 const N = 100;
 // ON 20–40 and 70–80, reference 50–60.
@@ -53,5 +53,14 @@ describe("addBand and removeBand", () => {
   it("removes the chosen range", () => {
     expect(removeBand(BANDS, ON0)).toEqual({ on: [[70, 80]], ref: [[50, 60]] });
     expect(removeBand(BANDS, REF).ref).toEqual([]);
+  });
+});
+
+describe("outsideOf", () => {
+  it("keeps the parts of the ranges that no taken range covers", () => {
+    expect(outsideOf([[0, 30], [50, 60]], [[10, 20], [55, 70]])).toEqual([[0, 10], [20, 30], [50, 55]]);
+    expect(outsideOf([[10, 20]], [[0, 100]])).toEqual([]);
+    expect(outsideOf([[10, 20]], [[20, 30], [0, 10]])).toEqual([[10, 20]]);
+    expect(outsideOf([[10, 20]], [])).toEqual([[10, 20]]);
   });
 });

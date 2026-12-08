@@ -1,12 +1,13 @@
 /**
- * Waterfall of the ON recording (time downward) with the ON and reference ranges as bands across it.
+ * Waterfall of the ON recording (time downward) with the ON and reference ranges as bands across it,
+ * the elapsed time at its top and bottom edges and the band's edge frequencies below it.
  * With `onChange` a band moves when dragged and resizes from its top or bottom edge; the focused band
  * moves with the arrow keys (one pixel row of spectra, Shift for ten) and Delete removes it.
  */
 
 import { useRef, type KeyboardEvent, type PointerEvent } from "react";
 import { WaterfallPlot, WATERFALL_MARGINS } from "../components/WaterfallPlot";
-import { formatClock } from "../lib/format";
+import { formatClock, formatNumber } from "../lib/format";
 import type { SpectrumFormat } from "../lib/observation";
 import { moveBand, removeBand, resizeBand, type Band, type BandKind, type Bands } from "./ranges";
 import type { RecordingRows } from "./useRecording";
@@ -68,52 +69,66 @@ export function RangeWaterfall({ recording, format, bands, showFlags, selected =
   };
 
   const clock = (i: number) => formatClock(i * format.integrationS);
+  const megahertz = (sign: number) => formatNumber((format.centerFrequencyHz + (sign * format.sampleRateHz) / 2) / 1e6, 3);
   return (
     <div className="range-waterfall">
-      <WaterfallPlot
-        rows={recording.rows}
-        rowCount={n}
-        bins={format.channels}
-        axis={format}
-        window={null}
-        flagged={recording.flagged}
-        showFlags={showFlags}
-      />
-      <div className="range-layer" ref={layerRef} style={{ left: WATERFALL_MARGINS.left, right: WATERFALL_MARGINS.right }}>
-        {(["on", "ref"] as const).flatMap((kind) =>
-          bands[kind].map(([s, e], index) => {
-            const band = { kind, index };
-            const isSelected = selected?.kind === kind && selected.index === index;
-            const text = `${BAND_NAMES[kind]} range: spectra ${s} to ${e} (${clock(s)} to ${clock(e)})`;
-            return (
-              <div
-                key={`${kind}-${index}`}
-                className={`range-band ${kind}${isSelected ? " selected" : ""}${onChange ? " editable" : ""}`}
-                style={{ top: `${(s / n) * 100}%`, height: `${((e - s) / n) * 100}%` }}
-                title={text}
-                {...(onChange && {
-                  role: "button",
-                  tabIndex: 0,
-                  "aria-pressed": isSelected,
-                  "aria-label": `${text}. Arrow keys move it, Delete removes it.`,
-                  onFocus: () => onSelect?.(band),
-                  onKeyDown: (event: KeyboardEvent<HTMLElement>) => keyDown(event, band),
-                  onPointerDown: (event: PointerEvent<HTMLElement>) => start(event, band, "move"),
-                  onPointerMove: move,
-                  onPointerUp: end,
-                  onPointerCancel: end,
-                })}
-              >
-                {onChange && (
-                  <>
-                    <span className="range-edge start" onPointerDown={(event) => start(event, band, "start")} />
-                    <span className="range-edge end" onPointerDown={(event) => start(event, band, "end")} />
-                  </>
-                )}
-              </div>
-            );
-          }),
-        )}
+      <div className="range-image">
+        <WaterfallPlot
+          rows={recording.rows}
+          rowCount={n}
+          bins={format.channels}
+          axis={format}
+          window={null}
+          flagged={recording.flagged}
+          showFlags={showFlags}
+        />
+        <span className="range-time start" style={{ width: WATERFALL_MARGINS.left - 6 }}>
+          {clock(0)}
+        </span>
+        <span className="range-time end" style={{ width: WATERFALL_MARGINS.left - 6 }}>
+          {clock(n)}
+        </span>
+        <div className="range-layer" ref={layerRef} style={{ left: WATERFALL_MARGINS.left, right: WATERFALL_MARGINS.right }}>
+          {(["on", "ref"] as const).flatMap((kind) =>
+            bands[kind].map(([s, e], index) => {
+              const band = { kind, index };
+              const isSelected = selected?.kind === kind && selected.index === index;
+              const text = `${BAND_NAMES[kind]} range: spectra ${s} to ${e} (${clock(s)} to ${clock(e)})`;
+              return (
+                <div
+                  key={`${kind}-${index}`}
+                  className={`range-band ${kind}${isSelected ? " selected" : ""}${onChange ? " editable" : ""}`}
+                  style={{ top: `${(s / n) * 100}%`, height: `${((e - s) / n) * 100}%` }}
+                  title={text}
+                  {...(onChange && {
+                    role: "button",
+                    tabIndex: 0,
+                    "aria-pressed": isSelected,
+                    "aria-label": `${text}. Arrow keys move it, Delete removes it.`,
+                    onFocus: () => onSelect?.(band),
+                    onKeyDown: (event: KeyboardEvent<HTMLElement>) => keyDown(event, band),
+                    onPointerDown: (event: PointerEvent<HTMLElement>) => start(event, band, "move"),
+                    onPointerMove: move,
+                    onPointerUp: end,
+                    onPointerCancel: end,
+                  })}
+                >
+                  {onChange && (
+                    <>
+                      <span className="range-edge start" onPointerDown={(event) => start(event, band, "start")} />
+                      <span className="range-edge end" onPointerDown={(event) => start(event, band, "end")} />
+                    </>
+                  )}
+                </div>
+              );
+            }),
+          )}
+        </div>
+      </div>
+      <div className="range-axis" style={{ paddingLeft: WATERFALL_MARGINS.left, paddingRight: WATERFALL_MARGINS.right }}>
+        <span>{megahertz(-1)}</span>
+        <span>Frequency (MHz)</span>
+        <span>{megahertz(1)}</span>
       </div>
     </div>
   );

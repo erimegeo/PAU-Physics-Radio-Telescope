@@ -62,6 +62,10 @@ type Props = {
   markers?: PlotMarker[];
   /** Title of the value axis; by default it follows `unit`. */
   valueLabel?: string;
+  /** Title of the horizontal axis and the table's first column; by default it follows `xAxis`. */
+  xLabel?: string;
+  /** On the velocity axis, velocity increases to the right (the usual HI profile); by default frequency does. */
+  velocityRight?: boolean;
 };
 
 /** Drawing order: the primary series over the context and guide lines, the fine line on top. */
@@ -123,12 +127,16 @@ export function SpectrumPlot({
   bands = [],
   markers = [],
   valueLabel,
+  xLabel,
+  velocityRight = false,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const size = useElementSize(wrapRef);
   const width = size.width;
   const HEIGHT = fill ? Math.max(size.height, 120) : FIXED_HEIGHT;
   const velocity = xAxis === "velocity";
+  /** Frequency decreases to the right. */
+  const flipped = velocity && velocityRight;
   const [hoverHz, setHoverHz] = useState<number | null>(null);
   const [tableOpen, setTableOpen] = useState(false);
   /** Zoomed frequency window [Hz]; `null` shows the full band. */
@@ -160,7 +168,9 @@ export function SpectrumPlot({
     () => paddedRange(drawn.map((entry) => (view ? valuesInBand(entry.values, axis, view[0], view[1]) : entry.values))),
     [drawn, view, axis],
   );
-  const x = (hz: number) => MARGIN.left + ((hz - lowHz) / (highHz - lowHz)) * plotWidth;
+  /** Frequency at a fraction of the plot width from the left. */
+  const hzAtFraction = (fraction: number) => (flipped ? highHz - fraction * (highHz - lowHz) : lowHz + fraction * (highHz - lowHz));
+  const x = (hz: number) => MARGIN.left + ((flipped ? highHz - hz : hz - lowHz) / (highHz - lowHz)) * plotWidth;
   const y = (value: number) => MARGIN.top + (1 - (value - yLow) / (yHigh - yLow)) * plotHeight;
 
   // Tick labels are about 45 px wide; one tick per 60 px avoids overlap.
@@ -179,6 +189,7 @@ export function SpectrumPlot({
   );
 
   const unitLabel = valueLabel ?? (unit === "kelvin" ? "Temperature (K)" : "Power (raw units)");
+  const xTitle = xLabel ?? (velocity ? "Velocity (km/s)" : "Frequency (MHz)");
   const xValue = (hz: number, digits: number) =>
     velocity ? formatNumber(velocityKms(hz, restFrequencyHz), digits) : megahertz(hz, digits);
   const showRestLine = restFrequencyHz > lowHz && restFrequencyHz < highHz;
@@ -198,8 +209,7 @@ export function SpectrumPlot({
 
   const hzAt = (event: PointerEvent<SVGRectElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
-    const fraction = (event.clientX - bounds.left) / bounds.width;
-    return lowHz + Math.min(1, Math.max(0, fraction)) * (highHz - lowHz);
+    return hzAtFraction(Math.min(1, Math.max(0, (event.clientX - bounds.left) / bounds.width)));
   };
 
   const pointerDown = (event: PointerEvent<SVGRectElement>) => {
@@ -238,7 +248,7 @@ export function SpectrumPlot({
     const scale = event.deltaMode === 1 ? 16 : 1; // Firefox reports lines instead of pixels.
     const zoomed = zoomAbout(
       [lowHz, highHz],
-      lowHz + fraction * (highHz - lowHz),
+      hzAtFraction(fraction),
       Math.exp(event.deltaY * scale * (event.ctrlKey ? 0.01 : 0.0015)),
       [fullLowHz, fullHighHz],
       minZoomHz,
@@ -248,7 +258,7 @@ export function SpectrumPlot({
       return;
     }
     const span = zoomed[1] - zoomed[0];
-    const shiftHz = ((event.deltaX * scale) / plotWidth) * span;
+    const shiftHz = ((event.deltaX * scale) / plotWidth) * span * (flipped ? -1 : 1);
     setView(clampWindow(zoomed[0] + span / 2 + shiftHz, span, [fullLowHz, fullHighHz], minZoomHz));
   };
   // React registers wheel listeners as passive, so only a native listener can keep the page from scrolling.
@@ -266,13 +276,13 @@ export function SpectrumPlot({
 
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!lead) return;
-    const step = (axis.sampleRateHz / lead.values.length) * (event.shiftKey ? 10 : 1);
+    const step = (axis.sampleRateHz / lead.values.length) * (event.shiftKey ? 10 : 1) * (flipped ? -1 : 1);
     const current = snappedHz ?? axis.centerFrequencyHz;
     const moves: Record<string, number> = {
       ArrowLeft: current - step,
       ArrowRight: current + step,
-      Home: lowHz,
-      End: highHz,
+      Home: hzAtFraction(0),
+      End: hzAtFraction(1),
     };
     const zooms: Record<string, number> = { "+": 0.5, "=": 0.5, "-": 2, _: 2 };
     if (event.key in moves) {
@@ -368,7 +378,7 @@ export function SpectrumPlot({
             </g>
           ))}
           <text className="axis-title" x={MARGIN.left + plotWidth} y={HEIGHT - 4} textAnchor="end">
-            {velocity ? "Velocity (km/s)" : "Frequency (MHz)"}
+            {xTitle}
           </text>
 
           {showRestLine && (
@@ -389,7 +399,14 @@ export function SpectrumPlot({
           <g clipPath={`url(#${clipId})`}>
             {drawn.length > 0 &&
               bands.map((band) => (
-                <rect key={band.label} className="band" x={x(band.lowHz)} y={MARGIN.top} width={Math.max(0, x(band.highHz) - x(band.lowHz))} height={plotHeight}>
+                <rect
+                  key={band.label}
+                  className="band"
+                  x={Math.min(x(band.lowHz), x(band.highHz))}
+                  y={MARGIN.top}
+                  width={Math.abs(x(band.highHz) - x(band.lowHz))}
+                  height={plotHeight}
+                >
                   <title>{band.label}</title>
                 </rect>
               ))}
@@ -416,7 +433,7 @@ export function SpectrumPlot({
           {drag && (
             <rect
               className="selection"
-              x={x(Math.min(drag.start, drag.end))}
+              x={Math.min(x(drag.start), x(drag.end))}
               y={MARGIN.top}
               width={Math.abs(x(drag.end) - x(drag.start))}
               height={plotHeight}
@@ -507,7 +524,7 @@ export function SpectrumPlot({
                 <table>
                   <thead>
                     <tr>
-                      <th scope="col">{velocity ? "Velocity (km/s)" : "Frequency (MHz)"}</th>
+                      <th scope="col">{xTitle}</th>
                       {drawn.map((entry) => (
                         <th scope="col" key={entry.label}>
                           {entry.label}
@@ -516,7 +533,8 @@ export function SpectrumPlot({
                     </tr>
                   </thead>
                   <tbody>
-                    {Array.from({ length: table.rows }, (_, row) => (
+                    {/* Rows run in the order of the axis, left to right. */}
+                    {Array.from({ length: table.rows }, (_, index) => (flipped ? table.rows - 1 - index : index)).map((row) => (
                       <tr key={row}>
                         <td>{xValue(binFrequencyHz(axis, table.rows, row), velocity ? 2 : 4)}</td>
                         {table.reduced.map((values, column) => (

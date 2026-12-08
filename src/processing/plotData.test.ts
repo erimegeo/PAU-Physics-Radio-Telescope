@@ -3,7 +3,7 @@ import { HI_REST_HZ } from "../lib/observation";
 import { binFrequencyHz } from "../lib/plot";
 import { velocityKms } from "../lib/velocity";
 import { META, RUN } from "./fixtures";
-import { gridAxis, gridOf, onAxis, profileAt, stageView, type Run } from "./plotData";
+import { gridAxis, gridOf, onAxis, stageView, type Run } from "./plotData";
 
 const close = (values: number[], expected: number[]) => values.forEach((v, i) => expect(v).toBeCloseTo(expected[i], 9));
 
@@ -21,25 +21,19 @@ describe("velocity grid on the plot's frequency axis", () => {
     expect(onAxis([1, 2, 3, 4], [5, 0, 5, 5])).toEqual([4, 3, Number.NaN, 1]);
     expect(onAxis([], [5, 5])).toEqual([]);
   });
-
-  it("interpolates a profile linearly and is undefined outside it", () => {
-    const profile = { v0Kms: 0, dvKms: 2, values: [0, 10, 20] };
-    expect(profileAt(profile, 1)).toBe(5);
-    expect(profileAt(profile, 4)).toBe(20);
-    expect(profileAt(profile, -0.1)).toBeNaN();
-    expect(profileAt(profile, 4.1)).toBeNaN();
-  });
 });
 
 describe("gridOf", () => {
-  it("resamples the model to the grid as T_B and subtracts it where both exist", () => {
+  it("takes the model on the grid from the response and subtracts it where both exist", () => {
     const grid = gridOf(RUN);
     expect(grid.v).toEqual([-1, -0.5, 0]);
-    close(grid.model, [0, 37 / 0.7, 0]);
-    close(grid.residual, [0, 53.5 - 37 / 0.7, 0]);
-    const gap: Run = { ...RUN, response: { ...RUN.response, result: { ...RUN.response.result, velocity: { v0Kms: -1, dvKms: 0.5, values: [600, 0, 598] } } } };
+    close(grid.model, [0, 52.75, 0]);
+    close(grid.residual, [0, 0.75, 0]);
+    const result = { ...RUN.response.result, velocity: { v0Kms: -1, dvKms: 0.5, values: [600, 0, 598] } };
+    const gap: Run = { ...RUN, response: { ...RUN.response, result, modelTBOnGrid: [0, null, 0] } };
+    expect(gridOf(gap).model[1]).toBeNaN();
     expect(gridOf(gap).residual[1]).toBeNaN();
-    expect(gridOf({ ...RUN, response: { ...RUN.response, modelK: null } }).model).toEqual([Number.NaN, Number.NaN, Number.NaN]);
+    expect(gridOf({ ...RUN, response: { ...RUN.response, modelTBOnGrid: null } }).model).toEqual([Number.NaN, Number.NaN, Number.NaN]);
   });
 });
 
@@ -50,7 +44,7 @@ describe("stageView", () => {
   it("plots the raw and flagged means against frequency, with all-flagged channels as gaps", () => {
     expect(labels("raw")).toEqual([
       ["ON mean", "primary", null],
-      ["Reference mean", "context", null],
+      ["Reference mean (flagged channels removed)", "context", null],
     ]);
     expect(view("raw").axis).toBe(META.format);
     expect(view("flagged").xAxis).toBe("frequency");
@@ -59,9 +53,10 @@ describe("stageView", () => {
     expect(view("flagged", flagged).entries[0].values).toEqual([1.5, Number.NaN]);
   });
 
-  it("plots the ratio with its baseline fit and the line window on the velocity axis", () => {
+  it("plots the ratio with its baseline fit and the line window against v_LSR increasing to the right", () => {
     const bandpass = view("bandpass");
-    expect(bandpass.xAxis).toBe("velocity");
+    expect([bandpass.xAxis, bandpass.xLabel, bandpass.velocityRight]).toEqual(["velocity", "v_LSR (km/s)", true]);
+    expect(view("raw").velocityRight).toBeUndefined();
     expect(bandpass.valueLabel).toBe("Ratio P_on / P_ref");
     expect(labels("bandpass")).toEqual([
       ["a = P_on / P_ref", "primary", null],
@@ -79,19 +74,30 @@ describe("stageView", () => {
       ["T_B", "primary", null],
       ["Reference (pack T_B)", "accent", "reference"],
       ["Residual", "context", "residual"],
-      ["Baseline removed", "dashed", "baseline"],
-      ["T_B smoothed (2.5 km/s)", "fine", "smoothed"],
+      ["Baseline shape (mean removed)", "dashed", "baseline"],
+      ["T_B smoothed over 2.5 km/s", "fine", "smoothed"],
     ]);
     const calibrated = view("calibrated");
-    expect(calibrated.unit).toBe("kelvin");
+    expect([calibrated.unit, calibrated.xLabel, calibrated.velocityRight]).toEqual(["kelvin", "v_LSR (km/s)", true]);
     expect(calibrated.entries[4].values).toEqual([0, 26.75, 0]);
     expect(calibrated.markers.map((m) => m.label)).toEqual(["v_max 110.0 km/s"]);
     expect(velocityKms(calibrated.markers[0].hz, HI_REST_HZ)).toBeCloseTo(110, 9);
   });
 
+  it("names the span the boxcar averaged and hides the baseline shape of a constant baseline", () => {
+    const result = { ...RUN.response.result, smoothingSpanKms: 2.7 };
+    const run: Run = { ...RUN, request: { ...RUN.request, params: { ...RUN.request.params, baselineDegree: 0 } }, response: { ...RUN.response, result } };
+    const shown = labels("calibrated", run).map(([label]) => label);
+    expect(shown).toContain("T_B smoothed over 2.7 km/s");
+    expect(shown).not.toContain("Baseline shape (mean removed)");
+    // An older file without the span shows the requested width.
+    const older: Run = { ...RUN, response: { ...RUN.response, result: { ...RUN.response.result, smoothingSpanKms: 0 } } };
+    expect(labels("calibrated", older).map(([label]) => label)).toContain("T_B smoothed over 2.5 km/s");
+  });
+
   it("leaves out what the run does not have: no pack, no smoothing, an older file, no tangent", () => {
     const result = { ...RUN.response.result, tangent: null, tBSmoothed: [], tBBaseline: [], aBaseline: [] };
-    const bare: Run = { ...RUN, request: { ...RUN.request, params: { ...RUN.request.params, tangentSmoothingKms: 0 } }, response: { ...RUN.response, modelK: null, result } };
+    const bare: Run = { ...RUN, request: { ...RUN.request, params: { ...RUN.request.params, tangentSmoothingKms: 0 } }, response: { ...RUN.response, modelK: null, modelTBOnGrid: null, result } };
     expect(labels("calibrated", bare)).toEqual([["T_B", "primary", null]]);
     expect(view("calibrated", bare).markers).toEqual([]);
     expect(labels("bandpass", bare)).toEqual([["a = P_on / P_ref", "primary", null]]);

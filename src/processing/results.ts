@@ -17,14 +17,16 @@ export function resultRows(run: Run): [string, string][] {
     rows.push(
       ["v_max", kms(tangent.vMaxKms)],
       ["Threshold", `${kelvin(tangent.thresholdK)} (3σ, at least 1 K)`],
-      ["Smoothing", kms(tangent.smoothingKms)],
+      // The span the boxcar averaged; older files only have the requested width.
+      ["Smoothing", kms(result.smoothingSpanKms || tangent.smoothingKms)],
       ["R", `${formatNumber(tangent.rKpc, 2)} kpc`],
       ["V(R)", kms(tangent.vKms)],
     );
   }
   rows.push(
     ["Mean l, b", `${degrees(direction.lDeg)}, ${degrees(direction.bDeg)}`],
-    ["rms of T_B", kelvin(result.rmsK)],
+    ["rms of T_B (outside the line window)", kelvin(result.rmsK)],
+    ...(response.residualRmsK === null ? [] : [["rms of residual (T_B − model, line window)", kelvin(response.residualRmsK)] as [string, string]]),
     ["Expected rms (radiometer, T_B)", kelvin(result.expectedRmsK)],
     ["Flagged", `${formatNumber(result.flaggedFraction * 100, 2)} %`],
     [request.reference.kind === "load" ? "T_sys on the load" : "T_sys", kelvin(result.tSysK)],

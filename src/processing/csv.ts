@@ -5,8 +5,7 @@
  */
 
 import { formatNumber } from "../lib/format";
-import type { InstalledPack } from "../packs/api";
-import type { CalibrationRequest, ReferenceRequest, SpectrumRange } from "./api";
+import { DEFAULT_PARAMS, type CalibrationRequest, type ReferenceRequest, type SpectrumRange } from "./api";
 import { CONSTANTS } from "./form";
 import { gridOf, type Run } from "./plotData";
 
@@ -41,8 +40,12 @@ function cell(value: number): string {
   return Number.isFinite(value) ? String(value) : "";
 }
 
-/** `pack` is the installed record of the run's pack, for its attribution; `null` when it is not installed. */
-export function processingCsv(observation: CsvObservation, run: Run, pack: InstalledPack | null): string {
+/** Velocities to 0.001 km/s. */
+function velocity(value: number): string {
+  return formatNumber(value, 3);
+}
+
+export function processingCsv(observation: CsvObservation, run: Run): string {
   const { request, response } = run;
   const { result, sky } = response;
   const { params } = request;
@@ -57,16 +60,16 @@ export function processingCsv(observation: CsvObservation, run: Run, pack: Insta
     `ON: ${spectra(response.onRanges)}${request.target ? ` (target l = ${request.target.lDeg}°, b = ${request.target.bDeg}°)` : ""}`,
     `Mean direction: l = ${formatNumber(response.direction.lDeg, 2)}°, b = ${formatNumber(response.direction.bDeg, 2)}°`,
     `Reference: ${referenceText(request.reference)}`,
-    `Calibration: ${calibrationText(request.calibration)}; T_sys = ${formatNumber(result.tSysK, 2)} K${result.tRxK === null ? "" : `, T_rx = ${formatNumber(result.tRxK, 2)} K`}`,
+    `Calibration: ${calibrationText(request.calibration)}; ${request.reference.kind === "load" ? "System temperature on the load" : "T_sys"} = ${formatNumber(result.tSysK, 2)} K${result.tRxK === null ? "" : `, T_rx = ${formatNumber(result.tRxK, 2)} K`}`,
     `Flagging: k = ${params.maskK}, window ${params.maskWindow} spectra; ${formatNumber(result.flaggedFraction * 100, 2)} % flagged`,
-    `Main-beam efficiency eta = ${params.eta} (assumed team value)`,
-    `Baseline: degree ${params.baselineDegree}; line window ${lo} to ${hi} km/s (${params.lineWindowKms ? "manual" : "from the sky model"})`,
+    `Main-beam efficiency eta = ${params.eta}${params.eta === DEFAULT_PARAMS.eta ? " (assumed team value)" : ""}`,
+    `Baseline: degree ${params.baselineDegree}; line window ${velocity(lo)} to ${velocity(hi)} km/s (${params.lineWindowKms ? "manual" : "from the sky model"})`,
     `Rotation constants: R0 = ${params.r0Kpc} kpc, V0 = ${params.v0Kms} km/s${preset ? ` (${preset.label})` : ""}; tangent smoothing ${params.tangentSmoothingKms} km/s`,
     `Beam FWHM: ${formatNumber(response.beamFwhmDeg, 2)}°`,
     sky
       ? `Data pack: ${sky.name} v${sky.version}, SHA-256 ${sky.sha256}, effective resolution ${formatNumber(sky.effectiveFwhmDeg, 2)}°`
       : "Data pack: none",
-    ...(sky && pack?.sha256 === sky.sha256 ? [`Data pack attribution: ${pack.header.source.attribution}`] : []),
+    ...(sky?.attribution ? [`Data pack attribution (the pack used for this run): ${sky.attribution}`] : []),
     ...response.warnings.map((warning) => `Warning: ${warning}`),
   ];
 
@@ -74,7 +77,7 @@ export function processingCsv(observation: CsvObservation, run: Run, pack: Insta
   const rows = grid.v.map((v, j) => {
     const covered = grid.coverage[j] > 0;
     const data = (values: number[]) => (covered ? cell(values[j]) : "");
-    return [cell(v), cell(grid.coverage[j]), data(result.a), data(result.b), cell(result.baseline[j]), data(result.tA), data(result.tB), cell(grid.model[j]), cell(grid.residual[j])].join(",");
+    return [velocity(v), cell(grid.coverage[j]), data(result.a), data(result.b), cell(result.baseline[j]), data(result.tA), data(result.tB), cell(grid.model[j]), cell(grid.residual[j])].join(",");
   });
   return [...header.map((text) => `# ${line(text)}`), CSV_COLUMNS.join(","), ...rows].join("\n") + "\n";
 }

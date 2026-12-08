@@ -10,7 +10,7 @@ import { SpectrumPlot } from "../components/SpectrumPlot";
 import type { ObservationMeta } from "../lib/observation";
 import { HI_REST_HZ } from "../lib/observation";
 import { stageView, STAGES, type Overlay, type Overlays, type Run, type Stage } from "./plotData";
-import { addBand, removeBand, type Band, type Bands } from "./ranges";
+import { addBand, NO_REFERENCE_ROOM, removeBand, type Band, type Bands } from "./ranges";
 import { BAND_NAMES, RangeWaterfall } from "./RangeWaterfall";
 import type { RecordingRows } from "./useRecording";
 
@@ -23,7 +23,7 @@ const STAGE_HELP: Record<Stage, string> = {
   bandpass:
     "The ON spectra divided by the reference mean channel by channel, then shifted to the LSR velocity grid and averaged. The baseline polynomial is fitted outside the shaded line window.",
   calibrated:
-    "Brightness temperature T_B after calibration and the baseline. Reference: the data pack's T_B for the same directions. Residual: T_B minus that. Baseline removed: the slope and curvature the polynomial took out. v_max is found on the smoothed profile.",
+    "Brightness temperature T_B after calibration and the baseline. Reference: the data pack's T_B for the same directions. Residual: T_B minus that. Baseline shape: the slope and curvature the polynomial took out, less its mean. v_max is found on the smoothed profile.",
 };
 
 type Props = {
@@ -40,6 +40,8 @@ type Props = {
   onBands: (bands: Bands) => void;
   /** Reference ranges can be drawn (same-recording reference). */
   canAddReference: boolean;
+  /** A reference range fits beside the ON ranges. */
+  referenceRoom: boolean;
   messages: ReactNode;
 };
 
@@ -84,6 +86,8 @@ function Spectrum({ meta, placeholder, run, stage, overlays, onOverlay }: Pick<P
           valueLabel={view?.valueLabel}
           series={shown}
           xAxis={view?.xAxis ?? "frequency"}
+          xLabel={view?.xLabel}
+          velocityRight={view?.velocityRight}
           restFrequencyHz={restHz}
           bands={view?.bands}
           markers={view?.markers}
@@ -117,7 +121,7 @@ function WaterfallBody({ meta, recording, children }: { meta: ObservationMeta | 
 }
 
 export function ProcessingPlots(props: Props) {
-  const { meta, view, recording, bands, onBands, canAddReference, messages } = props;
+  const { meta, view, recording, bands, onBands, canAddReference, referenceRoom, messages } = props;
   const [showFlags, setShowFlags] = useState(true);
   const [selected, setSelected] = useState<Band | null>(null);
   const n = recording.data?.count ?? 0;
@@ -166,7 +170,13 @@ export function ProcessingPlots(props: Props) {
               Add ON
             </button>
             {canAddReference && (
-              <button type="button" className="pane-toggle" onClick={() => add("ref")} disabled={n === 0}>
+              <button
+                type="button"
+                className="pane-toggle"
+                onClick={() => add("ref")}
+                disabled={n === 0 || !referenceRoom}
+                aria-describedby={referenceRoom ? undefined : "processing-range-hint"}
+              >
                 Add reference
               </button>
             )}
@@ -189,6 +199,11 @@ export function ProcessingPlots(props: Props) {
             </HelpTip>
           </div>
         </div>
+        {canAddReference && !referenceRoom && (
+          <p className="range-hint" id="processing-range-hint">
+            {NO_REFERENCE_ROOM}
+          </p>
+        )}
         <WaterfallBody meta={meta} recording={recording}>
           {(data) =>
             meta && <RangeWaterfall recording={data} format={meta.format} bands={bands} showFlags={showFlags} selected={isSelected ? selected : null} onSelect={setSelected} onChange={onBands} />

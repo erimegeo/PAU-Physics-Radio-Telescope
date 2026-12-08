@@ -7,6 +7,9 @@
 import type { SpectrumRange } from "./api";
 
 export type BandKind = "on" | "ref";
+
+/** Why "Add reference" is disabled when the ON ranges leave no gap. */
+export const NO_REFERENCE_ROOM = "Shorten the ON range first to make room for a reference range.";
 export type Bands = Record<BandKind, SpectrumRange[]>;
 export type Band = { kind: BandKind; index: number };
 
@@ -67,4 +70,15 @@ export function addBand(bands: Bands, kind: BandKind, n: number, length: number)
 
 export function removeBand(bands: Bands, band: Band): Bands {
   return { ...bands, [band.kind]: bands[band.kind].filter((_, i) => i !== band.index) };
+}
+
+/** The parts of `ranges` outside every range in `taken`, in order. */
+export function outsideOf(ranges: SpectrumRange[], taken: SpectrumRange[]): SpectrumRange[] {
+  return taken.reduce<SpectrumRange[]>(
+    (pieces, [s, e]) =>
+      pieces.flatMap(([a, b]) =>
+        ([[a, Math.min(b, s)], [Math.max(a, e), b]] as SpectrumRange[]).filter(([from, to]) => to > from),
+      ),
+    ranges,
+  );
 }

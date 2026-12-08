@@ -14,7 +14,8 @@ describe("resultRows", () => {
       ["R", "4.25 kpc"],
       ["V(R)", "220.0 km/s"],
       ["Mean l, b", "30.00°, 0.25°"],
-      ["rms of T_B", "0.50 K"],
+      ["rms of T_B (outside the line window)", "0.50 K"],
+      ["rms of residual (T_B − model, line window)", "0.43 K"],
       ["Expected rms (radiometer, T_B)", "0.48 K"],
       ["Flagged", "12.50 %"],
       ["T_sys", "150.00 K"],
@@ -25,21 +26,31 @@ describe("resultRows", () => {
 
   it("leaves out the tangent and T_rx when there are none and names the load's system temperature", () => {
     const result = { ...RUN.response.result, tangent: null, tRxK: null };
+    // No pack: no residual against a model.
     const run: Run = {
       ...RUN,
       request: { ...RUN.request, reference: { kind: "load", id: "x", ranges: [[0, 1]], tSysLoadK: null } },
-      response: { ...RUN.response, result, sky: null },
+      response: { ...RUN.response, result, sky: null, residualRmsK: null },
     };
     const labels = resultRows(run).map(([label]) => label);
     expect(labels).not.toContain("v_max");
     expect(labels).not.toContain("T_rx");
     expect(labels).toContain("T_sys on the load");
+    expect(labels).not.toContain("rms of residual (T_B − model, line window)");
     expect(resultRows(run).at(-1)).toEqual(["Data pack", "None"]);
   });
 });
 
+describe("resultRows smoothing", () => {
+  it("gives the span the boxcar averaged, or the requested width for an older file", () => {
+    const smoothing = (smoothingSpanKms: number) =>
+      resultRows({ ...RUN, response: { ...RUN.response, result: { ...RUN.response.result, smoothingSpanKms } } }).find(([label]) => label === "Smoothing")?.[1];
+    expect([smoothing(2.7), smoothing(0)]).toEqual(["2.7 km/s", "2.5 km/s"]);
+  });
+});
+
 describe("LatestRunner", () => {
-  it("runs the newest input after the quiet time and drops a superseded result", async () => {
+  it("runs the newest input after the quiet time, one at a time, and drops a superseded result", async () => {
     vi.useFakeTimers();
     try {
       const pending: { input: number; resolve: (value: string) => void }[] = [];
@@ -53,21 +64,32 @@ describe("LatestRunner", () => {
       await vi.advanceTimersByTimeAsync(149);
       expect(run).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      expect(run).toHaveBeenCalledTimes(1);
-      expect(run).toHaveBeenLastCalledWith(2);
+      expect(run.mock.calls).toEqual([[2]]);
 
-      // A slow run is overtaken by a newer one; its result never arrives.
+      // While 2 runs, 3 and then 4 fall due: they wait, the newer replacing the older.
       runner.submit(3, done);
       await vi.advanceTimersByTimeAsync(150);
-      pending[1].resolve("three");
+      runner.submit(4, done);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(run).toHaveBeenCalledTimes(1);
+      // 2 returns after newer submits: its result is dropped and 4 starts.
       pending[0].resolve("two");
       await vi.advanceTimersByTimeAsync(0);
-      expect(done.mock.calls).toEqual([[{ ok: true, value: "three" }]]);
+      expect(run.mock.calls).toEqual([[2], [4]]);
+      pending[1].resolve("four");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done.mock.calls).toEqual([[{ ok: true, value: "four" }]]);
 
-      runner.submit(4, done);
+      // Cancel drops the running result and the waiting input.
+      runner.submit(5, done);
+      await vi.advanceTimersByTimeAsync(150);
+      runner.submit(6, done);
+      await vi.advanceTimersByTimeAsync(150);
       runner.cancel();
+      pending[2].resolve("five");
       await vi.advanceTimersByTimeAsync(500);
-      expect(run).toHaveBeenCalledTimes(2);
+      expect(run.mock.calls).toEqual([[2], [4], [5]]);
+      expect(done).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }

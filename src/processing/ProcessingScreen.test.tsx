@@ -64,6 +64,7 @@ function plots(stage: Stage, overrides: Partial<Parameters<typeof ProcessingPlot
       bands={{ on: [[100, 400]], ref: [] }}
       onBands={() => undefined}
       canAddReference={false}
+      referenceRoom
       messages={null}
       {...overrides}
     />,
@@ -83,6 +84,7 @@ function inspector(form: Partial<ProcessingForm> = {}, overrides: Partial<Parame
       runError={null}
       suggestion={{ kind: "idle" }}
       onSuggest={() => undefined}
+      referenceRoom
       {...overrides}
     />,
   );
@@ -120,7 +122,7 @@ describe("main pane by stage", () => {
     const html = plots("raw");
     expect(html).toContain('id="processing-main-title">Raw</h2>');
     expect(html).toContain("ON mean</span>");
-    expect(html).toContain("Reference mean</span>");
+    expect(html).toContain("Reference mean (flagged channels removed)</span>");
     expect(html).toContain("Frequency (MHz)");
   });
 
@@ -132,7 +134,7 @@ describe("main pane by stage", () => {
     const html = plots("bandpass");
     expect(html).toContain("Ratio P_on / P_ref");
     expect(html).toContain("Baseline fit</span>");
-    expect(html).toContain("Velocity (km/s)");
+    expect(html).toContain(">v_LSR (km/s)</text>");
     expect(html).toContain('class="band"');
   });
 
@@ -141,7 +143,8 @@ describe("main pane by stage", () => {
     expect(html).toContain("Brightness temperature T_B (K)");
     expect(html).toMatch(/aria-pressed="true">.*Reference \(pack T_B\)/);
     expect(html).toMatch(/aria-pressed="false">.*Residual/);
-    expect(html).toMatch(/aria-pressed="true">.*T_B smoothed \(2.5 km\/s\)/);
+    expect(html).toMatch(/aria-pressed="true">.*T_B smoothed over 2.5 km\/s/);
+    expect(html).toContain("v_LSR (km/s)");
     expect(html).toContain("v_max 110.0 km/s");
     expect(html).toContain('<path class="series fine"');
     // The residual is off by default: its toggle is there, its line is not.
@@ -154,6 +157,10 @@ describe("main pane by stage", () => {
     expect(html).toContain(">Add ON<");
     expect(html).not.toContain(">Add reference<");
     expect(plots("calibrated", { canAddReference: true })).toContain(">Add reference<");
+    // With the ON range over the whole recording the button is disabled and says why.
+    const full = plots("calibrated", { canAddReference: true, referenceRoom: false });
+    expect(full).toMatch(/disabled="" aria-describedby="processing-range-hint">Add reference</);
+    expect(full).toContain('id="processing-range-hint">Shorten the ON range first to make room for a reference range.</p>');
     expect(html).toContain("Reading the spectra…");
   });
 
@@ -173,6 +180,10 @@ describe("main pane by stage", () => {
     expect(html).toContain('id="processing-waterfall-title">Waterfall</h2>');
     expect(html).toContain('class="range-band on"');
     expect(html).toContain('class="range-band ref"');
+    // Elapsed time at the edges (600 spectra of 1 s) and the band's edge frequencies.
+    expect(html).toContain('<span class="range-time start" style="width:54px">0:00</span>');
+    expect(html).toContain('<span class="range-time end" style="width:54px">10:00</span>');
+    expect(html).toMatch(/<div class="range-axis"[^>]*><span>1419\.205<\/span><span>Frequency \(MHz\)<\/span><span>1421\.605<\/span><\/div>/);
     expect(html).toContain('title="ON range: spectra 100 to 400 (1:40 to 6:40)"');
     // The main waterfall is read-only; the one below can be edited.
     expect(html.match(/role="button"/g)).toHaveLength(2);
@@ -232,6 +243,7 @@ describe("inspector", () => {
     expect(html).toContain('id="processing-target-l"');
     expect(html).toContain("Add a reference range on the waterfall (Add reference), or suggest one from the data pack.");
     expect(html).toContain(">Suggest from the data pack<");
+    expect(inspector({ referenceKind: "same" }, { referenceRoom: false })).toContain("Shorten the ON range first to make room for a reference range.");
     const tracking = renderToStaticMarkup(
       <ProcessingInspector
         form={{ ...initialForm(600, ""), referenceKind: "same" }}
@@ -244,6 +256,7 @@ describe("inspector", () => {
         runError={null}
         suggestion={{ kind: "idle" }}
         onSuggest={() => undefined}
+        referenceRoom
       />,
     );
     expect(tracking).not.toContain('id="processing-target-l"');

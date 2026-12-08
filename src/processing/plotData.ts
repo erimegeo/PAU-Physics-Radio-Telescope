@@ -1,9 +1,8 @@
 /**
  * What the main pane plots for each stage of a run. The pipeline's results on the LSR velocity grid
  * are drawn by `SpectrumPlot` on a frequency axis whose channels are the grid points (radio convention
- * about the rest frequency, so velocity decreases to the right as frequency increases, as on the live
- * screen). The only quantities derived here are the model resampled onto the grid and the residual
- * T_B − model/η; points without data are gaps.
+ * about the rest frequency), turned so that v_LSR increases to the right as on the usual HI profile.
+ * The only quantity derived here is the residual T_B − model/η; points without data are gaps.
  */
 
 import type { PlotBand, PlotMarker, PlotSeries } from "../components/SpectrumPlot";
@@ -36,19 +35,14 @@ export type StageView = {
   xAxis: "frequency" | "velocity";
   unit: Unit;
   valueLabel?: string;
+  /** Title of the horizontal axis; by default the plot's own. */
+  xLabel?: string;
+  /** Velocity increases to the right. */
+  velocityRight?: boolean;
   entries: Entry[];
   bands: PlotBand[];
   markers: PlotMarker[];
 };
-
-/** Value of a profile at `v` by linear interpolation; NaN outside its grid. */
-export function profileAt(profile: Profile, v: number): number {
-  const x = (v - profile.v0Kms) / profile.dvKms;
-  const k = Math.floor(x);
-  if (!(x >= 0 && x <= profile.values.length - 1)) return Number.NaN;
-  const f = x - k;
-  return f === 0 ? profile.values[k] : (1 - f) * profile.values[k] + f * profile.values[k + 1];
-}
 
 /** Columns on the velocity grid, ascending in velocity; NaN where undefined. */
 export type Grid = {
@@ -61,11 +55,10 @@ export type Grid = {
 };
 
 export function gridOf(run: Run): Grid {
-  const { result, modelK } = run.response;
+  const { result, modelTBOnGrid } = run.response;
   const { v0Kms, dvKms, values: coverage } = result.velocity;
-  const eta = run.request.params.eta;
   const v = coverage.map((_, j) => v0Kms + j * dvKms);
-  const model = v.map((vj) => (modelK ? profileAt(modelK, vj) / eta : Number.NaN));
+  const model = v.map((_, j) => modelTBOnGrid?.[j] ?? Number.NaN);
   const residual = v.map((_, j) => (coverage[j] > 0 ? result.tB[j] - model[j] : Number.NaN));
   return { v, coverage, model, residual };
 }
@@ -93,6 +86,9 @@ function kms(value: number): string {
   return `${formatNumber(value, 1)} km/s`;
 }
 
+/** The velocity stages' horizontal axis: v_LSR increasing to the right. */
+const V_LSR = { xAxis: "velocity", xLabel: "v_LSR (km/s)", velocityRight: true } as const;
+
 export function stageView(stage: Stage, run: Run, format: SpectrumFormat, restHz: number): StageView {
   const { result } = run.response;
   if (stage === "raw" || stage === "flagged") {
@@ -100,7 +96,7 @@ export function stageView(stage: Stage, run: Run, format: SpectrumFormat, restHz
       stage === "raw"
         ? [
             { label: "ON mean", tone: "primary", values: result.rawMean },
-            { label: "Reference mean", tone: "context", values: zeroAsGap(result.refMean) },
+            { label: "Reference mean (flagged channels removed)", tone: "context", values: zeroAsGap(result.refMean) },
           ]
         : [{ label: `ON mean, flagged removed (${formatNumber(result.flaggedFraction * 100, 2)} % flagged)`, tone: "primary", values: zeroAsGap(result.flaggedMean) }];
     return { axis: format, xAxis: "frequency", unit: format.unit, entries, bands: [], markers: [] };
@@ -114,20 +110,25 @@ export function stageView(stage: Stage, run: Run, format: SpectrumFormat, restHz
   if (stage === "bandpass") {
     const entries: Entry[] = [{ label: "a = P_on / P_ref", tone: "primary", values: line(result.a) }];
     if (result.aBaseline.length > 0) entries.push({ label: "Baseline fit", tone: "accent", values: line(result.aBaseline) });
-    return { axis, xAxis: "velocity", unit: "raw", valueLabel: "Ratio P_on / P_ref", entries, bands, markers: [] };
+    return { axis, ...V_LSR, unit: "raw", valueLabel: "Ratio P_on / P_ref", entries, bands, markers: [] };
   }
 
-  const smoothing = run.request.params.tangentSmoothingKms;
+  const { params } = run.request;
   const entries: Entry[] = [{ label: "T_B", tone: "primary", values: line(result.tB) }];
-  if (run.response.modelK) {
+  if (run.response.modelTBOnGrid) {
     entries.push({ label: "Reference (pack T_B)", tone: "accent", values: line(grid.model), overlay: "reference" });
     entries.push({ label: "Residual", tone: "context", values: line(grid.residual), overlay: "residual" });
   }
-  if (result.tBBaseline.length > 0) entries.push({ label: "Baseline removed", tone: "dashed", values: line(result.tBBaseline), overlay: "baseline" });
-  if (smoothing > 0 && result.tBSmoothed.length > 0) {
-    entries.push({ label: `T_B smoothed (${kms(smoothing)})`, tone: "fine", values: line(result.tBSmoothed), overlay: "smoothed" });
+  // A degree-0 baseline is a constant, whose shape about its mean is zero.
+  if (params.baselineDegree > 0 && result.tBBaseline.length > 0) {
+    entries.push({ label: "Baseline shape (mean removed)", tone: "dashed", values: line(result.tBBaseline), overlay: "baseline" });
+  }
+  if (params.tangentSmoothingKms > 0 && result.tBSmoothed.length > 0) {
+    // Older files lack the span averaged; they show the requested width.
+    const span = result.smoothingSpanKms || params.tangentSmoothingKms;
+    entries.push({ label: `T_B smoothed over ${kms(span)}`, tone: "fine", values: line(result.tBSmoothed), overlay: "smoothed" });
   }
   const tangent = result.tangent;
   const markers = tangent ? [{ hz: frequencyHz(tangent.vMaxKms, restHz), label: `v_max ${kms(tangent.vMaxKms)}` }] : [];
-  return { axis, xAxis: "velocity", unit: "kelvin", valueLabel: "Brightness temperature T_B (K)", entries, bands, markers };
+  return { axis, ...V_LSR, unit: "kelvin", valueLabel: "Brightness temperature T_B (K)", entries, bands, markers };
 }

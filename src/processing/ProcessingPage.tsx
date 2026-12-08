@@ -1,8 +1,9 @@
 /**
  * Data processing screen: a workspace with the observation, stage and view in the toolbar, the stage's
  * spectrum (or the waterfall) and the range editor in the plots, and the pipeline's steps in the right
- * panel. Every change re-runs `process_observation` after 150 ms of quiet; the last result stays on
- * screen until a newer one arrives, and a stored run is shown at once when an observation is opened.
+ * panel. Every change re-runs `process_observation` after 150 ms of quiet, one run at a time; the last
+ * result stays on screen until a newer one arrives, and a stored run is shown at once when an observation
+ * is opened.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -11,14 +12,23 @@ import { Workspace } from "../components/Workspace";
 import { insideTauri } from "../lib/api";
 import { useLibrary } from "../library/useLibrary";
 import { packsList, type InstalledPack } from "../packs/api";
-import { processingExportCsv, processingGet, processingSuggestSameReference, processObservation, type ProcessResponse, type ProcessRequest } from "./api";
+import {
+  processingExportCsv,
+  processingGet,
+  processingSuggestSameReference,
+  processObservation,
+  type ProcessResponse,
+  type ProcessRequest,
+  type SameReferenceRequest,
+  type SpectrumRange,
+} from "./api";
 import { csvFileName, processingCsv } from "./csv";
 import { buildRequest, errorStep, formFromRequest, initialForm, targetOf, type ProcessingForm, type RequestContext } from "./form";
 import { DEFAULT_OVERLAYS, type Run, type Stage } from "./plotData";
 import { ProcessingInspector, type SuggestionState } from "./ProcessingInspector";
 import { ProcessingPlots, type View } from "./ProcessingPlots";
 import { ProcessingToolbar } from "./ProcessingToolbar";
-import type { Bands } from "./ranges";
+import { addBand, outsideOf, type Bands } from "./ranges";
 import { LatestRunner } from "./runner";
 import { useRecording } from "./useRecording";
 
@@ -28,7 +38,7 @@ const DEBOUNCE_MS = 150;
 /** The choices outlive the page, so coming back reopens the same observation. */
 let remembered: { id: string; stage: Stage; view: View } | null = null;
 
-type Notice = { kind: "ok" | "error"; text: string };
+type Notice = { kind: "ok" | "warn" | "error"; text: string };
 
 export function ProcessingPage() {
   const library = useLibrary();
@@ -47,6 +57,7 @@ export function ProcessingPage() {
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const runner = useRef(new LatestRunner<ProcessRequest, ProcessResponse>(processObservation, DEBOUNCE_MS)).current;
+  const suggester = useRef(new LatestRunner<SameReferenceRequest, SpectrumRange[]>(processingSuggestSameReference, DEBOUNCE_MS)).current;
   /** Key of the request whose response is on screen. */
   const shownKey = useRef<string | null>(null);
   const triedSuggestion = useRef<string | null>(null);
@@ -58,6 +69,10 @@ export function ProcessingPage() {
   useEffect(() => {
     if (insideTauri()) packsList().then(setPacks, () => setPacks([]));
     else setPacks([]);
+    return () => {
+      runner.cancel();
+      suggester.cancel();
+    };
   }, []);
 
   const entries = library.entries;
@@ -71,10 +86,19 @@ export function ProcessingPage() {
   );
   const recording = useRecording(meta?.id ?? null, meta?.format.channels ?? 0);
 
+  // The observation opened last time may have been deleted since.
+  useEffect(() => {
+    if (entries && selectedId !== "" && !entries.some((e) => e.id === selectedId)) {
+      setSelectedId("");
+      setNotice({ kind: "warn", text: "The observation opened last time is no longer on this computer. Choose one in the toolbar." });
+    }
+  }, [entries, selectedId]);
+
   // Opening an observation: its stored run, or the defaults.
   const metaId = meta?.id ?? null;
   useEffect(() => {
     runner.cancel();
+    suggester.cancel();
     setRun(null);
     setRunning(false);
     setRunError(null);
@@ -83,16 +107,27 @@ export function ProcessingPage() {
     if (!metaId || !context || packs === null) return;
     let current = true;
     processingGet(metaId)
-      .catch(() => null)
-      .then((file) => {
+      .then(
+        (file) => ({ file, unreadable: false }),
+        () => ({ file: null, unreadable: true }),
+      )
+      .then(({ file, unreadable }) => {
         if (!current || !meta) return;
-        const defaultPack = packs.find((pack) => pack.kind === "hi-cube")?.name ?? "";
-        const restored = file ? formFromRequest(file.request, context.count) : initialForm(meta.spectrumCount, defaultPack);
+        const cubes = packs.filter((pack) => pack.kind === "hi-cube").map((pack) => pack.name);
+        const restored = file ? formFromRequest(file.request, context.count) : initialForm(meta.spectrumCount, cubes[0] ?? "");
+        const notes = unreadable ? ["The saved processing could not be read; starting from defaults."] : [];
+        // A pack removed since is dropped, so the select and the request agree; the run is then redone.
+        const dropped = restored.pack !== "" && !cubes.includes(restored.pack);
+        if (dropped) {
+          notes.push(`The data pack ${restored.pack} of the saved processing is no longer installed; choose another in the panel on the right.`);
+          restored.pack = "";
+        }
         if (file) {
           const built = buildRequest(restored, context).request;
-          shownKey.current = built ? JSON.stringify(built) : null;
+          shownKey.current = built && !dropped ? JSON.stringify(built) : null;
           setRun({ request: file.request, response: file.response, processedAt: file.processedAt });
         }
+        if (notes.length > 0) setNotice({ kind: "warn", text: notes.join(" ") });
         setLoaded({ id: metaId, form: restored });
       });
     return () => {
@@ -130,21 +165,29 @@ export function ProcessingPage() {
     // `key` stands for `request`, which is a new object on every render.
   }, [key]);
 
-  /** `replace`: the user asked for it; otherwise ranges drawn in the meantime are kept. */
+  /**
+   * Asks for a same-recording reference, debounced and one at a time like the run. `replace`: the user
+   * asked for it; otherwise ranges drawn in the meantime are kept.
+   */
   const suggest = useCallback(
     (replace: boolean) => {
       if (!form || !meta) return;
-      const id = meta.id;
+      const { id, pointing } = meta;
+      const request = { id, onRanges: form.onRanges, target: targetOf(form, pointing.mode), pack: form.pack || null };
+      const asked = (f: ProcessingForm) => JSON.stringify([f.onRanges, targetOf(f, pointing.mode), f.pack || null]);
+      const key = asked(form);
       setSuggestion({ kind: "loading" });
-      processingSuggestSameReference({ id, onRanges: form.onRanges, target: targetOf(form, meta.pointing.mode), pack: form.pack || null }).then(
-        (ranges) => {
-          setSuggestion({ kind: "idle" });
-          setLoaded((current) =>
-            current?.id === id && (replace || current.form.sameRanges.length === 0) ? { ...current, form: { ...current.form, sameRanges: ranges } } : current,
-          );
-        },
-        (error: unknown) => setSuggestion({ kind: "error", message: describeError(error) }),
-      );
+      suggester.submit(request, (outcome) => {
+        setSuggestion(outcome.ok ? { kind: "idle" } : { kind: "error", message: describeError(outcome.error) });
+        if (!outcome.ok) return;
+        setLoaded((current) => {
+          // Not for this observation, ON ranges, target or pack any more, or a range was drawn meanwhile.
+          if (current?.id !== id || asked(current.form) !== key || (!replace && current.form.sameRanges.length > 0)) return current;
+          // Without a target the ON ranges are the selection, which a reference never overlaps.
+          const ranges = request.target ? outcome.value : outsideOf(outcome.value, current.form.onRanges);
+          return { ...current, form: { ...current.form, sameRanges: ranges } };
+        });
+      });
     },
     [form, meta],
   );
@@ -168,6 +211,7 @@ export function ProcessingPage() {
       ? run.response.onRanges
       : null;
   const bands: Bands = { on: selection ?? form?.onRanges ?? [], ref: form?.referenceKind === "same" ? form.sameRanges : [] };
+  const referenceRoom = addBand(bands, "ref", meta?.spectrumCount ?? 0, 1) !== null;
   const changeBands = (next: Bands) => {
     const patch: Partial<ProcessingForm> = {};
     if (form?.referenceKind === "same") patch.sameRanges = next.ref;
@@ -188,8 +232,7 @@ export function ProcessingPage() {
     setExporting(true);
     setNotice(null);
     try {
-      const pack = packs?.find((p) => p.name === run.response.sky?.name) ?? null;
-      const path = await processingExportCsv(csvFileName(meta), processingCsv(meta, run, pack));
+      const path = await processingExportCsv(csvFileName(meta), processingCsv(meta, run));
       if (path) setNotice({ kind: "ok", text: `Saved: ${path}` });
     } catch (error) {
       setNotice({ kind: "error", text: `Could not save the CSV: ${describeError(error)}` });
@@ -246,6 +289,7 @@ export function ProcessingPage() {
             runError={runError ? { message: runError, step: errorStep(runError) } : null}
             suggestion={suggestion}
             onSuggest={() => suggest(true)}
+            referenceRoom={referenceRoom}
           />
         ) : (
           <p className="muted inspector-banner">The processing steps appear once an observation on this computer is open.</p>
@@ -264,9 +308,10 @@ export function ProcessingPage() {
         bands={bands}
         onBands={changeBands}
         canAddReference={form?.referenceKind === "same"}
+        referenceRoom={referenceRoom}
         messages={
           notice && (
-            <p className={`banner ${notice.kind} live-banner`} role={notice.kind === "error" ? "alert" : "status"}>
+            <p className={`banner ${notice.kind} live-banner`} role={notice.kind === "ok" ? "status" : "alert"}>
               {notice.text}
             </p>
           )

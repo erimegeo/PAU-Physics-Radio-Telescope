@@ -2526,10 +2526,54 @@ tbody tr:hover td {
   font-size: 0.8125rem;
 }
 
+.range-hint {
+  flex: none;
+  margin: 2px 0 4px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
 /* Range bands over the waterfall: ON amber, reference blue, as the series keys. */
 .range-waterfall {
   position: absolute;
   inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.range-image {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Elapsed time in the left margin, edge frequencies under the image. */
+.range-time,
+.range-axis {
+  font-size: 0.6875rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.range-time {
+  position: absolute;
+  left: 0;
+  text-align: right;
+}
+
+.range-time.start {
+  top: 0;
+}
+
+.range-time.end {
+  bottom: 0;
+}
+
+.range-axis {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  padding-top: 2px;
 }
 
 .range-layer {

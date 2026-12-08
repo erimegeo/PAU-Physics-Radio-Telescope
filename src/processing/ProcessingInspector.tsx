@@ -16,6 +16,7 @@ import { CONSTANTS, FIELD_STEP, type FormErrors, type FormKey, type ProcessingFo
 import { nearestReferences } from "./nearestReference";
 import type { Run } from "./plotData";
 import { ProcessingResults } from "./ProcessingResults";
+import { NO_REFERENCE_ROOM } from "./ranges";
 import { degrees, kms } from "./results";
 
 /** The same-recording reference suggested from the data pack. */
@@ -42,9 +43,11 @@ type Props = {
   runError: { message: string; step: Step | null } | null;
   suggestion: SuggestionState;
   onSuggest: () => void;
+  /** A reference range fits beside the ON ranges. */
+  referenceRoom: boolean;
 };
 
-export function ProcessingInspector({ form, update, errors, meta, locals, packs, run, runError, suggestion, onSuggest }: Props) {
+export function ProcessingInspector({ form, update, errors, meta, locals, packs, run, runError, suggestion, onSuggest, referenceRoom }: Props) {
   const field = (key: FormKey) => ({ value: String(form[key]), onChange: (value: string) => update({ [key]: value }), error: errors[key] });
   const hiCubes = packs.filter((pack) => pack.kind === "hi-cube");
   const fixed = meta.pointing.mode === "fixed";
@@ -136,7 +139,7 @@ export function ProcessingInspector({ form, update, errors, meta, locals, packs,
             />
           )}
           {form.referenceKind === "same" && (
-            <SameReference form={form} fixed={fixed} suggestion={suggestion} onSuggest={onSuggest} />
+            <SameReference form={form} fixed={fixed} suggestion={suggestion} onSuggest={onSuggest} room={referenceRoom} />
           )}
         </>,
         <HelpTip label="About the target and reference">
@@ -295,10 +298,24 @@ function recordingLabel(meta: ObservationMeta, reference: boolean): string {
 }
 
 /** Reference ranges of the ON recording: drawn on the waterfall, or suggested from the data pack (drift recordings). */
-function SameReference({ form, fixed, suggestion, onSuggest }: { form: ProcessingForm; fixed: boolean; suggestion: SuggestionState; onSuggest: () => void }) {
+function SameReference({
+  form,
+  fixed,
+  suggestion,
+  onSuggest,
+  room,
+}: {
+  form: ProcessingForm;
+  fixed: boolean;
+  suggestion: SuggestionState;
+  onSuggest: () => void;
+  room: boolean;
+}) {
   const canSuggest = fixed && form.pack !== "";
   const count = form.sameRanges.length;
-  const prompt = `Add a reference range on the waterfall (Add reference)${canSuggest ? ", or suggest one from the data pack" : fixed ? ", or choose a data pack to have one suggested" : ""}.`;
+  const prompt = room
+    ? `Add a reference range on the waterfall (Add reference)${canSuggest ? ", or suggest one from the data pack" : fixed ? ", or choose a data pack to have one suggested" : ""}.`
+    : NO_REFERENCE_ROOM;
   return (
     <div className="helper">
       {suggestion.kind === "loading" ? (

@@ -1,16 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { InstalledPack } from "../packs/api";
 import { CSV_COLUMNS, csvFileName, processingCsv } from "./csv";
 import { META, RUN } from "./fixtures";
 import type { Run } from "./plotData";
-
-const PACK = {
-  name: "hi4pi-sky",
-  version: 1,
-  kind: "hi-cube",
-  sha256: "ab".repeat(32),
-  header: { source: { attribution: "HI4PI Collaboration, Ben Bekhti, N., et al. 2016, A&A 594, A116" } },
-} as unknown as InstalledPack;
 
 function split(csv: string) {
   const lines = csv.trimEnd().split("\n");
@@ -20,13 +11,12 @@ function split(csv: string) {
 
 describe("processingCsv", () => {
   it("writes the Calibrated stage on the velocity grid under a commented header", () => {
-    const { header, table } = split(processingCsv(META, RUN, PACK));
+    const { header, table } = split(processingCsv(META, RUN));
     expect(table[0]).toBe(CSV_COLUMNS.join(","));
     expect(table[0]).toBe("v_lsr_kms,coverage,a,b,baseline_k,t_a_k,t_b_k,model_t_b_k,residual_k");
     expect(table).toHaveLength(4);
-    const model = 37 / 0.7;
-    expect(table[2]).toBe(`-0.5,600,1.25,0.25,0.5,37.5,53.5,${model},${53.5 - model}`);
-    expect(table[1]).toBe("-1,600,1,0.5,0.5,0,0,0,0");
+    expect(table[2]).toBe("-0.500,600,1.25,0.25,0.5,37.5,53.5,52.75,0.75");
+    expect(table[1]).toBe("-1.000,600,1,0.5,0.5,0,0,0,0");
 
     for (const text of [
       `# Observation: ${META.id}`,
@@ -37,10 +27,10 @@ describe("processingCsv", () => {
       "# Calibration: Y factor; hot 55555555-5555-4555-8555-555555555555 spectra 0–60, T_hot 290 K; cold 66666666-6666-4666-8666-666666666666 spectra 0–60, T_cold 10 K; T_sys = 150.00 K, T_rx = 140.00 K",
       "# Flagging: k = 5, window 61 spectra; 12.50 % flagged",
       "# Main-beam efficiency eta = 0.7 (assumed team value)",
-      "# Baseline: degree 1; line window -60 to 140 km/s (manual)",
+      "# Baseline: degree 1; line window -60.000 to 140.000 km/s (manual)",
       "# Rotation constants: R0 = 8.5 kpc, V0 = 220 km/s (IAU: 8.5 kpc, 220 km/s (Kerr and Lynden-Bell 1986)); tangent smoothing 2.5 km/s",
       `# Data pack: hi4pi-sky v1, SHA-256 ${"ab".repeat(32)}, effective resolution 10.00°`,
-      "# Data pack attribution: HI4PI Collaboration, Ben Bekhti, N., et al. 2016, A&A 594, A116",
+      "# Data pack attribution (the pack used for this run): HI4PI Collaboration 2016, A&A 594, A116",
       "# Warning: The data pack is coarser than the beam; the model uses the pack's resolution.",
     ]) {
       expect(header).toContain(text);
@@ -49,18 +39,35 @@ describe("processingCsv", () => {
 
   it("leaves cells empty where nothing was averaged or the model has no value, and names no pack without one", () => {
     const result = { ...RUN.response.result, velocity: { v0Kms: -1, dvKms: 0.5, values: [600, 0, 598] } };
-    const run: Run = { ...RUN, response: { ...RUN.response, result, modelK: null, sky: null, warnings: [] } };
-    const { header, table } = split(processingCsv({ ...META, targetName: " \n" }, run, PACK));
-    expect(table[2]).toBe("-0.5,0,,,0.5,,,,");
-    expect(table[3]).toBe("0,598,1,0,0.5,0,0,,");
+    const run: Run = { ...RUN, response: { ...RUN.response, result, modelK: null, modelTBOnGrid: null, sky: null, warnings: [] } };
+    const { header, table } = split(processingCsv({ ...META, targetName: " \n" }, run));
+    expect(table[2]).toBe("-0.500,0,,,0.5,,,,");
+    expect(table[3]).toBe("0.000,598,1,0,0.5,0,0,,");
     expect(header).toContain("# Data pack: none");
     expect(header).toContain("# Target: Untitled observation");
     expect(header).not.toContain("attribution");
   });
 
   it("keeps every header value on its own line", () => {
-    const { header } = split(processingCsv({ ...META, targetName: "Cygnus\nX" }, RUN, null));
+    const { header } = split(processingCsv({ ...META, targetName: "Cygnus\nX" }, RUN));
     expect(header).toContain("# Target: Cygnus X");
+  });
+
+  it("names the load's system temperature, marks only the default eta as assumed and keeps an older run without attribution", () => {
+    const run: Run = {
+      ...RUN,
+      request: {
+        ...RUN.request,
+        reference: { kind: "load", id: "x", ranges: [[0, 10]], tSysLoadK: null },
+        calibration: { kind: "manual", tSysK: 150 },
+        params: { ...RUN.request.params, eta: 0.8 },
+      },
+      response: { ...RUN.response, sky: RUN.response.sky && { ...RUN.response.sky, attribution: "" } },
+    };
+    const { header } = split(processingCsv(META, run));
+    expect(header).toContain("# Calibration: manual T_sys 150 K; System temperature on the load = 150.00 K, T_rx = 140.00 K");
+    expect(header).toContain("# Main-beam efficiency eta = 0.8\n");
+    expect(header).not.toContain("assumed team value");
     expect(header).not.toContain("attribution");
   });
 
