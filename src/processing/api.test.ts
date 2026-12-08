@@ -4,6 +4,7 @@ const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args), isTauri: () => true }));
 
 import * as api from "./api";
+import type { PackSky } from "../lib/observation";
 import fixtures from "../../src-tauri/tests/fixtures/ipc.json";
 import file from "../../src-tauri/tests/fixtures/processing-file.json";
 import point from "../../src-tauri/tests/fixtures/tangent-point.json";
@@ -92,10 +93,11 @@ describe("rotation curve", () => {
   it("a point has the keys of the TypeScript type", () => {
     expect(sorted(point)).toEqual(
       keys<api.TangentPoint>({
-        id: true, targetName: true, startedAt: true, lDeg: true, bDeg: true, vMaxKms: true, thresholdVKms: true, smoothingKms: true,
-        thresholdK: true, rKpc: true, vKms: true,
+        id: true, targetName: true, startedAt: true, source: true, sky: true, lDeg: true, bDeg: true, vMaxKms: true, thresholdVKms: true,
+        smoothingKms: true, thresholdK: true, rKpc: true, vKms: true,
       }),
     );
+    expect(sorted(point.sky)).toEqual(keys<PackSky>({ name: true, version: true, sha256: true, eta: true }));
   });
 });
 

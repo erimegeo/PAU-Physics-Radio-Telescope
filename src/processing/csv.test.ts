@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { CSV_COLUMNS, csvFileName, processingCsv } from "./csv";
+import { CSV_COLUMNS, csvFileName, processingCsv, sourceName } from "./csv";
 import { META, RUN } from "./fixtures";
 import type { Run } from "./plotData";
+import type { ObservationMeta } from "../lib/observation";
 
 function split(csv: string) {
   const lines = csv.trimEnd().split("\n");
@@ -21,6 +22,7 @@ describe("processingCsv", () => {
     for (const text of [
       `# Observation: ${META.id}`,
       "# Target: l = 30°",
+      "# Source: Synthetic (simulated, not a measurement)",
       "# Processed: 2026-12-08T12:00:00Z",
       "# ON: spectra 100–400 (target l = 30°, b = 0°)",
       "# Reference: sky recording 44444444-4444-4444-8444-444444444444, spectra 0–300, 400–600",
@@ -81,6 +83,18 @@ describe("processingCsv", () => {
     expect(header).toContain("# Main-beam efficiency eta = 0.8\n");
     expect(header).not.toContain("assumed team value");
     expect(header).not.toContain("attribution");
+  });
+
+  it("names the source: a synthetic recording as simulated, with the sky pack it simulated", () => {
+    const sky = { name: "hi4pi-sky", version: 1, sha256: "ab".repeat(32), eta: 0.7 };
+    const synthetic = { ...META, synthetic: { sky } as ObservationMeta["synthetic"] };
+    expect(split(processingCsv(synthetic, RUN)).header).toContain("# Source: Synthetic · hi4pi-sky v1 sky (simulated, not a measurement)\n");
+    expect(split(processingCsv({ ...META, source: "sdr" }, RUN)).header).toContain("# Source: real recording (SDR)\n");
+    expect([sourceName("sdr", null), sourceName("synthetic", null), sourceName("synthetic", { ...sky, version: 2 })]).toEqual([
+      "SDR",
+      "Synthetic",
+      "Synthetic · hi4pi-sky v2 sky",
+    ]);
   });
 
   it("offers a file name from the target and the id", () => {

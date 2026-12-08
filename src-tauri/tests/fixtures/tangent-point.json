@@ -3,7 +3,14 @@
   "id": "33333333-3333-4333-8333-333333333333",
   "lDeg": 30.0,
   "rKpc": 4.25,
+  "sky": {
+    "eta": 0.7,
+    "name": "hi4pi-sky",
+    "sha256": "abababababababababababababababababababababababababababababababab",
+    "version": 1
+  },
   "smoothingKms": 2.5,
+  "source": "synthetic",
   "startedAt": "2026-12-08T20:00:00.000Z",
   "targetName": "l = 30°",
   "thresholdK": 1.0,

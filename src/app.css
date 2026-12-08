@@ -2524,12 +2524,18 @@ tbody tr:hover td {
   border-left: 1px solid var(--grid);
 }
 
-/* Rotation curve: one point per observation; the open one is larger and ringed. */
+/* Rotation curve: one point per observation; the open one is larger and ringed, a synthetic one hollow. */
 .plot .curve-point {
   fill: var(--series-1);
   stroke: var(--card);
   stroke-width: 1.5;
   cursor: pointer;
+}
+
+/* A synthetic recording: simulated, not a measurement. */
+.plot .curve-point.synthetic {
+  fill: var(--card);
+  stroke: var(--series-1);
 }
 
 .plot .curve-point.open {

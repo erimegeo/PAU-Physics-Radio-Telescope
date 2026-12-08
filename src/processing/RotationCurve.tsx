@@ -1,8 +1,9 @@
 /**
  * Rotation curve pane of the processing screen: V against R, one point per local observation whose
  * processing found a tangent velocity, the open one drawn larger, the flat model at V0 of the constants the
- * points were computed with and, with the IAU constants, the published HI rotation curve. Pointing at or
- * focusing a point names its observation; clicking it, or Enter, opens it.
+ * points were computed with and, with the IAU constants, the published HI rotation curve. A synthetic
+ * recording's point is hollow. Pointing at or focusing a point names its observation; clicking it, or Enter,
+ * opens it.
  */
 
 import { useRef, useState, type KeyboardEvent } from "react";
@@ -15,6 +16,7 @@ import { niceTicks, paddedRange, tickDecimals } from "../lib/plot";
 import type { TangentPoint } from "./api";
 import { CONSTANTS, type ConstantsPreset } from "./form";
 import { degrees, kms } from "./results";
+import { sourceName } from "./csv";
 import { LITERATURE_LABEL, literatureCurve, modelLabel } from "./curve";
 
 export const EMPTY_CURVE = "The rotation curve appears here once observations have a tangent result.";
@@ -34,8 +36,10 @@ type Props = {
   exporting: boolean;
 };
 
+const SYNTHETIC_KEY = "Synthetic recording (simulated, not a measurement)";
+
 function describe(point: TangentPoint): string {
-  return `${displayName(point)}, ${formatDateTime(point.startedAt)}: l = ${degrees(point.lDeg)}, v_t = ${kms(point.vMaxKms)}, R = ${formatNumber(point.rKpc, 2)} kpc, V = ${kms(point.vKms)}`;
+  return `${displayName(point)}, ${formatDateTime(point.startedAt)}, ${sourceName(point.source, point.sky)}: l = ${degrees(point.lDeg)}, v_t = ${kms(point.vMaxKms)}, R = ${formatNumber(point.rKpc, 2)} kpc, V = ${kms(point.vKms)}`;
 }
 
 function CurvePlot({ points, preset, openId, onOpen }: Pick<Props, "preset" | "openId" | "onOpen"> & { points: TangentPoint[] }) {
@@ -104,7 +108,7 @@ function CurvePlot({ points, preset, openId, onOpen }: Pick<Props, "preset" | "o
         {ordered.map((point) => (
           <circle
             key={point.id}
-            className={point.id === openId ? "curve-point open" : "curve-point"}
+            className={`curve-point${point.source === "synthetic" ? " synthetic" : ""}${point.id === openId ? " open" : ""}`}
             cx={x(point.rKpc)}
             cy={y(point.vKms)}
             r={point.id === openId ? 6 : 4}
@@ -125,6 +129,14 @@ function CurvePlot({ points, preset, openId, onOpen }: Pick<Props, "preset" | "o
       <span className="curve-legend" ref={legendRef}>
         <Key tone="dashed">{modelLabel(preset)}</Key>
         {literature ? <Key tone="literature">{LITERATURE_LABEL}</Key> : <span>McClure-Griffiths & Dickey 2016: drawn only with the IAU constants.</span>}
+        {points.some((p) => p.source === "synthetic") && (
+          <span className="pane-key">
+            <svg className="key" viewBox="0 0 14 8" width="14" height="8" aria-hidden="true">
+              <circle className="curve-point synthetic" cx="7" cy="4" r="3" />
+            </svg>
+            {SYNTHETIC_KEY}
+          </span>
+        )}
       </span>
       {shown && (
         <div
@@ -137,6 +149,7 @@ function CurvePlot({ points, preset, openId, onOpen }: Pick<Props, "preset" | "o
         >
           <p className="tooltip-x">{displayName(shown)}</p>
           <p className="tooltip-sub">{formatDateTime(shown.startedAt)}</p>
+          <p className="tooltip-sub">{sourceName(shown.source, shown.sky)}</p>
           <p className="tooltip-row">
             <strong>{degrees(shown.lDeg)}</strong>
             <span>l</span>
@@ -176,6 +189,7 @@ export function RotationCurve({ points, error, preset, openId, onOpen, onExport,
               The blue dashed line is the HI rotation curve of McClure-Griffiths and Dickey 2016 (ApJ 831, 124, §5.1), Θ(R)/Θ0 = 0.171 (R/R0) + 0.889
               for 3 to 8 kpc. It was derived with the IAU constants, so it is drawn only with them.
             </p>
+            <p>A hollow point is a synthetic recording: simulated on the computer, not a measurement.</p>
             <p>The open observation is drawn larger. Point at a point to see its observation; click it, or press Enter on it, to open it.</p>
           </HelpTip>
         </div>

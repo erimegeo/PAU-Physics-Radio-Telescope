@@ -1,10 +1,11 @@
 /**
  * CSV of a run: the Calibrated stage on the LSR velocity grid, after a commented header (`# ` lines) with
- * the observation, the processing time, every parameter and the data pack. Cells are empty where a value
- * is undefined (no spectrum averaged at that velocity, or outside the pack's grid).
+ * the observation and its source, the processing time, every parameter and the data pack. Cells are empty
+ * where a value is undefined (no spectrum averaged at that velocity, or outside the pack's grid).
  */
 
 import { formatNumber } from "../lib/format";
+import { sourceLabel, type ObservationMeta, type PackSky, type SourceKind } from "../lib/observation";
 import { DEFAULT_PARAMS, type CalibrationRequest, type ReferenceRequest, type SpectrumRange } from "./api";
 import { CONSTANTS } from "./form";
 import { gridOf, type Run } from "./plotData";
@@ -12,7 +13,12 @@ import { gridOf, type Run } from "./plotData";
 export const CSV_COLUMNS = ["v_lsr_kms", "coverage", "a", "b", "baseline_k", "t_a_k", "t_b_k", "model_t_b_k", "residual_k"];
 
 /** The observation as the header names it. */
-export type CsvObservation = { id: string; targetName: string; startedAt: string };
+export type CsvObservation = Pick<ObservationMeta, "id" | "targetName" | "startedAt" | "source" | "synthetic">;
+
+/** A recording's source as the app names it, the sky pack with its version: "Synthetic · hi4pi-sky v1 sky". */
+export function sourceName(source: SourceKind, sky: PackSky | null | undefined): string {
+  return sourceLabel(source, sky && { name: `${sky.name} v${sky.version}` });
+}
 
 function spectra(ranges: SpectrumRange[]): string {
   return `spectra ${ranges.map(([from, to]) => `${from}–${to}`).join(", ")}`;
@@ -66,6 +72,11 @@ export function processingCsv(observation: CsvObservation, run: Run): string {
     "HI profile from the data processing screen (PAU radio telescope)",
     `Observation: ${observation.id}`,
     `Target: ${observation.targetName.trim() || "Untitled observation"}`,
+    `Source: ${
+      observation.source === "synthetic"
+        ? `${sourceName("synthetic", observation.synthetic?.sky)} (simulated, not a measurement)`
+        : `real recording (${sourceName(observation.source, null)})`
+    }`,
     `Recording started: ${observation.startedAt}`,
     `Processed: ${run.processedAt}`,
     `ON: ${spectra(response.onRanges)}${request.target ? ` (target l = ${request.target.lDeg}°, b = ${request.target.bDeg}°)` : ""}`,

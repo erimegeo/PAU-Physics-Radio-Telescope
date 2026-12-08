@@ -6,7 +6,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Site } from "../lib/observation";
+import type { PackSky, Site, SourceKind } from "../lib/observation";
 
 /** Spectrum indices [start, end). */
 export type SpectrumRange = [number, number];
@@ -231,6 +231,10 @@ export type TangentPoint = {
   id: string;
   targetName: string;
   startedAt: string;
+  /** Origin of the spectra; a synthetic recording is simulated, not a measurement. */
+  source: SourceKind;
+  /** The data pack whose sky a synthetic recording simulated; `null` for other recordings. */
+  sky: PackSky | null;
   /** Mean direction of the ON spectra; its l is the one of the tangent point. */
   lDeg: number;
   bDeg: number;
@@ -248,7 +252,7 @@ export type TangentPoint = {
 
 /**
  * Every local observation whose `processing.json` has a tangent result, sorted by R, with R and V for these
- * constants; damaged files and runs without a tangent are left out.
+ * constants; damaged files, runs without a tangent and observations marked invalid are left out.
  */
 export function processingTangents(r0Kpc: number, v0Kms: number): Promise<TangentPoint[]> {
   return invoke<TangentPoint[]>("processing_tangents", { r0Kpc, v0Kms });

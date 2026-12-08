@@ -22,6 +22,8 @@ use rt_core::pack::HiCube;
 use rt_core::processing::{self, Calibration, Params, ProcessError, Processed, Profile, Recording, Reference};
 use rt_core::reference::{ReferenceSuggestion, suggest_reference, velocity_integral};
 use rt_core::sky::{PROFILE_STEP_DEG, beam_fwhm_deg, beam_profile, smoothing_kernel_deg};
+use rt_core::spectrum::SourceKind;
+use rt_core::synthetic::PackSky;
 use rt_observe::rtl_sdr::{MAX_CENTER_HZ, MIN_CENTER_HZ};
 use rt_observe::{Store, StoreError};
 use serde::{Deserialize, Serialize};
@@ -607,6 +609,10 @@ pub struct TangentPoint {
     pub id: String,
     pub target_name: String,
     pub started_at: String,
+    /// Origin of the spectra; a synthetic recording is simulated, not a measurement.
+    pub source: SourceKind,
+    /// The data pack whose sky a synthetic recording simulated; `None` for other recordings.
+    pub sky: Option<PackSky>,
     /// Mean direction of the ON spectra; its l is the one of the tangent point.
     pub l_deg: f64,
     pub b_deg: f64,
@@ -624,12 +630,14 @@ pub struct TangentPoint {
 
 /// Every local observation whose `processing.json` holds a tangent result, sorted by R, with
 /// R = R0·sin l and V = v_t + V0·sin l recomputed for `r0_kpc` and `v0_kms`, so that all points use
-/// one set of constants. Damaged files and runs without a tangent are skipped.
+/// one set of constants. Damaged files, runs without a tangent and observations marked invalid in the
+/// cloud (the invalidation kept in `sync.json`, whichever server it came from) are skipped.
 pub fn tangents(store: &Store, r0_kpc: f64, v0_kms: f64) -> Result<Vec<TangentPoint>, CommandError> {
     if !([r0_kpc, v0_kms].iter().all(|v| v.is_finite() && *v > 0.0)) {
         return fail("R0 and V0 must be finite numbers greater than zero.");
     }
     let mut points: Vec<TangentPoint> = (store.list()?.observations.into_iter())
+        .filter(|observation| observation.sync.as_ref().is_none_or(|sync| sync.invalidation.is_none()))
         .filter_map(|observation| {
             let response = read(store, &observation.meta.id).ok().flatten()?.response;
             let tangent = response.result.tangent?;
@@ -639,6 +647,8 @@ pub fn tangents(store: &Store, r0_kpc: f64, v0_kms: f64) -> Result<Vec<TangentPo
                 id: observation.meta.id,
                 target_name: observation.meta.target_name,
                 started_at: observation.meta.started_at,
+                source: observation.meta.source,
+                sky: observation.meta.synthetic.and_then(|synthetic| synthetic.sky),
                 l_deg,
                 b_deg,
                 v_max_kms: tangent.v_max_kms,

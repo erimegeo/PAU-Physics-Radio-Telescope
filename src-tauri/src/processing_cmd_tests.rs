@@ -11,7 +11,7 @@ use rt_core::observation::{Hardware, ObservationSetup, Pointing, Site, TargetCoo
 use rt_core::processing::{Tangent, boxcar, terminal_velocity};
 use rt_core::spectrum::{SourceKind, SpectrumSource};
 use rt_core::synthetic::{PackSky, SkyContext, SyntheticParams, SyntheticSource};
-use rt_observe::Draft;
+use rt_observe::{Draft, Invalidation, SyncState};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -849,42 +849,68 @@ fn reference_suggest_checks_the_dish_and_the_rest_frequency() {
 }
 
 /// The rotation curve takes the stored tangent result of every processed observation, with R and V for
-/// the requested constants; runs without a tangent, damaged files and unprocessed observations add nothing.
+/// the requested constants and the recording's source; runs without a tangent, damaged files,
+/// unprocessed observations and observations marked invalid add nothing.
 #[test]
 fn the_rotation_curve_lists_the_stored_tangents_with_the_requested_constants() {
     let lab = Lab::new();
-    let record = |seed| {
-        lab.record(SyntheticParams { seed, ..SyntheticParams::default() }, Pointing::default(), 1_796_700_000, 2)
-    };
-    let (with, without, damaged, _unprocessed) = (record(81), record(82), record(83), record(84));
+    let record = |params: SyntheticParams| lab.record(params, Pointing::default(), 1_796_700_000, 2);
+    let plain = |seed| SyntheticParams { seed, ..SyntheticParams::default() };
+    let (with, without, damaged, _unprocessed) =
+        (record(plain(81)), record(plain(82)), record(plain(83)), record(plain(84)));
+    let (pack_sky, invalid) = (record(lab.sky(85)), record(plain(86)));
     let ProcessingFile { mut request, response, .. } = sample_file();
-    request.id = with.clone();
-    save(&lab.store, request.clone(), response.clone());
+    for id in [&with, &pack_sky, &invalid] {
+        request.id = id.clone();
+        save(&lab.store, request.clone(), response.clone());
+    }
     let mut no_tangent = response.clone();
     no_tangent.result.tangent = None;
     no_tangent.result.tangent_note = Some("No tangent velocity.".into());
     request.id = without;
     save(&lab.store, request, no_tangent);
     lab.store.write_processing(&damaged, b"{\"schemaVersion\": 1").unwrap();
+    let invalidation = Invalidation {
+        at: "2026-12-08T12:00:00.000Z".into(),
+        by: "11111111-1111-4111-8111-111111111111".into(),
+        reason: "Dish was not tracking.".into(),
+    };
+    let sync = SyncState {
+        uploaded_at: "2026-12-08T11:00:00.000Z".into(),
+        owner_id: invalidation.by.clone(),
+        invalidation: Some(invalidation),
+        server: None,
+    };
+    lab.store.mark_uploaded(&invalid, &sync).unwrap();
 
-    let started_at = lab.store.get(&with).unwrap().meta.started_at;
     let sin_l = 30f64.to_radians().sin();
     for (r0, v0) in [(8.5, 220.0), (8.15, 236.0)] {
         let points = tangents(&lab.store, r0, v0).unwrap();
-        let want = TangentPoint {
-            id: with.clone(),
-            target_name: "test".into(),
-            started_at: started_at.clone(),
-            l_deg: 30.0,
-            b_deg: 0.25,
-            v_max_kms: 110.0,
-            threshold_v_kms: 128.5,
-            smoothing_kms: 2.5,
-            threshold_k: 1.0,
-            r_kpc: r0 * sin_l,
-            v_kms: 110.0 + v0 * sin_l,
+        let want = |id: &String| {
+            let meta = lab.store.get(id).unwrap().meta;
+            TangentPoint {
+                id: id.clone(),
+                target_name: "test".into(),
+                started_at: meta.started_at,
+                source: SourceKind::Synthetic,
+                sky: meta.synthetic.unwrap().sky,
+                l_deg: 30.0,
+                b_deg: 0.25,
+                v_max_kms: 110.0,
+                threshold_v_kms: 128.5,
+                smoothing_kms: 2.5,
+                threshold_k: 1.0,
+                r_kpc: r0 * sin_l,
+                v_kms: 110.0 + v0 * sin_l,
+            }
         };
-        assert_eq!(points, [want]);
+        let mut wanted = [want(&with), want(&pack_sky)];
+        // Equal R: the order of the store's list, newest first, then the id.
+        wanted.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut got = points.clone();
+        got.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(got, wanted);
+        assert_eq!(got.iter().filter(|p| p.sky.as_ref().is_some_and(|s| s.name == lab.pack)).count(), 1);
     }
     for (r0, v0) in [(0.0, 220.0), (8.5, f64::NAN), (-8.5, 220.0), (8.5, 0.0)] {
         let error = tangents(&lab.store, r0, v0).unwrap_err();
@@ -900,6 +926,8 @@ fn a_tangent_point_serializes_as_the_shared_fixture() {
         id: "33333333-3333-4333-8333-333333333333".into(),
         target_name: "l = 30°".into(),
         started_at: "2026-12-08T20:00:00.000Z".into(),
+        source: SourceKind::Synthetic,
+        sky: Some(PackSky { name: "hi4pi-sky".into(), version: 1, sha256: "ab".repeat(32), eta: 0.7 }),
         l_deg: 30.0,
         b_deg: 0.25,
         v_max_kms: 110.0,

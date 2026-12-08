@@ -4,8 +4,10 @@ import point from "../../src-tauri/tests/fixtures/tangent-point.json";
 import type { TangentPoint } from "./api";
 import { EMPTY_CURVE, RotationCurve } from "./RotationCurve";
 
+/** A synthetic recording of the pack's sky, and a real one. */
 const OPEN = point as TangentPoint;
-const OTHER: TangentPoint = { ...OPEN, id: "44444444-4444-4444-8444-444444444444", targetName: "l = 60°", lDeg: 60, vMaxKms: 29.5, rKpc: 7.36, vKms: 220 };
+const OTHER: TangentPoint = { ...OPEN, id: "44444444-4444-4444-8444-444444444444", targetName: "l = 60°", source: "sdr", sky: null, lDeg: 60, vMaxKms: 29.5, rKpc: 7.36, vKms: 220 };
+const SYNTHETIC_KEY = "Synthetic recording (simulated, not a measurement)";
 
 function curve(overrides: Partial<Parameters<typeof RotationCurve>[0]> = {}) {
   return renderToStaticMarkup(
@@ -17,9 +19,9 @@ describe("RotationCurve", () => {
   it("draws one point per observation, the open one larger and last, with the flat model of the constants", () => {
     const html = curve();
     expect(html.match(/class="curve-point"/g)).toHaveLength(1);
-    expect(html.match(/class="curve-point open"/g)).toHaveLength(1);
-    expect(html).toMatch(/<circle class="curve-point open"[^>]* r="6"/);
-    expect(html.indexOf("curve-point open")).toBeGreaterThan(html.indexOf('class="curve-point"'));
+    expect(html.match(/class="curve-point synthetic open"/g)).toHaveLength(1);
+    expect(html).toMatch(/<circle class="curve-point synthetic open"[^>]* r="6"/);
+    expect(html.indexOf("curve-point synthetic open")).toBeGreaterThan(html.indexOf('class="curve-point"'));
     expect(html).toContain("Flat, V0 = 220 km/s (IAU)");
     // The published curve, from 3 to 8 kpc, only with the IAU constants it was derived with.
     expect(html).toContain("HI rotation curve, McClure-Griffiths &amp; Dickey 2016 (3–8 kpc)");
@@ -35,6 +37,11 @@ describe("RotationCurve", () => {
     expect(html).toContain('aria-label="l = 60°, ');
     expect(html).toContain("l = 60.00°, v_t = 29.5 km/s, R = 7.36 kpc, V = 220.0 km/s. Open this observation.");
     expect(html).toContain("v_t = 110.0 km/s, R = 4.25 kpc, V = 220.0 km/s. Open now.");
+    // The source is named, and a synthetic point is drawn hollow with its key in the legend.
+    expect(html).toMatch(/aria-label="l = 30°, [^"]*, Synthetic · hi4pi-sky v1 sky: l = 30.00°/);
+    expect(html).toMatch(/aria-label="l = 60°, [^"]*, SDR: l = 60.00°/);
+    expect(html).toContain(SYNTHETIC_KEY);
+    expect(curve({ points: [OTHER] })).not.toContain(SYNTHETIC_KEY);
     expect(html).not.toContain("no other model is drawn");
     expect(html.match(/role="button" tabindex="0"/g)).toHaveLength(2);
     expect(curve({ preset: "reid" })).toContain("Flat, V0 = 236 km/s (Reid et al. 2019)");
