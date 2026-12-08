@@ -37,6 +37,7 @@ or dish.
 - [Software](#software)
 - [Status](#status)
 - [Getting started](#getting-started)
+- [Processing an HI observation](#processing-an-hi-observation)
 - [Remote database (optional)](#remote-database-optional)
 - [Releases and automatic updates](#releases-and-automatic-updates)
 - [Tests](#tests)
@@ -148,12 +149,14 @@ flowchart LR
 
 - **`rt-core`** (Rust): pure computation without I/O. Dish geometry, the spectrum format and source
   interface, the FFT spectrometer with spectral-kurtosis flags, the synthetic source, astronomy
-  (time, coordinate frames, LSR correction) and observation metadata with validation.
+  (time, coordinate frames, LSR correction), observation metadata with validation, the HI
+  processing pipeline and the reference-direction search.
 - **`rt-observe`** (Rust): recording sessions on a separate thread, the interference tracker
   (bursts and steady lines), the on-disk store, recovery of interrupted recordings.
 - **Tauri shell** (Rust): exposes both crates to the interface as commands and events.
 - **Interface** (React, TypeScript): dashboard of local and team observations, the live observing
-  workspace (spectrum, power over time, waterfall, interference, pointing), dish tool, update dialog.
+  workspace (spectrum, power over time, waterfall, interference, pointing), the data processing page
+  with the rotation curve, dish tool, update dialog.
 - **Shared archive** (optional, Supabase): observation metadata in Postgres with row-level
   security, spectrum files in object storage.
 
@@ -174,11 +177,11 @@ available and never substitutes for a measurement.
 | Dashboard: one list of local and team observations, upload, download | Implemented |
 | Shared archive with access-code sign-in, invalidation instead of deletion | Implemented (optional) |
 | Automatic updates from GitHub Releases | Implemented (optional) |
-| Data processing view (2D waterfall, 3D surface) | Planned |
+| Data processing page: flagging, bandpass, LSR regridding, baseline, waterfall range editor | Implemented; 3D surface view planned |
 | RTL-SDR input (through `rtl_sdr`) | Implemented; not yet used on the sky |
-| Calibration with a noise source (Y-factor) | Planned |
-| Velocity axis and LSR correction | Implemented in the live view; processing planned |
-| Tangent-velocity extraction and rotation curve | Planned |
+| Calibration: manual *T*<sub>sys</sub>, Y factor from hot and cold recordings, fit to the HI4PI model | Implemented; not yet used on the sky |
+| Velocity axis and LSR correction | Implemented |
+| Tangent-velocity extraction and rotation curve | Implemented; tested on synthetic recordings |
 | Feed and noise-budget tools | Planned |
 
 ## Getting started
@@ -203,6 +206,59 @@ pnpm app:build
 With the committed `.env` (empty values) the build is local-only: every tool works, observations
 are stored on this computer, and there is no sign-in, upload, download, team panel or update
 check.
+
+## Processing an HI observation
+
+The Data processing page turns a recording into a brightness-temperature profile and, for
+0° < *l* < 90°, a point of the rotation curve. The HI4PI data pack, installed on the Data packs
+page, supplies the expected profile for the calibration and the comparison.
+
+**What to record.** A target and a reference for the bandpass, with the same centre frequency,
+channel count, sample rate and integration time.
+
+- *Tracking*: about 10 minutes on the target, then about 10 minutes on a sky reference. While
+  tracking, the live panel suggests a direction near the target's elevation where the pack has the
+  least hydrogen; "Track this reference" points there and marks the recording as a reference.
+- *Load*: instead of the sky, about 10 minutes with a 50 Ω load on the LNA input. The scale is then
+  the system temperature on the load (receiver plus the load's physical temperature), which the fit
+  finds or which is entered.
+- *Drift scan* (fixed pointing): let the target pass through the beam, about 15 minutes for a 4 m
+  dish at *l* = 30°, and keep recording on both sides. With the target (*l*, *b*) entered, the ON
+  spectra are those within half the beam width of it, and the reference is the 10 minutes of the
+  same recording where the pack's hydrogen is weakest.
+
+**Which calibration.**
+
+- *Fit to the model*, the default with a data pack: *T*<sub>sys</sub> is the least-squares scale
+  that matches the profile to the HI4PI profile of the same directions inside the line window. Use
+  it until the receiver has been calibrated. The temperatures are then tied to the survey's scale,
+  so the result tests the velocities and the line shape, not the absolute calibration.
+- *Y factor*: two more recordings, the receiver looking at a hot load (ground or an absorber,
+  290 K) and at cold sky (near the zenith, 10 K), give
+  *T*<sub>rx</sub> = (*T*<sub>hot</sub> − Y·*T*<sub>cold</sub>)/(Y − 1) and
+  *T*<sub>sys</sub> = *T*<sub>rx</sub> + *T*<sub>cold</sub>.
+- *Manual*: a *T*<sub>sys</sub> known from elsewhere.
+
+Then *T*<sub>B</sub> = *T*<sub>A</sub>/η with the main-beam efficiency η = 0.7, an assumed value
+until it is measured.
+
+**What the results mean.** The Calibrated stage shows *T*<sub>B</sub> against v<sub>LSR</sub> with
+the pack's profile for the same directions and the residual. The rms of the residual inside the line
+window, next to the rms the radiometer equation predicts for the ON and reference times, says whether
+the profile agrees with the survey within the noise. A ratio slightly above 1 is expected, since the
+line's own power adds noise; in a drift scan it can be well below 1, because spectra with different
+LSR corrections are interpolated between channels, which averages part of the noise.
+v<sub>max</sub> is the largest velocity where the profile, smoothed over 2.5 km s⁻¹, exceeds
+max(3σ, 1 K); without the smoothing, noise on the shallow edge of the line pushes v<sub>max</sub>
+outward by several km s⁻¹. *R* and *V*(*R*) follow from the tangent-point
+formula in [Scientific background](#scientific-background) with the mean *l* of the ON spectra.
+Each run is kept in the observation's `processing.json`; the rotation curve plots every observation
+with a tangent result beside a flat curve at *V*<sub>0</sub>.
+
+**Constants.** The IAU values *R*<sub>0</sub> = 8.5 kpc and *V*<sub>0</sub> = 220 km s⁻¹ (Kerr and
+Lynden-Bell 1986) are the default; 8.15 kpc and 236 km s⁻¹ (Reid et al. 2019) can be chosen under
+Tangent point. The rotation curve recomputes every point with the chosen pair, and both CSV exports
+name the constants and their sources.
 
 ## Remote database (optional)
 
@@ -441,10 +497,13 @@ from whatever repository its `.env` names.
 
 | Command | Scope |
 |---|---|
-| `cargo test --workspace` | Physics, geometry, data packs and the HI4PI pack generator (`rt-core`), store and recording session (`rt-observe`), the command contract between interface and Rust (`src-tauri`) |
+| `cargo test --workspace` | Physics, geometry, data packs and the HI4PI pack generator (`rt-core`), store and recording session (`rt-observe`), the command contract between interface and Rust and the processing's acceptance cases on synthetic recordings with the test pack (`src-tauri`) |
 | `pnpm test` | Interface logic, merging of local and server observations, synchronisation, the upload flow against a fake server, the update check and release notes, the TypeScript side of the command contract, access-code derivation, team-list parsing, the build and release scripts |
 | `pnpm test:rls` | Row-level security with two ordinary accounts and, if its code is given, an admin: reading, writing, invalidation and restoration |
 | `pnpm test:integration` | End-to-end upload of an observation produced by the Rust code |
+
+The acceptance cases also run against the real sky pack, which is not in the repository:
+`RT_REAL_PACK=path/to/hi4pi-sky-v1.rtpack cargo test -p pau-radio-telescope --release -- --ignored real_pack --nocapture`.
 
 The astronomy tests compare against `crates/rt-core/tests/fixtures/astro.json`; regenerate it with `python3 scripts/astro-fixtures.py` in a virtualenv that has `astropy` (developer machines only, no network needed).
 
@@ -470,6 +529,7 @@ Each observation is a folder in the operating system's app data directory under 
 <uuid>/spectra.f32le    float32 little-endian, row-major [spectrum][channel], no header
 <uuid>/flags.u8         SK flag mask, ceil(channels/8) bytes per spectrum: channel k in byte k/8, bit k mod 8, LSB first; local only, never uploaded
 <uuid>/sync.json        server record after upload or download: server, uploader, invalidation
+<uuid>/processing.json  last processing run: parameters, every stage, results, data pack; local only, never uploaded
 <uuid>.partial/         recording in progress or interrupted (recovered at the next start)
 <uuid>.import/          download in progress (removed at the next start if interrupted)
 ```

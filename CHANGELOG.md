@@ -6,6 +6,72 @@ All notable changes to PAU Radio Telescope are recorded here, following
 the recording format, units, calibration or processing. The section of a release is published as
 its release notes and shown to users in the update dialog.
 
+## [0.4.0] - 2026-12-08
+
+### Added
+
+- Data processing page: open an observation on this computer (one only on the server is downloaded
+  first), mark its ON and reference ranges on the waterfall and set each step in the side panel. The
+  stages Raw and Flagged are drawn against frequency, Bandpass and Calibrated against v_LSR
+  increasing to the right; the calibrated profile can show the data pack's profile of the same
+  directions and the residual. Every change is processed again after 150 ms, and the run exports
+  as CSV with every parameter in its header.
+- Calibration by a manual system temperature; by the Y factor of a hot-load and a cold-sky
+  recording, T_rx = (T_hot − Y·T_cold)/(Y − 1) and T_sys = T_rx + T_cold, defaults 290 K and 10 K
+  (arXiv:0903.0562; Pozar, Microwave Engineering); or by a least-squares fit of the profile to the
+  HI4PI model of the same directions over the line window. T_B = T_A/η with η = 0.7, an assumed
+  team value.
+- References for the bandpass: a separate sky recording, whose own hydrogen from the data pack is
+  taken into account, T = (P_on/P_ref)·(T_sys + T_ref) − T_sys (position switching; NRAO GBT
+  calibration notes, Morgan 2019); a 50 Ω load at the receiver input, scaled by the system
+  temperature on the load; or other spectra of the same recording, for a drift scan by default the
+  10 minutes outside the ON range where the pack's hydrogen is weakest. A drift scan's ON spectra
+  can be chosen by a target (l, b): those within half the beam width of it.
+- Interference flagging after recording: samples more than k = 5 robust standard deviations
+  (1.4826 × MAD, Rousseeuw and Croux 1993) from each channel's running median over 61 spectra, and
+  whole spectra whose band power departs the same way, together with the recorded spectral-kurtosis
+  mask.
+- LSR regridding: each spectrum is divided by the reference on the frequency axis, where the
+  bandpass is fixed, and only then moved to the LSR velocity grid with its own correction and
+  averaged.
+- Baseline: a polynomial of degree 0 to 3 (default 1) fitted outside the line window, which by
+  default is where the pack's T_B exceeds 0.5 K, widened by 10 km/s on each side.
+- Tangent velocity: v_max is the largest velocity where T_B exceeds max(3σ, 1 K), and R = R0 sin l,
+  V = v_max + V0 sin l (Binney and Merrifield 1998) with the IAU constants 8.5 kpc and 220 km/s
+  (Kerr and Lynden-Bell 1986) or 8.15 kpc and 236 km/s (Reid et al. 2019). The search runs on T_B
+  smoothed over 2.5 km/s, about two HI4PI channels: on the raw 0.25 km/s channels the noise on the
+  shallow edge of the line moved the last crossing outward, by 2.9 to 12.3 km/s in all 12 synthetic
+  test runs; smoothed, it stays within 3 km/s of the noise-free value. Fitting an error function to
+  the line edge (McClure-Griffiths and Dickey 2007, ApJ 671, 427) is the alternative; it is not
+  implemented.
+- Results: v_max, R, V(R), the mean (l, b), the rms of the residual against the pack's profile next
+  to the rms the radiometer equation predicts for the ON and reference times, the flagged share,
+  T_sys and the data pack used.
+- Rotation curve: V against R for every observation on this computer whose processing found a
+  tangent velocity, all with the chosen constants, beside a flat curve at V0. A point opens its
+  observation, and the points export as CSV with the constants and their sources.
+- Synthetic recordings can take their HI line from the HI4PI data pack instead of the built-in
+  components: η·T_B of the profile smoothed to the beam, toward where the dish points at each
+  spectrum's time and shifted by that spectrum's LSR correction.
+- While tracking, the live panel suggests a reference direction: within 10° of the target's
+  elevation, at least 10° high 15 minutes later, where the pack's hydrogen is weakest
+  (W = ∫T_B dv; N_HI = 1.823 × 10¹⁸ W cm⁻², Dickey and Lockman 1990).
+- A recording can be marked as a reference recording; lists show it, and the processing page offers
+  the nearest compatible reference recordings first.
+
+### Recorded data
+
+- Synthetic recordings made with the pack sky store it in `meta.synthetic.sky` (pack name, version,
+  SHA-256 and η), which is uploaded with the other synthetic parameters.
+- `meta.reference` is now set: true for a recording marked as a reference. It stays on the
+  computer.
+- New file `processing.json` next to the spectra: the last processing run of the observation, its
+  request (ranges, reference, calibration, pack and parameters) and its result (the channel means,
+  every series on the velocity grid, the results, the pack's name, version, SHA-256 and attribution,
+  the warnings), with its own schema version 1, the app version and the time. Each run replaces it;
+  it stays on the computer and is never uploaded.
+- Spectrum values, units and the observation schema (version 2) are unchanged.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
