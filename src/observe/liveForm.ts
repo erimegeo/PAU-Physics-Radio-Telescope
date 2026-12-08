@@ -46,7 +46,8 @@ export type FormKey =
   | "burstWidth"
   | "burstK"
   | "sky"
-  | "eta";
+  | "eta"
+  | "reference";
 
 export type LiveForm = Record<FormKey, string>;
 export type FormErrors = Partial<Record<FormKey, string>>;
@@ -155,6 +156,7 @@ export function initialForm(settings: Settings, defaults: SyntheticParams): Live
     sky: "",
     // Assumed team value, not measured.
     eta: "0.7",
+    reference: "off",
   };
 }
 
@@ -171,6 +173,25 @@ export function chosenPack(form: LiveForm, packs: InstalledPack[]): InstalledPac
 /** The source note's description of the line, e.g. "HI from the hi4pi-sky v1 data pack (HI4PI Collaboration 2016), η = 0.7". */
 export function skyNote(pack: InstalledPack, eta: string): string {
   return `HI from the ${pack.name} v${pack.version} data pack (${pack.header.source.attribution.split(";")[0]}), η = ${eta.trim()}`;
+}
+
+/** The form set to track a suggested reference direction (galactic) and flagged as a reference recording. */
+export function withReference(form: LiveForm, direction: { lDeg: number; bDeg: number }): LiveForm {
+  return {
+    ...form,
+    mode: "tracking",
+    targetFrame: "galactic",
+    targetLon: formatInput(Math.round(direction.lDeg * 100) / 100),
+    targetLat: formatInput(Math.round(direction.bDeg * 100) / 100),
+    reference: "on",
+  };
+}
+
+/** Warning for a synthetic sky that has no line because the tracked target is below the horizon; `null` when there is none. */
+export function belowHorizonWarning(form: LiveForm, pack: InstalledPack | undefined, belowHorizon: boolean): string | null {
+  return form.source === "synthetic" && form.mode === "tracking" && pack && belowHorizon
+    ? "The target is below the horizon: the synthetic sky has no HI line now."
+    : null;
 }
 
 function randomSeed(): number {
@@ -261,6 +282,7 @@ export function buildRequest(
           gain: form.gain.trim(),
         },
         deviceName: form.deviceName.trim(),
+        reference: form.reference === "on",
       },
       source: sdr ? "sdr" : "synthetic",
       synthetic: {

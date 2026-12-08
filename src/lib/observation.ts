@@ -64,6 +64,8 @@ export type ObservationSetup = {
   pointing: Pointing;
   hardware: Hardware;
   deviceName: string;
+  /** Off-source reference recording (stored in `meta.reference`, local only). Absent means `false`. */
+  reference?: boolean;
 };
 
 export type ObservationMeta = {
@@ -162,6 +164,8 @@ export type ObservationSummary = {
   sha256: string;
   bytes: number;
   preview: number[];
+  /** HI sky of the data pack a synthetic recording was made from, from `source_params.sky`. */
+  sky?: PackSky | null;
 };
 
 /** `schemaVersion` of `meta.json` written by this build (`rt-core::observation::SCHEMA_VERSION`). */
@@ -238,7 +242,17 @@ export function summaryFromMeta(meta: ObservationMeta): ObservationSummary {
     sha256: meta.spectraSha256,
     bytes: spectraBytes(meta),
     preview: meta.preview,
+    sky: meta.synthetic?.sky ?? null,
   };
+}
+
+/**
+ * How the app names the source of a recording everywhere: "Synthetic · <pack name> sky" for a synthetic
+ * recording made from a data pack's sky, otherwise "Synthetic", "SDR" or "File".
+ */
+export function sourceLabel(source: SourceKind, sky?: { name: string } | null): string {
+  if (source === "synthetic") return sky ? `Synthetic · ${sky.name} sky` : "Synthetic";
+  return source === "sdr" ? "SDR" : "File";
 }
 
 /** NaN and ±Infinity arrive from `real[]` columns as strings; only finite values reach the plot. */
@@ -293,6 +307,7 @@ export function fromRow(row: ObservationRow): ObservationSummary {
     sha256: row.spectra_sha256,
     bytes: Number(row.spectra_bytes),
     preview: cleanPreview(row.preview),
+    sky: row.source_params?.sky ?? null,
   };
 }
 

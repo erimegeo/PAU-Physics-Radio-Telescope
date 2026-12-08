@@ -2,7 +2,8 @@
 
 import type { ReactNode } from "react";
 import { formatBytes, formatDateTime, formatDuration, formatNumber } from "../lib/format";
-import type { ObservationSummary } from "../lib/observation";
+import { sourceLabel, type ObservationSummary } from "../lib/observation";
+import type { InstalledPack } from "../packs/api";
 import { SpectrumPlot } from "./SpectrumPlot";
 
 /** Loading state of the full-resolution spectrum; the preview is drawn until it arrives. */
@@ -22,6 +23,8 @@ type Props = {
   /** Fetches the file in the `deferred` state. */
   onLoad?: () => void;
   badges?: ReactNode;
+  /** The installed record of the data pack the recording's sky came from, for its attribution. */
+  skyPack?: InstalledPack | null;
   /** Page-specific metadata rows (uploader, upload time). */
   facts?: Fact[];
   /** Shows a close button in the header. */
@@ -29,7 +32,6 @@ type Props = {
   children?: ReactNode;
 };
 
-const SOURCE_LABELS = { synthetic: "Synthetic (not a real measurement)", sdr: "SDR", file: "File" };
 const HARDWARE_LABELS = { dish: "dish", feed: "feed", lna: "LNA", sdr: "SDR", gain: "gain" } as const;
 
 export function displayName(summary: Pick<ObservationSummary, "targetName">): string {
@@ -40,7 +42,7 @@ function degrees(value: number, digits: number): string {
   return `${formatNumber(value, digits)}°`;
 }
 
-function buildFacts(summary: ObservationSummary): Fact[] {
+function buildFacts(summary: ObservationSummary, skyPack: InstalledPack | null): Fact[] {
   const { format, site, pointing } = summary;
   const total = summary.spectrumCount * format.integrationS;
   const widthKhz = format.sampleRateHz / format.channels / 1e3;
@@ -73,8 +75,24 @@ function buildFacts(summary: ObservationSummary): Fact[] {
       label: "Site",
       value: `${degrees(Math.abs(site.latitudeDeg), 2)} ${site.latitudeDeg >= 0 ? "N" : "S"}, ${degrees(Math.abs(site.longitudeDeg), 2)} ${site.longitudeDeg >= 0 ? "E" : "W"}, ${formatNumber(site.heightM, 0)} m`,
     },
-    { label: "Source", value: SOURCE_LABELS[summary.source] },
+    {
+      label: "Source",
+      value: `${sourceLabel(summary.source, summary.sky)}${summary.source === "synthetic" ? " (not a real measurement)" : ""}`,
+    },
   ];
+  if (summary.source === "synthetic" && summary.sky) {
+    const { name, version, sha256, eta } = summary.sky;
+    facts.push({
+      label: "Sky model",
+      value: (
+        <>
+          {name} v{version}, SHA-256 <code>{sha256.slice(0, 12)}</code>, η = {formatNumber(eta, 2)}
+        </>
+      ),
+    });
+    // The pack may be gone from this computer or not the same file.
+    if (skyPack && skyPack.sha256 === sha256) facts.push({ label: "Sky attribution", value: skyPack.header.source.attribution });
+  }
   if (summary.deviceName) facts.push({ label: "Device", value: summary.deviceName });
   if (hardware.length > 0) facts.push({ label: "Hardware", value: hardware.join(", ") });
   facts.push({
@@ -88,7 +106,7 @@ function buildFacts(summary: ObservationSummary): Fact[] {
   return facts;
 }
 
-export function ObservationDetail({ summary, spectra, onLoad, badges, facts = [], onClose, children }: Props) {
+export function ObservationDetail({ summary, spectra, onLoad, badges, skyPack = null, facts = [], onClose, children }: Props) {
   const full = spectra.status === "ready";
   const values = full ? spectra.mean : summary.preview;
   const axis = {
@@ -134,7 +152,7 @@ export function ObservationDetail({ summary, spectra, onLoad, badges, facts = []
       </p>
 
       <dl className="facts">
-        {[...facts, ...buildFacts(summary)].map((fact) => (
+        {[...facts, ...buildFacts(summary, skyPack)].map((fact) => (
           <div key={fact.label}>
             <dt>{fact.label}</dt>
             <dd>{fact.value}</dd>

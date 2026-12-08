@@ -20,10 +20,12 @@ import { packsList, type InstalledPack } from "../packs/api";
 import { observeSettingsGet, observeSyntheticDefaults, type Outcome } from "./api";
 import { LiveInspector, type Cursor } from "./LiveInspector";
 import { LiveToolbar } from "./LiveToolbar";
-import { buildRequest, chosenPack, initialForm, mapServerErrors, skyNote, TOOLBAR_FIELDS, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
+import { belowHorizonWarning, buildRequest, chosenPack, initialForm, mapServerErrors, skyNote, TOOLBAR_FIELDS, withReference, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
 import { dismissOutcome, initRecorder, startRecording, stopRecording, useRecorder } from "./recorder";
 import { binRange, burstStarts, rowTarget, useLiveRows, useRangePower } from "./useLiveRows";
 import { usePointing } from "./usePointing";
+import type { ReferenceSuggestion } from "../processing/api";
+import { useReferenceSuggestion } from "./useReferenceSuggestion";
 
 /** The form outlives the page, so returning to it during a recording shows the settings in use. */
 let remembered: { form: LiveForm; synthetic: SyntheticParams } | null = null;
@@ -150,6 +152,7 @@ export function LivePage() {
   const latest = shown?.latest ?? null;
   const locked = recording !== null || starting;
   const pointing = usePointing(form);
+  const reference = useReferenceSuggestion(form, packs, pointing);
   const live = useLiveRows(shown?.info.id ?? null, rowTarget(shown));
   const rows = live.rows;
 
@@ -174,6 +177,12 @@ export function LivePage() {
   const markers = useMemo(() => burstStarts(rows, integrationS), [rows, integrationS]);
 
   const skyPack = form ? chosenPack(form, packs) : undefined;
+
+  const trackReference = (suggestion: ReferenceSuggestion) => {
+    setForm((current) => (current ? withReference(current, { lDeg: suggestion.lDeg, bDeg: suggestion.bDeg }) : current));
+    setErrors((current) => ({ ...current, reference: undefined, targetLon: undefined, targetLat: undefined }));
+  };
+  const horizonWarning = form ? belowHorizonWarning(form, skyPack, pointing.target?.belowHorizon === true) : null;
 
   const set = (key: FormKey) => (value: string) => {
     setForm((current) => (current ? { ...current, [key]: value } : current));
@@ -280,6 +289,7 @@ export function LivePage() {
           stopping={stopping}
           components={synthetic.components.length}
           sky={skyPack ? skyNote(skyPack, form.eta) : null}
+          skyName={skyPack?.name ?? null}
           onStart={start}
           onStop={stop}
         />
@@ -295,6 +305,8 @@ export function LivePage() {
           pointing={pointing}
           cursor={cursor}
           packs={packs}
+          reference={reference}
+          onTrackReference={trackReference}
         />
       }
     >
@@ -303,6 +315,11 @@ export function LivePage() {
           {failure && (
             <p className="banner error live-banner" role="alert">
               {failure}
+            </p>
+          )}
+          {horizonWarning && (
+            <p className="banner warn live-banner" role="status">
+              {horizonWarning}
             </p>
           )}
           {fieldMessages.length > 0 && (

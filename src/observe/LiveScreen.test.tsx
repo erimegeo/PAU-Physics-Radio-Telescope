@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { SyntheticParams } from "../lib/observation";
 import type { InstalledPack } from "../packs/api";
 import type { Settings, StartInfo, Update } from "./api";
-import { LiveInspector } from "./LiveInspector";
+import { formatColumn, LiveInspector } from "./LiveInspector";
 import { LiveToolbar } from "./LiveToolbar";
 import { initialForm, skyChoice, skyNote } from "./liveForm";
 import type { LiveRecording } from "./recorder";
@@ -80,6 +80,8 @@ function inspector(overrides: Partial<Parameters<typeof LiveInspector>[0]> = {})
       pointing={{ dish: null, target: null, error: null }}
       cursor={null}
       packs={[]}
+      reference={{ kind: "off" }}
+      onTrackReference={() => undefined}
       {...overrides}
     />,
   );
@@ -142,11 +144,10 @@ describe("LiveToolbar", () => {
 });
 
 describe("LiveInspector", () => {
-  it("keeps More settings closed and has no reference flag yet", () => {
+  it("keeps More settings closed", () => {
     const html = inspector();
     expect(html).toMatch(/aria-expanded="false"><span>More settings/);
     expect(html).not.toContain("live-dish-diameter");
-    expect(html).not.toMatch(/reference/i);
   });
 
   it("opens More settings when one of its fields has an error", () => {
@@ -160,5 +161,48 @@ describe("LiveInspector", () => {
     expect(html).toContain("0.40 %");
     expect(html).toContain("at 0:30");
     expect(html).toContain("1420.7050 MHz");
+  });
+});
+
+describe("reference recording and the suggested reference", () => {
+  const TRACKING = { ...FORM, mode: "tracking", targetLon: "30", targetLat: "0" };
+  const SUGGESTION = { azDeg: 40, elDeg: 47, lDeg: 145.74, bDeg: 52.33, wKKms: 39.5, nHiCm2: 7.2e19 };
+
+  it("offers the reference checkbox in the target section, ticked from the form", () => {
+    expect(inspector()).toContain("Reference recording (off-source, for bandpass)");
+    expect(inspector()).not.toMatch(/id="live-reference"[^>]*checked/);
+    expect(inspector({ form: { ...FORM, reference: "on" } })).toMatch(/id="live-reference"[^>]*checked/);
+  });
+
+  it("shows az/el, l/b, W and N_HI of the suggestion with a button to track it", () => {
+    const html = inspector({ form: TRACKING, reference: { kind: "ready", suggestion: SUGGESTION, pack: "hi4pi-sky" } });
+    expect(html).toContain("Suggested reference");
+    expect(html).toContain("az 40°, el 47°");
+    expect(html).toContain("l 145.7°, b 52.3°");
+    expect(html).toContain("39.5 K km/s");
+    expect(html).toContain("7.20 × 10¹⁹ cm⁻²");
+    expect(html).toContain(">Track this reference<");
+    expect(inspector({ form: TRACKING, locked: true, reference: { kind: "ready", suggestion: SUGGESTION, pack: "hi4pi-sky" } })).toMatch(
+      /<button[^>]*disabled=""[^>]*>Track this reference/,
+    );
+  });
+
+  it("points to the Data packs page without a pack, and shows nothing when off", () => {
+    expect(inspector({ form: TRACKING, reference: { kind: "noPack" } })).toContain("Data packs page");
+    expect(inspector({ form: TRACKING, reference: { kind: "off" } })).not.toContain("Suggested reference");
+  });
+
+  it("formats column densities with a power of ten", () => {
+    expect(formatColumn(1.823e20)).toBe("1.82 × 10²⁰ cm⁻²");
+    expect(formatColumn(5e18)).toBe("5.00 × 10¹⁸ cm⁻²");
+  });
+});
+
+describe("source label in the toolbar", () => {
+  it("names the pack in the source choice and in the note", () => {
+    const html = toolbar({ skyName: "hi4pi-sky" });
+    expect(html).toContain(">Synthetic · hi4pi-sky sky</option>");
+    expect(html).toContain("Source: Synthetic · hi4pi-sky sky.");
+    expect(toolbar()).toContain(">Synthetic</option>");
   });
 });

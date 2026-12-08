@@ -37,7 +37,7 @@ function info(overrides: Partial<PointingInfo> = {}): PointingInfo {
 
 function render(form: LiveForm, pointing: PointingState, cursor: Cursor | null = null): string {
   return renderToStaticMarkup(
-    <LiveInspector form={form} set={() => () => {}} errors={{}} locked={false} reveal={0} shown={null} pointing={pointing} cursor={cursor} packs={[]} />,
+    <LiveInspector form={form} set={() => () => {}} errors={{}} locked={false} reveal={0} shown={null} pointing={pointing} cursor={cursor} packs={[]} reference={{ kind: "off" }} onTrackReference={() => {}} />,
   );
 }
 

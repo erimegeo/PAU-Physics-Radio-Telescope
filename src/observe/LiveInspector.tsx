@@ -1,16 +1,18 @@
 /** Right panel of the live screen: interference summary, visible range, target and pointing helper, receiver, rarer settings. */
 
 import type { ReactNode } from "react";
-import { SelectField, TextAreaField, TextField } from "../components/Field";
+import { CheckboxField, SelectField, TextAreaField, TextField } from "../components/Field";
 import { HelpTip } from "../components/HelpTip";
 import { InspectorSection } from "../components/InspectorSection";
 import { formatClock, formatDateTime, formatNumber, parseNumber } from "../lib/format";
 import type { Unit } from "../lib/observation";
 import type { InstalledPack } from "../packs/api";
+import type { ReferenceSuggestion } from "../processing/api";
 import { lsrVelocityKms, velocityKms } from "../lib/velocity";
 import { chosenPack, HI_REST_MHZ, skyChoice, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
 import type { LiveRecording } from "./recorder";
 import { meridianAzimuthDeg, pointingNotes, type PointingState } from "./usePointing";
+import type { ReferenceState } from "./useReferenceSuggestion";
 
 /** The frequency range shown in the spectrum plot and the mean of the Mean spectrum over it. */
 export type Cursor = { lowHz: number; highHz: number; full: boolean; restFrequencyHz: number; meanPower: number | null; unit: Unit };
@@ -29,7 +31,7 @@ const RFI_OPTIONS = [
   { value: "on", label: "Carrier and bursts" },
 ];
 
-const TARGET_KEYS: FormKey[] = ["targetName", "mode", "azimuth", "elevation", "targetFrame", "targetLon", "targetLat"];
+const TARGET_KEYS: FormKey[] = ["targetName", "reference", "mode", "azimuth", "elevation", "targetFrame", "targetLon", "targetLat"];
 const RECEIVER_KEYS: FormKey[] = ["sampleRate", "channels", "restFrequency"];
 const MORE_KEYS: FormKey[] = [
   "notes",
@@ -94,9 +96,13 @@ type Props = {
   cursor: Cursor | null;
   /** Installed data packs; the HI cubes among them are offered as the sky of a synthetic recording. */
   packs: InstalledPack[];
+  /** The suggested reference direction (tracking mode). */
+  reference: ReferenceState;
+  /** Sets the target to a suggested direction and flags the recording as a reference. */
+  onTrackReference: (suggestion: ReferenceSuggestion) => void;
 };
 
-export function LiveInspector({ form, set, errors, locked, reveal, shown, pointing, cursor, packs }: Props) {
+export function LiveInspector({ form, set, errors, locked, reveal, shown, pointing, cursor, packs, reference, onTrackReference }: Props) {
   const sdr = form.source === "sdr";
   const rfi = shown?.latest?.rfi ?? null;
   const field = (key: FormKey) => ({ value: form[key], onChange: set(key), error: errors[key], disabled: locked });
@@ -199,6 +205,13 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
           </HelpTip>
         </div>
         <TextField id="live-target" label="Name" placeholder="Cygnus, l = 80°" {...field("targetName")} />
+        <CheckboxField
+          id="live-reference"
+          label="Reference recording (off-source, for bandpass)"
+          checked={form.reference === "on"}
+          onChange={(checked) => set("reference")(checked ? "on" : "off")}
+          disabled={locked}
+        />
         <SelectField id="live-mode" label="Mount" options={MODE_OPTIONS} {...field("mode")} />
         {form.mode === "fixed" && (
           <div className="inspector-pair">
@@ -212,6 +225,7 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
           <TextField id="live-target-lat" label={form.targetFrame === "galactic" ? "b" : "Dec"} kind="decimal" unit="°" {...field("targetLat")} />
         </div>
         <PointingHelper form={form} pointing={pointing} />
+        <SuggestedReference state={reference} locked={locked} onTrack={onTrackReference} />
       </InspectorSection>
 
       <InspectorSection key={`receiver-${reveal}`} title="Receiver" defaultOpen={opens(RECEIVER_KEYS)}>
@@ -303,6 +317,55 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
         )}
       </InspectorSection>
     </>
+  );
+}
+
+const SUPERSCRIPT = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+
+/** Column density as "7.21 × 10¹⁹ cm⁻²". */
+export function formatColumn(nHiCm2: number): string {
+  const [mantissa, exponent] = nHiCm2.toExponential(2).split("e");
+  const power = [...String(Math.abs(Number(exponent)))].map((digit) => SUPERSCRIPT[Number(digit)]).join("");
+  return `${mantissa} × 10${Number(exponent) < 0 ? "⁻" : ""}${power} cm⁻²`;
+}
+
+/** The sky direction at a similar elevation where the data pack's hydrogen is weakest, to point at for a reference recording. */
+function SuggestedReference({ state, locked, onTrack }: { state: ReferenceState; locked: boolean; onTrack: (s: ReferenceSuggestion) => void }) {
+  if (state.kind === "off") return null;
+  return (
+    <div className="helper">
+      <p className="field-hint">Suggested reference</p>
+      {state.kind === "noPack" && (
+        <p className="field-hint">Install an HI data pack on the Data packs page to get a suggested reference direction.</p>
+      )}
+      {state.kind === "loading" && <p className="field-hint">Looking for the direction…</p>}
+      {state.kind === "none" && (
+        <p className="field-hint">No direction at a similar elevation stays above 10° for the next 15 minutes.</p>
+      )}
+      {state.kind === "error" && <p className="field-error">{state.message}</p>}
+      {state.kind === "ready" && (
+        <>
+          <p className="helper-value">
+            az {degrees(state.suggestion.azDeg, 0)}, el {degrees(state.suggestion.elDeg, 0)}
+          </p>
+          <Readout
+            rows={[
+              ["Galactic", `l ${degrees(state.suggestion.lDeg, 1)}, b ${degrees(state.suggestion.bDeg, 1)}`],
+              ["W = ∫T_B dv", `${formatNumber(state.suggestion.wKKms, 1)} K km/s`],
+              ["N_HI (optically thin)", formatColumn(state.suggestion.nHiCm2)],
+            ]}
+          />
+          <p className="field-hint">
+            The weakest hydrogen in {state.pack} among the directions visible now within 10° of the target's elevation, at least
+            10° above the horizon for 15 minutes. Point there before or after the target and take a short reference recording.
+            N_HI = 1.823 × 10¹⁸ · W (Dickey and Lockman 1990). Refreshed once a minute.
+          </p>
+          <button type="button" className="btn compact" onClick={() => onTrack(state.suggestion)} disabled={locked}>
+            Track this reference
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 

@@ -9,11 +9,13 @@ import { describeError } from "../auth/messages";
 import { TextAreaField, TextField } from "../components/Field";
 import { ObservationDetail, type SpectraState } from "../components/ObservationDetail";
 import { formatDateTime } from "../lib/format";
+import { insideTauri } from "../lib/api";
 import { markForServer } from "../lib/observation";
 import { decodeSpectra, meanSpectrum } from "../lib/spectra";
 import { serverOrigin, supabase } from "../lib/supabase";
 import type { LibraryEntry } from "../library/merge";
 import { observeDeleteLocal, observeReadSpectra, observeUpdateText } from "../observe/api";
+import { packsList, type InstalledPack } from "../packs/api";
 import { downloadSpectra, invalidateObservation, restoreObservation, updateText } from "../records/api";
 import { EntryChips } from "./ObservationList";
 import { allowedActions, deleteConfirmText, invalidatedText, locationText, type Viewer } from "./view";
@@ -71,6 +73,24 @@ function useSpectra(entry: LibraryEntry): [SpectraState, () => void] {
   return [spectra, load];
 }
 
+/** The installed pack record of the entry's sky model, for its attribution; `null` while unknown or not installed. */
+function useSkyPack(entry: LibraryEntry): InstalledPack | null {
+  const [pack, setPack] = useState<InstalledPack | null>(null);
+  const sky = entry.summary.sky ?? null;
+  const name = sky?.name;
+  useEffect(() => {
+    if (!name || !insideTauri()) return;
+    let cancelled = false;
+    packsList()
+      .then((packs) => !cancelled && setPack(packs.find((p) => p.name === name) ?? null))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [name]);
+  return pack;
+}
+
 type Props = {
   entry: LibraryEntry;
   viewer: Viewer;
@@ -85,6 +105,7 @@ type Props = {
 
 export function DetailPanel({ entry, viewer, busy, onClose, refresh, queue }: Props) {
   const [spectra, loadSpectra] = useSpectra(entry);
+  const skyPack = useSkyPack(entry);
   const [mode, setMode] = useState<Mode>("view");
   const [draft, setDraft] = useState({ targetName: "", notes: "" });
   const [reason, setReason] = useState("");
@@ -177,6 +198,7 @@ export function DetailPanel({ entry, viewer, busy, onClose, refresh, queue }: Pr
       spectra={spectra}
       onLoad={() => void loadSpectra()}
       badges={<EntryChips entry={entry} />}
+      skyPack={skyPack}
       facts={facts}
       onClose={onClose}
     >

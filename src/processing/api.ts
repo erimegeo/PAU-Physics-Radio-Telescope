@@ -5,6 +5,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import type { Site } from "../lib/observation";
 
 /** Spectrum indices [start, end). */
 export type SpectrumRange = [number, number];
@@ -147,4 +148,50 @@ export function processObservation(request: ProcessRequest): Promise<ProcessResp
 /** The last run of a local observation; `null` if it has none or the file is damaged. */
 export function processingGet(id: string): Promise<ProcessingFile | null> {
   return invoke<ProcessingFile | null>("processing_get", { id });
+}
+
+/** `reference_suggest`: where the sky is weakest in HI near the target's elevation. */
+export type ReferenceSuggestRequest = {
+  /** Installed `hi-cube` data pack. */
+  pack: string;
+  site: Site;
+  /** Time the direction must be visible at (Unix s, UTC). */
+  unixS: number;
+  targetElevationDeg: number;
+  dishDiameterM: number;
+  /** Rest frequency [Hz]; the HI line when absent. */
+  restHz?: number;
+};
+
+export type ReferenceSuggestion = {
+  azDeg: number;
+  elDeg: number;
+  lDeg: number;
+  bDeg: number;
+  /** ∫T_B dv of the beam-convolved profile [K km/s]. */
+  wKKms: number;
+  /** Optically thin column density, 1.823 × 10¹⁸ · W [cm⁻²] (Dickey and Lockman 1990). */
+  nHiCm2: number;
+};
+
+/** The suggested sky reference direction; `null` when no direction qualifies. */
+export function referenceSuggest(request: ReferenceSuggestRequest): Promise<ReferenceSuggestion | null> {
+  return invoke<ReferenceSuggestion | null>("reference_suggest", { request });
+}
+
+export type SameReferenceRequest = {
+  id: string;
+  onRanges: SpectrumRange[];
+  /** Installed `hi-cube` data pack; required. */
+  pack: string | null;
+  /** Length of the reference window [s]; 600 when absent. */
+  durationS?: number;
+};
+
+/**
+ * The default reference of a fixed (drift) recording: one window outside the ON ranges, where the pack's
+ * hydrogen is weakest (the largest outside block if no block holds the whole window).
+ */
+export function processingSuggestSameReference(request: SameReferenceRequest): Promise<SpectrumRange[]> {
+  return invoke<SpectrumRange[]>("processing_suggest_same_reference", { request });
 }

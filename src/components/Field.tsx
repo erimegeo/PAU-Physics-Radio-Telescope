@@ -92,6 +92,20 @@ export function SelectField({ id, label, value, onChange, hint, error, disabled,
   );
 }
 
+type CheckboxFieldProps = { id: string; label: string; checked: boolean; onChange: (checked: boolean) => void; hint?: ReactNode; disabled?: boolean };
+
+export function CheckboxField({ id, label, checked, onChange, hint, disabled }: CheckboxFieldProps) {
+  return (
+    <div className="field check-field">
+      <label htmlFor={id}>
+        <input id={id} type="checkbox" checked={checked} disabled={disabled} aria-describedby={hint ? `${id}-hint` : undefined} onChange={(event) => onChange(event.target.checked)} />
+        <span>{label}</span>
+      </label>
+      <Below id={id} hint={hint} />
+    </div>
+  );
+}
+
 type TextAreaFieldProps = Common & { rows?: number; maxLength?: number };
 
 export function TextAreaField({ id, label, value, onChange, hint, error, disabled, rows = 3, maxLength }: TextAreaFieldProps) {

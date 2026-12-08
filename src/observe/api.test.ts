@@ -37,6 +37,9 @@ const calls: { [Command in keyof Fixtures]: (body: Fixtures[Command]) => Promise
   packs_remove: (body) => packsApi.packsRemove(body.name),
   process_observation: (body) => processingApi.processObservation(body.request as processingApi.ProcessRequest),
   processing_get: (body) => processingApi.processingGet(body.id),
+  reference_suggest: (body) => processingApi.referenceSuggest(body.request),
+  processing_suggest_same_reference: (body) =>
+    processingApi.processingSuggestSameReference(body.request as processingApi.SameReferenceRequest),
 };
 
 beforeEach(() => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fromRow, MAX_UPLOAD_BYTES, metaFromRow, spectraBytes, spectraPath, summaryFromMeta, toRow } from "./observation";
+import { fromRow, MAX_UPLOAD_BYTES, metaFromRow, sourceLabel, spectraBytes, spectraPath, summaryFromMeta, toRow } from "./observation";
 import { sampleMeta } from "./observation.fixture";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -107,5 +107,31 @@ describe("helpers", () => {
     expect(spectraPath("u", "o")).toBe("u/o/spectra.f32le");
     expect(spectraBytes(sampleMeta())).toBe(3 * 4 * 4);
     expect(MAX_UPLOAD_BYTES).toBe(52_428_800);
+  });
+});
+
+describe("pack sky", () => {
+  const sky = { name: "hi4pi-sky", version: 1, sha256: "ab".repeat(32), eta: 0.7 };
+  const meta = sampleMeta({ synthetic: { ...sampleMeta().synthetic!, sky } });
+
+  it("is labelled with the pack name wherever the source is shown", () => {
+    expect(sourceLabel("synthetic", sky)).toBe("Synthetic · hi4pi-sky sky");
+    expect(sourceLabel("synthetic", null)).toBe("Synthetic");
+    expect(sourceLabel("synthetic")).toBe("Synthetic");
+    expect(sourceLabel("sdr", sky)).toBe("SDR");
+    expect(sourceLabel("file")).toBe("File");
+  });
+
+  it("travels in source_params, so the cloud summary has it too", () => {
+    expect(summaryFromMeta(meta).sky).toEqual(sky);
+    expect(summaryFromMeta(sampleMeta()).sky).toBeNull();
+    const row = toRow(meta, USER);
+    expect(row.source_params?.sky).toEqual(sky);
+    expect(fromRow(row).sky).toEqual(sky);
+    expect(metaFromRow(row).synthetic?.sky).toEqual(sky);
+  });
+
+  it("keeps the local-only reference flag out of the row", () => {
+    expect(Object.keys(toRow({ ...meta, reference: true }, USER))).not.toContain("reference");
   });
 });

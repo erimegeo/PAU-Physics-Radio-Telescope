@@ -2,7 +2,18 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_DISH_DIAMETER_M, HI_REST_HZ, type SyntheticParams } from "../lib/observation";
 import type { InstalledPack } from "../packs/api";
 import type { Settings } from "./api";
-import { buildRequest, chosenPack, HI_REST_MHZ, initialForm, mapServerErrors, megahertzText, NUMBER_MESSAGE, skyChoice } from "./liveForm";
+import {
+  belowHorizonWarning,
+  buildRequest,
+  chosenPack,
+  HI_REST_MHZ,
+  initialForm,
+  mapServerErrors,
+  megahertzText,
+  NUMBER_MESSAGE,
+  skyChoice,
+  withReference,
+} from "./liveForm";
 
 const SETTINGS: Settings = {
   site: { latitudeDeg: 37.78, longitudeDeg: 29.09, heightM: 350 },
@@ -129,5 +140,35 @@ describe("mapServerErrors", () => {
       frequency: "With the RTL-SDR, center frequency must be 24 MHz to 2.2 GHz.",
     });
     expect(other).toEqual(["At most 8 components can be defined."]);
+  });
+});
+
+describe("reference recording", () => {
+  it("is off by default and travels in the setup", () => {
+    const form = initialForm(SETTINGS, DEFAULTS);
+    expect(form.reference).toBe("off");
+    expect(buildRequest(form, DEFAULTS, null).request?.setup.reference).toBe(false);
+    expect(buildRequest({ ...form, reference: "on" }, DEFAULTS, null).request?.setup.reference).toBe(true);
+  });
+
+  it("withReference tracks the direction in galactic coordinates and flags the recording", () => {
+    const form = { ...initialForm(SETTINGS, DEFAULTS), targetFrame: "equatorial", targetLon: "280", targetLat: "5" };
+    const next = withReference(form, { lDeg: 145.7429, bDeg: -52.3331 });
+    expect(next).toMatchObject({ mode: "tracking", targetFrame: "galactic", targetLon: "145.74", targetLat: "-52.33", reference: "on" });
+    expect(form.reference).toBe("off");
+  });
+});
+
+describe("belowHorizonWarning", () => {
+  const pack = { name: "hi4pi-sky" } as InstalledPack;
+  const tracking = { ...initialForm(SETTINGS, DEFAULTS), mode: "tracking" };
+  const WARNING = "The target is below the horizon: the synthetic sky has no HI line now.";
+
+  it("warns only for a tracked target below the horizon over a pack's sky", () => {
+    expect(belowHorizonWarning(tracking, pack, true)).toBe(WARNING);
+    expect(belowHorizonWarning(tracking, pack, false)).toBeNull();
+    expect(belowHorizonWarning(tracking, undefined, true)).toBeNull();
+    expect(belowHorizonWarning({ ...tracking, mode: "fixed" }, pack, true)).toBeNull();
+    expect(belowHorizonWarning({ ...tracking, source: "sdr" }, pack, true)).toBeNull();
   });
 });

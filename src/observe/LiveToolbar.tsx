@@ -2,14 +2,17 @@
 
 import { HelpTip } from "../components/HelpTip";
 import { formatBytes, formatClock, formatDuration, formatNumber } from "../lib/format";
-import { MAX_UPLOAD_BYTES } from "../lib/observation";
+import { MAX_UPLOAD_BYTES, sourceLabel } from "../lib/observation";
 import type { FormErrors, FormKey, LiveForm } from "./liveForm";
 import type { LiveRecording } from "./recorder";
 
-const SOURCE_OPTIONS = [
-  { value: "synthetic", label: "Synthetic" },
-  { value: "sdr", label: "RTL-SDR" },
-];
+/** The source choices; a synthetic recording from a data pack's sky is named after the pack. */
+function sourceOptions(skyName: string | null) {
+  return [
+    { value: "synthetic", label: sourceLabel("synthetic", skyName ? { name: skyName } : null) },
+    { value: "sdr", label: "RTL-SDR" },
+  ];
+}
 const SPEED_OPTIONS = ["1", "10", "60", "100"].map((value) => ({ value, label: `${value}×` }));
 
 type FieldProps = {
@@ -127,11 +130,13 @@ type Props = {
   components: number;
   /** Description of the data pack the synthetic line comes from (`skyNote`); `null` for the built-in components. */
   sky: string | null;
+  /** Name of the data pack the synthetic sky comes from, for the source's label. */
+  skyName?: string | null;
   onStart: () => void;
   onStop: () => void;
 };
 
-export function LiveToolbar({ form, set, errors, locked, shown, running, starting, stopping, components, sky, onStart, onStop }: Props) {
+export function LiveToolbar({ form, set, errors, locked, shown, running, starting, stopping, components, sky, skyName = null, onStart, onStop }: Props) {
   const sdr = form.source === "sdr";
   // A running recording decides the source note, not the form.
   const noteSdr = ((running ? shown?.info.source : undefined) ?? form.source) === "sdr";
@@ -139,7 +144,7 @@ export function LiveToolbar({ form, set, errors, locked, shown, running, startin
 
   return (
     <div className="live-toolbar">
-      <ToolSelect id="live-source" label="Source" value={form.source} onChange={set("source")} error={errors.source} disabled={locked} options={SOURCE_OPTIONS} />
+      <ToolSelect id="live-source" label="Source" value={form.source} onChange={set("source")} error={errors.source} disabled={locked} options={sourceOptions(skyName)} />
       <ToolInput
         id="live-frequency"
         label="Center frequency"
@@ -194,7 +199,7 @@ export function LiveToolbar({ form, set, errors, locked, shown, running, startin
           </p>
         ) : (
           <p>
-            <strong>Source: synthetic.</strong> This data is generated on the computer, not received from the sky; it exercises
+            <strong>Source: {sourceLabel("synthetic", skyName ? { name: skyName } : null)}.</strong> This data is generated on the computer, not received from the sky; it exercises
             the pipeline until an SDR is connected. Model: system temperature {form.systemTemperature} K,{" "}
             {sky ?? `${components} Gaussian HI components`}, an uncorrected bandpass and noise that follows the radiometer equation. <span className="tag">T</span>
           </p>

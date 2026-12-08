@@ -682,7 +682,8 @@ textarea::placeholder {
   font-weight: 650;
 }
 
-.banner.error {
+.banner.error,
+.banner.warn {
   background: var(--warn-soft);
   color: var(--warn);
 }
@@ -2360,6 +2361,13 @@ tbody tr:hover td {
   padding: 8px 10px;
   border-radius: var(--radius-control);
   background: var(--raised);
+}
+
+.check-field label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
 }
 
 .helper-value {

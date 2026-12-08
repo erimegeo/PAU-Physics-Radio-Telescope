@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import type { InstalledPack } from "../packs/api";
+import { initialForm } from "./liveForm";
+import { suggestionPack, suggestRequest, wantsSuggestion } from "./useReferenceSuggestion";
+
+const FORM = initialForm(
+  {
+    site: { latitudeDeg: 37.78, longitudeDeg: 29.09, heightM: 350 },
+    hardware: { dish: "", dishDiameterM: 4, feed: "", lna: "", sdr: "", gain: "" },
+    deviceName: "",
+  },
+  { centerFrequencyHz: 1_420_405_000, sampleRateHz: 2_400_000, channels: 2048, integrationS: 1, systemTemperatureK: 150, components: [], seed: 1 },
+);
+const PACK = { name: "hi4pi-sky", version: 1, kind: "hi-cube", sha256: "ab".repeat(32) } as InstalledPack;
+const OTHER = { ...PACK, name: "other", kind: "something-else" } as InstalledPack;
+
+describe("suggestions of a reference direction", () => {
+  it("are wanted in tracking mode, until the recording is flagged as a reference", () => {
+    expect(wantsSuggestion(FORM)).toBe(false);
+    expect(wantsSuggestion({ ...FORM, mode: "tracking" })).toBe(true);
+    expect(wantsSuggestion({ ...FORM, mode: "tracking", reference: "on" })).toBe(false);
+  });
+
+  it("use the chosen sky pack, else the first HI cube", () => {
+    expect(suggestionPack(FORM, [OTHER, PACK])).toBe(PACK);
+    expect(suggestionPack(FORM, [OTHER])).toBeUndefined();
+  });
+
+  it("build the request from the form, with the rest frequency in Hz", () => {
+    const { restHz, ...rest } = suggestRequest(FORM, PACK, 45, 1_796_688_000)!;
+    expect(restHz).toBeCloseTo(1_420_405_751.768, 3);
+    expect(rest).toEqual({
+      pack: "hi4pi-sky",
+      site: { latitudeDeg: 37.78, longitudeDeg: 29.09, heightM: 350 },
+      unixS: 1_796_688_000,
+      targetElevationDeg: 45,
+      dishDiameterM: 4,
+    });
+    expect(suggestRequest({ ...FORM, latitude: "x" }, PACK, 45, 0)).toBeNull();
+  });
+});

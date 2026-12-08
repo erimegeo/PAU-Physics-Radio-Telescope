@@ -6,10 +6,11 @@ import type { LibraryEntry } from "../library/merge";
 import { ComputerIcon, ServerIcon, Spinner } from "./icons";
 import { firstLine, iconState, sizeOf, type Viewer } from "./view";
 
-/** Interrupted, invalid and digest-mismatch marks, shared by the row and the detail panel. */
+/** Interrupted, invalid, digest-mismatch and reference marks, shared by the row and the detail panel. */
 export function EntryChips({ entry }: { entry: LibraryEntry }) {
   const { summary, invalidation, differs } = entry;
-  if (!summary.interrupted && !invalidation && !differs) return null;
+  const reference = entry.local?.meta.reference === true;
+  if (!summary.interrupted && !invalidation && !differs && !reference) return null;
   return (
     <span className="chips">
       {invalidation && <span className="chip warn">Invalid</span>}
@@ -19,6 +20,11 @@ export function EntryChips({ entry }: { entry: LibraryEntry }) {
         </span>
       )}
       {summary.interrupted && <span className="chip">Interrupted</span>}
+      {reference && (
+        <span className="chip" title="Recorded off the target, as a reference for the bandpass">
+          Reference
+        </span>
+      )}
     </span>
   );
 }
