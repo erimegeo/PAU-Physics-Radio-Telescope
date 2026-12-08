@@ -7,6 +7,7 @@ const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args), isTauri: () => true }));
 
 import * as api from "./api";
+import * as packsApi from "../packs/api";
 
 type Fixtures = typeof fixtures;
 
@@ -31,6 +32,8 @@ const calls: { [Command in keyof Fixtures]: (body: Fixtures[Command]) => Promise
   observe_mark_uploaded: (body) => api.observeMarkUploaded(body.id, body.sync),
   observe_clear_uploaded: (body) => api.observeClearUploaded(body.id),
   observe_update_text: (body) => api.observeUpdateText(body.id, body.targetName, body.notes),
+  packs_list: () => packsApi.packsList(),
+  packs_remove: (body) => packsApi.packsRemove(body.name),
 };
 
 beforeEach(() => {

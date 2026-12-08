@@ -151,6 +151,13 @@ impl ObserveState {
         }
     }
 
+    /// Whether a recording is running; data packs must not change meanwhile.
+    pub fn is_recording(&self) -> bool {
+        let mut active = lock(&self.active);
+        self.reap_finished(&mut active);
+        active.is_some()
+    }
+
     /// Stops a running recording and saves the collected data. Called on window close.
     pub fn shutdown(&self) {
         if let Some(active) = lock(&self.active).take() {
@@ -285,8 +292,13 @@ pub fn observe_synthetic_defaults() -> SyntheticParams {
 pub fn observe_start<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, ObserveState>,
+    packs: State<'_, crate::packs::PacksState>,
     request: StartRequest,
 ) -> Result<StartInfo, CommandError> {
+    // Held until the recording has started: a pack must not change under it.
+    let Some(_packs_idle) = packs.try_write() else {
+        return Err(CommandError::Message("A data pack is being installed; try again when it finishes.".into()));
+    };
     let mut active = lock(&state.active);
     state.reap_finished(&mut active);
     if active.is_some() {

@@ -50,6 +50,18 @@ function packRow(version, overrides = {}) {
   };
 }
 
+const BIN = { contentType: "application/octet-stream" };
+const blob = (text) => new Blob([text], { type: "application/octet-stream" });
+
+// Puts a row and its file in place as the service role.
+async function seed(version, text = "RTPACK1\n") {
+  const row = packRow(version);
+  const inserted = await service.from("data_packs").insert(row).select("id").single();
+  assert.equal(inserted.error, null);
+  assert.equal((await service.storage.from(BUCKET).upload(row.storage_path, blob(text), BIN)).error, null);
+  return { row, id: inserted.data.id };
+}
+
 before(async () => {
   A = await signIn("A");
 });
@@ -59,48 +71,64 @@ after(async () => {
   if (paths.length) await service.storage.from(BUCKET).remove(paths);
 });
 
-test("1. a signed-out request reads no rows", async () => {
-  const { data, error } = await newClient().from("data_packs").select("id");
+test("1. a signed-out request reads no rows and downloads no file", async () => {
+  const { row } = await seed(1);
+  const anon = newClient();
+  const { data, error } = await anon.from("data_packs").select("id").eq("name", NAME);
   assert.ok(error || data.length === 0);
+  const download = await anon.storage.from(BUCKET).download(row.storage_path);
+  assert.equal(download.error?.statusCode, "404");
 });
 
-test("2. a member reads packs and files but cannot insert, update, delete, activate or upload", async () => {
-  const row = packRow(1);
-  const inserted = await service.from("data_packs").insert(row).select("id").single();
-  assert.equal(inserted.error, null);
-  const file = await service.storage.from(BUCKET).upload(row.storage_path, new Blob(["RTPACK1\n"]), { contentType: "application/octet-stream" });
-  assert.equal(file.error, null);
-
-  const seen = await A.client.from("data_packs").select("id").eq("name", NAME);
+test("2. a member reads packs and files", async () => {
+  const { row } = await seed(2, "member reads");
+  const seen = await A.client.from("data_packs").select("id").eq("storage_path", row.storage_path);
   assert.equal(seen.data.length, 1);
   const download = await A.client.storage.from(BUCKET).download(row.storage_path);
   assert.equal(download.error, null);
-
-  assert.notEqual((await A.client.from("data_packs").insert(packRow(2))).error, null);
-  const upd = await A.client.from("data_packs").update({ active: true }).eq("id", inserted.data.id).select("id");
-  assert.equal(upd.data.length, 0);
-  const del = await A.client.from("data_packs").delete().eq("id", inserted.data.id).select("id");
-  assert.equal(del.data.length, 0);
-  assert.notEqual((await A.client.rpc("activate_data_pack", { p_id: inserted.data.id })).error, null);
-  const stillInactive = await service.from("data_packs").select("active").eq("id", inserted.data.id).single();
-  assert.equal(stillInactive.data.active, false);
-
-  const path = `${NAME}/member.rtpack`;
-  paths.push(path);
-  const up = await A.client.storage.from(BUCKET).upload(path, new Blob(["x"]), { contentType: "application/octet-stream" });
-  assert.notEqual(up.error, null);
-  const rm = await A.client.storage.from(BUCKET).remove([row.storage_path]);
-  assert.equal(rm.data.length, 0);
+  assert.equal(await download.data.text(), "member reads");
 });
 
-test("3. the bucket accepts only octet-stream files", async () => {
+test("3. a member cannot insert, update, delete or activate", async () => {
+  const { id } = await seed(3);
+  const insert = await A.client.from("data_packs").insert(packRow(4));
+  assert.equal(insert.error?.code, "42501");
+  const upd = await A.client.from("data_packs").update({ active: true }).eq("id", id).select("id");
+  assert.equal(upd.error, null);
+  assert.equal(upd.data.length, 0);
+  const del = await A.client.from("data_packs").delete().eq("id", id).select("id");
+  assert.equal(del.error, null);
+  assert.equal(del.data.length, 0);
+  const rpc = await A.client.rpc("activate_data_pack", { p_id: id });
+  assert.equal(rpc.error?.code, "42501");
+  const row = await service.from("data_packs").select("active").eq("id", id).single();
+  assert.equal(row.data.active, false);
+});
+
+test("4. a member cannot upload, overwrite, move or remove a file", async () => {
+  const { row } = await seed(5, "original");
+  const fresh = `${NAME}/member.rtpack`;
+  paths.push(fresh);
+  const up = await A.client.storage.from(BUCKET).upload(fresh, blob("x"), BIN);
+  assert.equal(up.error?.statusCode, "403");
+  const over = await A.client.storage.from(BUCKET).upload(row.storage_path, blob("changed"), { ...BIN, upsert: true });
+  assert.equal(over.error?.statusCode, "403");
+  const move = await A.client.storage.from(BUCKET).move(row.storage_path, `${NAME}/moved.rtpack`);
+  assert.notEqual(move.error, null);
+  const rm = await A.client.storage.from(BUCKET).remove([row.storage_path]);
+  assert.equal(rm.data.length, 0);
+  const file = await service.storage.from(BUCKET).download(row.storage_path);
+  assert.equal(await file.data.text(), "original");
+});
+
+test("5. the bucket accepts only octet-stream files", async () => {
   const path = `${NAME}/text.txt`;
   paths.push(path);
   const up = await service.storage.from(BUCKET).upload(path, new Blob(["x"], { type: "text/plain" }), { contentType: "text/plain" });
   assert.notEqual(up.error, null);
 });
 
-test("4. an admin inserts and activates; activating the second version deactivates the first", { skip: !HAS_ADMIN && "no admin account given" }, async () => {
+test("6. an admin inserts and activates; activating the second version deactivates the first", { skip: !HAS_ADMIN && "no admin account given" }, async () => {
   const admin = await signIn("ADMIN");
   const v1 = packRow(11);
   const v2 = packRow(12);
@@ -108,7 +136,7 @@ test("4. an admin inserts and activates; activating the second version deactivat
   const r2 = await admin.client.from("data_packs").insert(v2).select("id").single();
   assert.equal(r1.error, null);
   assert.equal(r2.error, null);
-  const up = await admin.client.storage.from(BUCKET).upload(v1.storage_path, new Blob(["RTPACK1\n"]), { contentType: "application/octet-stream" });
+  const up = await admin.client.storage.from(BUCKET).upload(v1.storage_path, blob("RTPACK1\n"), BIN);
   assert.equal(up.error, null);
 
   assert.equal((await admin.client.rpc("activate_data_pack", { p_id: r1.data.id })).error, null);
@@ -117,20 +145,50 @@ test("4. an admin inserts and activates; activating the second version deactivat
   assert.deepEqual(state.data, [{ version: 11, active: false }, { version: 12, active: true }]);
 });
 
-test("5. a direct update that would make two versions active is rejected", { skip: !HAS_ADMIN && "no admin account given" }, async () => {
+test("7. a direct update that would make two versions active is rejected", { skip: !HAS_ADMIN && "no admin account given" }, async () => {
   const admin = await signIn("ADMIN");
-  const state = await service.from("data_packs").select("id, version, active").eq("name", NAME).in("version", [11, 12]);
-  const inactive = state.data.find((p) => !p.active);
-  assert.ok(inactive, "test 4 must have run");
-  const upd = await admin.client.from("data_packs").update({ active: true }).eq("id", inactive.id);
-  assert.notEqual(upd.error, null);
+  const a = await seed(21);
+  const b = await seed(22);
+  assert.equal((await admin.client.rpc("activate_data_pack", { p_id: a.id })).error, null);
+  const upd = await admin.client.from("data_packs").update({ active: true }).eq("id", b.id);
+  assert.equal(upd.error?.code, "23505");
 });
 
-test("6. the service role can activate a pack (the upload script path)", async () => {
-  const row = packRow(21);
-  const inserted = await service.from("data_packs").insert(row).select("id").single();
-  assert.equal(inserted.error, null);
-  assert.equal((await service.rpc("activate_data_pack", { p_id: inserted.data.id })).error, null);
-  const state = await service.from("data_packs").select("active").eq("id", inserted.data.id).single();
+test("8. an admin can overwrite, move and remove files", { skip: !HAS_ADMIN && "no admin account given" }, async () => {
+  const admin = await signIn("ADMIN");
+  const { row } = await seed(31, "original");
+  const over = await admin.client.storage.from(BUCKET).upload(row.storage_path, blob("changed"), { ...BIN, upsert: true });
+  assert.equal(over.error, null);
+  const file = await service.storage.from(BUCKET).download(row.storage_path);
+  assert.equal(await file.data.text(), "changed");
+  const moved = `${NAME}/v31-moved.rtpack`;
+  paths.push(moved);
+  assert.equal((await admin.client.storage.from(BUCKET).move(row.storage_path, moved)).error, null);
+  const rm = await admin.client.storage.from(BUCKET).remove([moved]);
+  assert.equal(rm.data.length, 1);
+});
+
+test("9. an admin can update and delete rows", { skip: !HAS_ADMIN && "no admin account given" }, async () => {
+  const admin = await signIn("ADMIN");
+  const { id } = await seed(41);
+  const upd = await admin.client.from("data_packs").update({ attribution: "Changed" }).eq("id", id).select("attribution");
+  assert.equal(upd.data[0].attribution, "Changed");
+  const del = await admin.client.from("data_packs").delete().eq("id", id).select("id");
+  assert.equal(del.data.length, 1);
+});
+
+test("10. the service role can activate a pack (the upload script path)", async () => {
+  const { id } = await seed(51);
+  assert.equal((await service.rpc("activate_data_pack", { p_id: id })).error, null);
+  const state = await service.from("data_packs").select("active").eq("id", id).single();
   assert.equal(state.data.active, true);
+});
+
+test("11. concurrent activations of two versions of one name leave exactly one active", async () => {
+  const a = await seed(61);
+  const b = await seed(62);
+  const results = await Promise.all([a, b, a, b].map((p) => service.rpc("activate_data_pack", { p_id: p.id })));
+  for (const r of results) assert.equal(r.error, null);
+  const active = await service.from("data_packs").select("id").eq("name", NAME).eq("active", true);
+  assert.equal(active.data.length, 1);
 });

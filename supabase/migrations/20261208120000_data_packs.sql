@@ -9,7 +9,10 @@
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('data-packs', 'data-packs', false, 262144000, array['application/octet-stream'])
-on conflict (id) do nothing;
+on conflict (id) do update set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
 
 create policy data_packs_objects_select_team on storage.objects
   for select to authenticated
@@ -90,10 +93,13 @@ begin
     raise exception 'Only an admin can activate a data pack.' using errcode = '42501';
   end if;
 
-  select name into pack_name from public.data_packs where id = p_id for update;
+  select name into pack_name from public.data_packs where id = p_id;
   if not found then
     raise exception 'Data pack not found.' using errcode = 'P0002';
   end if;
+
+  -- One activation per name at a time, so concurrent calls cannot violate the one-active index.
+  perform pg_advisory_xact_lock(hashtext('data_packs:' || pack_name));
 
   update public.data_packs set active = false where name = pack_name and active and id <> p_id;
   update public.data_packs set active = true where id = p_id;

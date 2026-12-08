@@ -60,5 +60,7 @@
     "id": "00000000-0000-4000-8000-000000000000",
     "targetName": "Cygnus X",
     "notes": "edited in the cloud"
-  }
+  },
+  "packs_list": {},
+  "packs_remove": { "name": "hi4pi-sky" }
 }

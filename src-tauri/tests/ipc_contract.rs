@@ -9,6 +9,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use pau_radio_telescope_lib::observe::{FINISHED_EVENT, ObserveState};
+use pau_radio_telescope_lib::packs::PacksState;
 use pau_radio_telescope_lib::with_commands;
 use serde_json::{Value, json};
 use tauri::Listener;
@@ -36,7 +37,8 @@ impl Harness {
         let state =
             ObserveState::open(dir.path().join("observations"), dir.path().join("settings.json"), "test-device")
                 .unwrap();
-        let app = with_commands(mock_builder()).manage(state).build(mock_context(noop_assets())).unwrap();
+        let packs = PacksState::open(dir.path().join("packs")).unwrap();
+        let app = with_commands(mock_builder()).manage(state).manage(packs).build(mock_context(noop_assets())).unwrap();
         let webview = WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
         let fixtures = serde_json::from_str(include_str!("fixtures/ipc.json")).unwrap();
         Self { _dir: dir, app, webview, fixtures }
@@ -339,6 +341,86 @@ fn observe_import_accepts_raw_body_and_rejects_json() {
     let error = harness.raw_body("observe_import", vec![0; 16], &[("x-import", "%7Bnot-json")]).err().unwrap();
     let message = error.as_str().unwrap();
     assert!(message.contains("x-import") && message.contains("valid import record: key must be a string"), "{error}");
+}
+
+fn pack_header(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+#[test]
+fn packs_install_list_remove_round_trip() {
+    use sha2::{Digest, Sha256};
+    let harness = Harness::new();
+    assert_eq!(harness.ok("packs_list"), json!([]));
+
+    let bytes = include_bytes!("../../crates/rt-core/tests/fixtures/hi4pi-test.rtpack").to_vec();
+    let sha256: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    let request = json!({ "name": "hi4pi-sky-test", "version": 1, "sha256": sha256 }).to_string();
+    let header = pack_header(&request);
+
+    let record = harness
+        .raw_body("packs_install", bytes.clone(), &[("x-pack", &header)])
+        .map(|response| response.deserialize::<Value>().unwrap())
+        .unwrap();
+    assert_eq!(record["name"], "hi4pi-sky-test");
+    assert_eq!(record["version"], 1);
+    assert_eq!(record["kind"], "hi-cube");
+    assert_eq!(record["sha256"], sha256);
+    assert_eq!(record["sizeBytes"], bytes.len());
+    assert!(record["installedAt"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(record["header"]["grid"]["nl"], 90);
+    assert_eq!(harness.ok("packs_list"), json!([record]));
+
+    // JSON body, missing header, bad checksum.
+    let error = harness.raw("packs_install", json!({})).err().unwrap();
+    assert!(error.as_str().unwrap().contains("raw"), "{error}");
+    let error = harness.raw_body("packs_install", bytes.clone(), &[]).err().unwrap();
+    assert!(error.as_str().unwrap().contains("x-pack"), "{error}");
+    let wrong = pack_header(&json!({ "name": "hi4pi-sky-test", "version": 1, "sha256": "0".repeat(64) }).to_string());
+    let error = harness.raw_body("packs_install", bytes, &[("x-pack", &wrong)]).err().unwrap();
+    assert!(error.as_str().unwrap().contains("checksum"), "{error}");
+    assert_eq!(harness.ok("packs_list").as_array().unwrap().len(), 1);
+
+    // The fixture removes "hi4pi-sky", which is not installed: no error, the other pack stays.
+    assert_eq!(harness.ok("packs_remove"), Value::Null);
+    assert_eq!(harness.ok("packs_list").as_array().unwrap().len(), 1);
+    harness.call("packs_remove", json!({ "name": "hi4pi-sky-test" })).unwrap();
+    assert_eq!(harness.ok("packs_list"), json!([]));
+}
+
+#[test]
+fn recording_is_refused_while_a_pack_is_being_installed() {
+    use tauri::Manager;
+    let harness = Harness::new();
+    let packs = harness.app.state::<PacksState>();
+    let busy = packs.try_write().unwrap();
+    let error = harness.call("observe_start", harness.body("observe_start")).unwrap_err();
+    assert!(error.as_str().unwrap().contains("data pack is being installed"), "{error}");
+    drop(busy);
+    harness.ok("observe_start");
+}
+
+#[test]
+fn packs_install_is_refused_while_recording() {
+    let harness = Harness::new();
+    let finished = harness.finished_events();
+    let mut body = harness.body("observe_start");
+    body["request"]["maxDurationS"] = Value::Null; // runs until stopped
+    harness.call("observe_start", body).unwrap();
+    let header = pack_header(&json!({ "name": "hi4pi-sky-test", "version": 1, "sha256": "0" }).to_string());
+    let error = harness.raw_body("packs_install", vec![0; 8], &[("x-pack", &header)]).err().unwrap();
+    assert!(error.as_str().unwrap().contains("recording"), "{error}");
+    let error = harness.call("packs_remove", json!({ "name": "hi4pi-sky" })).unwrap_err();
+    assert!(error.as_str().unwrap().contains("recording"), "{error}");
+    harness.ok("observe_stop");
+    let _ = finished.recv_timeout(Duration::from_secs(10));
 }
 
 #[test]

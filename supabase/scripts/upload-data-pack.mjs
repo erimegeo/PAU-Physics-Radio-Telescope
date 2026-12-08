@@ -53,7 +53,9 @@ if (existing && existing.sha256 !== sha256) {
 }
 
 const upload = await admin.storage.from(BUCKET).upload(storagePath, bytes, { contentType: "application/octet-stream", upsert: false });
-if (upload.error && !/already exists|Duplicate/i.test(upload.error.message)) fail(`Upload failed: ${upload.error.message}`);
+// The storage API answers 409 (statusCode "409") when the object already exists.
+const alreadyThere = String(upload.error?.statusCode ?? upload.error?.status) === "409";
+if (upload.error && !alreadyThere) fail(`Upload failed: ${upload.error.message}`);
 
 let id = existing?.id;
 if (!id) {
@@ -74,6 +76,11 @@ if (!id) {
     .single();
   if (error) fail(`Could not register the pack: ${error.message}`);
   id = data.id;
+}
+
+const { data: current } = await admin.from("data_packs").select("version").eq("name", header.name).eq("active", true).maybeSingle();
+if (current && current.version > header.version) {
+  console.warn(`Warning: this is a downgrade, v${current.version} is active and v${header.version} replaces it.`);
 }
 
 const { error: activateError } = await admin.rpc("activate_data_pack", { p_id: id });
