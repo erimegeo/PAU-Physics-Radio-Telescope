@@ -24,9 +24,10 @@ function spectra(ranges: SpectrumRange[]): string {
   return `spectra ${ranges.map(([from, to]) => `${from}–${to}`).join(", ")}`;
 }
 
-function referenceText(reference: ReferenceRequest): string {
+function referenceText(reference: ReferenceRequest, calibration: CalibrationRequest): string {
   if (reference.kind === "same") return `other spectra of the same recording, ${spectra(reference.ranges)}`;
-  const load = reference.kind === "load" ? `, T_sys on the load ${reference.tSysLoadK === null ? "from the calibration" : `${reference.tSysLoadK} K`}` : "";
+  // The fit finds the scale on the load itself; a typed value is not used.
+  const load = reference.kind === "load" && calibration.kind !== "fit" ? `, T_sys on the load ${reference.tSysLoadK === null ? "from the calibration" : `${reference.tSysLoadK} K`}` : "";
   return `${reference.kind === "sky" ? "sky" : "load"} recording ${reference.id}, ${spectra(reference.ranges)}${load}`;
 }
 
@@ -81,7 +82,7 @@ export function processingCsv(observation: CsvObservation, run: Run): string {
     `Processed: ${run.processedAt}`,
     `ON: ${spectra(response.onRanges)}${request.target ? ` (target l = ${request.target.lDeg}°, b = ${request.target.bDeg}°)` : ""}`,
     `Mean direction: l = ${formatNumber(response.direction.lDeg, 2)}°, b = ${formatNumber(response.direction.bDeg, 2)}°`,
-    `Reference: ${referenceText(request.reference)}`,
+    `Reference: ${referenceText(request.reference, request.calibration)}`,
     `Calibration: ${calibrationText(request.calibration)}; ${request.reference.kind === "load" ? "System temperature on the load" : "T_sys"} = ${formatNumber(result.tSysK, 2)} K${result.tRxK === null ? "" : `, T_rx = ${formatNumber(result.tRxK, 2)} K`}`,
     `Flagging: k = ${params.maskK}, window ${params.maskWindow} spectra; ${formatNumber(result.flaggedFraction * 100, 2)} % flagged`,
     `Main-beam efficiency eta = ${params.eta}${params.eta === DEFAULT_PARAMS.eta ? " (assumed team value)" : ""}`,

@@ -134,7 +134,8 @@ export function ProcessingInspector({ form, update, errors, meta, locals, packs,
               label="T_sys on the load (optional)"
               kind="decimal"
               unit="K"
-              hint="Empty: derived from the calibration."
+              hint={form.calibration === "fit" ? "Not used: the fit finds the scale." : "Empty: derived from the calibration."}
+              disabled={form.calibration === "fit"}
               {...field("loadTSys")}
             />
           )}
@@ -200,7 +201,11 @@ export function ProcessingInspector({ form, update, errors, meta, locals, packs,
           )}
         </>,
         <HelpTip label="About the calibration">
-          <p>Manual: the system temperature at the ON position.</p>
+          <p>
+            Manual: a system temperature known from elsewhere. With a sky or same-recording reference it is the one at the reference
+            position: T_A = T_sys · (P_on − P_ref)/P_ref. With a load, the one at the ON position, scaled to the load by the power ratio,
+            unless T_sys on the load is entered.
+          </p>
           <p>
             Y factor: Y = P_hot/P_cold from a hot load (ground or absorber) and the cold sky near the zenith; T_rx = (T_hot − Y ·
             T_cold)/(Y − 1) and T_sys = T_rx + T_cold.
@@ -284,8 +289,8 @@ export function ProcessingInspector({ form, update, errors, meta, locals, packs,
         </>,
         <HelpTip label="About the smoothing width">
           <p>
-            The threshold crossing is found on the profile smoothed to this width; on raw 0.25 km/s channels noise on the shallow line wing pushes it outward
-            (ruling R16). It places the window of the edge fit, which runs on the unsmoothed profile and gives v_t.
+            The threshold crossing is found on the profile smoothed to this width; on raw 0.25 km/s channels noise on the shallow line wing pushes it
+            outward. It places the window of the edge fit, which runs on the unsmoothed profile and gives v_t.
           </p>
         </HelpTip>,
       )}

@@ -42,6 +42,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub const COARSE_PACK_WARNING: &str = "The data pack is coarser than the beam; the model uses the pack's resolution.";
 const FIT_NEEDS_PACK: &str = "Fitting to the reference model needs an installed data pack.";
 const SAME_NEEDS_PACK: &str = "Choosing a reference by hydrogen needs an installed data pack.";
+pub const NO_PACK_REFERENCE_WARNING: &str = "No data pack is selected, so the hydrogen in the reference direction is not subtracted; a line there shows as a dip in T_B.";
 /// Default length of the same-recording reference (s), from the spec.
 const SAME_REFERENCE_S: f64 = 600.0;
 const NON_FINITE: &str = "The result contains non-finite values; processing.json was not written.";
@@ -438,7 +439,13 @@ pub fn process(store: &Store, packs: &PacksState, request: &ProcessRequest) -> R
         warnings.push(format!("{below} spectra were taken with the target below the horizon."));
     }
     let (sky, model_k, reference_line_k) = match &request.pack {
-        None => (None, None, None),
+        None => {
+            // T_ref = 0 then: the line in a sky or same-recording reference is not taken out.
+            if !is_load {
+                warnings.push(NO_PACK_REFERENCE_WARNING.to_string());
+            }
+            (None, None, None)
+        }
         Some(name) => {
             let (cube, sha256) = packs.load_hi_cube_with_sha(name)?;
             let (beam, pack_fwhm) = (on.beam_fwhm_deg(), cube.header.resolution.fwhm_deg);

@@ -2,8 +2,9 @@
 //! synthetic recordings with the pack as the sky, written to a temporary store as the app writes them,
 //! processed through the command functions. Every case: 4 m dish, 1 s spectra, the default band (2048
 //! channels, 2.4 MHz), the default site, the target at least 30° high, the fit to the pack model and the
-//! default parameters (2.5 km/s smoothing for the threshold crossing, ruling R16). v_t is the edge fit's
-//! terminal velocity (ruling R21), compared with the same method on the noise-free pack profile.
+//! default parameters (2.5 km/s smoothing for the threshold crossing, which noise on the raw 0.25 km/s
+//! channels pushes outward). v_t is the edge fit's terminal velocity (threshold methods over-estimate it,
+//! McClure-Griffiths and Dickey 2007), compared with the same method on the noise-free pack profile.
 //!
 //! Each case runs with the committed test pack; its `real_pack_` twin is ignored and reads the pack file
 //! named by `RT_REAL_PACK` (`cargo test -p pau-radio-telescope --release --lib -- --ignored real_pack

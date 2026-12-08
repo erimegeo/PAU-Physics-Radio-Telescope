@@ -97,6 +97,17 @@ describe("processingCsv", () => {
     ]);
   });
 
+  it("names the system temperature typed for a load only where the calibration uses it", () => {
+    const load = (calibration: Run["request"]["calibration"]) =>
+      split(processingCsv(META, { ...RUN, request: { ...RUN.request, reference: { kind: "load", id: "x", ranges: [[0, 10]], tSysLoadK: 300 }, calibration } })).header;
+    expect(load({ kind: "manual", tSysK: 150 })).toContain("# Reference: load recording x, spectra 0–10, T_sys on the load 300 K\n");
+    // The fit finds the scale itself.
+    const fit = load({ kind: "fit" });
+    expect(fit).toContain("# Reference: load recording x, spectra 0–10\n");
+    expect(fit).not.toContain("T_sys on the load");
+    expect(fit).toContain("# Calibration: least-squares fit to the sky model; System temperature on the load = 150.00 K");
+  });
+
   it("offers a file name from the target and the id", () => {
     expect(csvFileName({ ...META, id: "33333333-3333", targetName: "l = 30°, b = 0°" })).toBe("l-30-b-0-33333333-processed.csv");
     expect(csvFileName({ ...META, id: "abcdef0123", targetName: "" })).toBe("observation-abcdef01-processed.csv");

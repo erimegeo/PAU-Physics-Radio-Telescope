@@ -14,6 +14,7 @@ describe("resultRows", () => {
       ["Smoothing", "2.5 km/s"],
       ["R", "4.25 kpc"],
       ["V(R)", "220.0 km/s"],
+      ["R0, V0", "8.5 kpc, 220 km/s (IAU)"],
       ["Mean l, b", "30.00°, 0.25°"],
       ["rms of T_B (outside the line window)", "0.50 K"],
       ["rms of residual (T_B − model, line window)", "0.43 K"],
@@ -40,6 +41,14 @@ describe("resultRows", () => {
     expect(labels).toContain("T_sys on the load");
     expect(labels).not.toContain("rms of residual (T_B − model, line window)");
     expect(resultRows(run).at(-1)).toEqual(["Data pack", "None"]);
+  });
+});
+
+describe("resultRows constants", () => {
+  it("names the constants R and V were computed with, and their preset", () => {
+    const constants = (r0Kpc: number, v0Kms: number) =>
+      resultRows({ ...RUN, request: { ...RUN.request, params: { ...RUN.request.params, r0Kpc, v0Kms } } }).find(([label]) => label === "R0, V0")?.[1];
+    expect([constants(8.15, 236), constants(8, 230)]).toEqual(["8.15 kpc, 236 km/s (Reid et al. 2019)", "8 kpc, 230 km/s"]);
   });
 });
 

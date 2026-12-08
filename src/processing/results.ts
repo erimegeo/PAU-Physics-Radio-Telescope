@@ -1,6 +1,7 @@
 /** The Results readout of a run, with units: velocities to 0.1 km/s, temperatures to 0.01 K, R to 0.01 kpc. */
 
 import { formatNumber } from "../lib/format";
+import { CONSTANTS } from "./form";
 import type { Run } from "./plotData";
 
 export const kms = (value: number) => `${formatNumber(value, 1)} km/s`;
@@ -12,6 +13,8 @@ export function resultRows(run: Run): [string, string][] {
   const { request, response } = run;
   const { result, sky, direction } = response;
   const tangent = result.tangent;
+  const { r0Kpc, v0Kms } = request.params;
+  const preset = Object.values(CONSTANTS).find((c) => c.r0Kpc === r0Kpc && c.v0Kms === v0Kms);
   const rows: [string, string][] = [];
   if (tangent) {
     rows.push(
@@ -22,6 +25,7 @@ export function resultRows(run: Run): [string, string][] {
       ["Smoothing", kms(result.smoothingSpanKms || tangent.smoothingKms)],
       ["R", `${formatNumber(tangent.rKpc, 2)} kpc`],
       ["V(R)", kms(tangent.vKms)],
+      ["R0, V0", `${r0Kpc} kpc, ${v0Kms} km/s${preset ? ` (${preset.name})` : ""}`],
     );
   }
   rows.push(

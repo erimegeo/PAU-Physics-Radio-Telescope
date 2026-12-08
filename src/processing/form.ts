@@ -84,8 +84,9 @@ export const FIELD_STEP: Record<FormKey, Step> = {
 };
 
 /**
- * Galactocentric distance and circular speed of the Sun. IAU is the default (ruling R13). `label` is the
- * select's text, `name` the short one of the rotation curve's model, `source` the reference.
+ * Galactocentric distance and circular speed of the Sun. IAU is the default: the published HI rotation curve
+ * drawn for comparison was derived with it. `label` is the select's text, `name` the short one of the rotation
+ * curve's model, `source` the reference.
  */
 export const CONSTANTS: Record<ConstantsPreset, { r0Kpc: number; v0Kms: number; label: string; name: string; source: string }> = {
   iau: {
@@ -258,7 +259,9 @@ export function buildRequest(form: ProcessingForm, context: RequestContext): { r
   } else {
     const what = form.referenceKind === "sky" ? "sky reference" : "load";
     const selection = ranges("referenceId", "referenceRanges", what);
-    const tSysLoadK = form.referenceKind === "load" ? number("loadTSys", (t) => t > 0, "Enter a temperature above 0 K.", true) : null;
+    // The fit finds the scale on the load itself; a typed value would not be used.
+    const usesLoadTSys = form.referenceKind === "load" && form.calibration !== "fit";
+    const tSysLoadK = usesLoadTSys ? number("loadTSys", (t) => t > 0, "Enter a temperature above 0 K.", true) : null;
     if (selection && form.referenceKind === "sky") reference = { kind: "sky", ...selection };
     if (selection && form.referenceKind === "load" && !errors.loadTSys) reference = { kind: "load", ...selection, tSysLoadK };
   }

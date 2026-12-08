@@ -362,7 +362,10 @@ fn mismatched_recordings_and_missing_inputs_are_errors() {
         request[key] = value;
         request
     };
-    lab.run(&base).unwrap();
+    assert_eq!(lab.run(&base).unwrap().warnings, [NO_PACK_REFERENCE_WARNING]);
+    // A load has no line of its own.
+    let load = json!({ "kind": "load", "id": matching, "ranges": [[0, 10]], "tSysLoadK": null });
+    assert_eq!(lab.run(&with("reference", load)).unwrap().warnings, Vec::<String>::new());
 
     for (params, word) in [
         (SyntheticParams { center_frequency_hz: plain.center_frequency_hz + 1e5, ..plain.clone() }, "center frequency"),
@@ -432,6 +435,7 @@ fn processing_json_is_written_read_back_and_ignored_when_damaged() {
     assert_eq!(serde_json::to_value(&file.request).unwrap(), request);
     assert_eq!(file.response, first);
     assert!(first.reference_direction.is_some() && first.sky.is_none() && first.model_k.is_none());
+    assert_eq!(first.warnings, [NO_PACK_REFERENCE_WARNING]);
 
     // Each run replaces the file.
     request["params"]["lineWindowKms"] = json!([-40.0, 40.0]);

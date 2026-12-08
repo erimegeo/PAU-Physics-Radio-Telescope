@@ -235,6 +235,18 @@ describe("inspector", () => {
     );
   });
 
+  it("offers T_sys on the load only where the calibration uses it, and says where a manual T_sys applies", () => {
+    const field = (calibration: ProcessingForm["calibration"]) => inspector({ referenceKind: "load", referenceId: "sky-ref", calibration, loadTSys: "370" });
+    expect(field("manual")).toMatch(/<input id="processing-load-tsys"[^>]*value="370"\/>/);
+    expect(field("manual")).not.toMatch(/<input id="processing-load-tsys"[^>]*disabled/);
+    expect(field("fit")).toMatch(/<input id="processing-load-tsys"[^>]*disabled=""/);
+    expect(field("fit")).toContain("Not used: the fit finds the scale.");
+    expect(field("manual")).not.toContain("Not used: the fit finds the scale.");
+    const html = inspector();
+    expect(html).toContain("Manual: a system temperature known from elsewhere. With a sky or same-recording reference it is the one at the reference position");
+    expect(html).not.toContain("at the ON position.");
+  });
+
   it("asks for a reference and lists the recordings that can serve, nearest and flagged first", () => {
     expect(inspector()).toContain("Choose a reference to process this observation.");
     const html = inspector({ referenceKind: "sky", referenceId: "sky-ref" });
@@ -286,8 +298,9 @@ describe("inspector", () => {
     expect(html).toContain("Reid et al. 2019: 8.15 kpc, 236 km/s");
     expect(html).toContain('id="processing-smoothing"');
     expect(html).toContain(
-      "The threshold crossing is found on the profile smoothed to this width; on raw 0.25 km/s channels noise on the shallow line wing pushes it outward (ruling R16).",
+      "The threshold crossing is found on the profile smoothed to this width; on raw 0.25 km/s channels noise on the shallow line wing pushes it outward.",
     );
+    expect(html).not.toMatch(/ruling|\bR1\d\b|\bR2\d\b/);
   });
 
   it("lists the results, the warnings and why there is no tangent", () => {

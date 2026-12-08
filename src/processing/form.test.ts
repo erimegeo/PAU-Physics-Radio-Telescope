@@ -62,7 +62,12 @@ describe("buildRequest", () => {
   it("builds a load reference, a same-recording reference, manual and Y-factor calibrations and the Reid constants", () => {
     const load = build({ referenceKind: "load", referenceId: "sky", referenceRanges: "0-100, 200–300", loadTSys: "" }).request;
     expect(load?.reference).toEqual({ kind: "load", id: "sky", ranges: [[0, 100], [200, 300]], tSysLoadK: null });
-    expect(build({ referenceKind: "load", referenceId: "sky", loadTSys: "370" }).request?.reference).toMatchObject({ tSysLoadK: 370 });
+    expect(build({ referenceKind: "load", referenceId: "sky", loadTSys: "370", calibration: "manual", tSys: "150" }).request?.reference).toMatchObject({ tSysLoadK: 370 });
+    // The fit finds the scale itself: a typed value, even an unreadable one, is not sent.
+    for (const loadTSys of ["370", "x"]) {
+      const fit = build({ referenceKind: "load", referenceId: "sky", loadTSys, calibration: "fit" });
+      expect([fit.request?.reference, fit.errors.loadTSys]).toEqual([{ kind: "load", id: "sky", ranges: [[0, 600]], tSysLoadK: null }, undefined]);
+    }
     expect(build({ referenceKind: "same", sameRanges: [[500, 600]], onRanges: [[0, 400]] }).request?.reference).toEqual({ kind: "same", ranges: [[500, 600]] });
     expect(build({ ...SKY, calibration: "manual", tSys: "150" }).request?.calibration).toEqual({ kind: "manual", tSysK: 150 });
     const y = build({ ...SKY, calibration: "yFactor", hotId: "hot", coldId: "cold", coldRanges: "10–60" }).request?.calibration;
