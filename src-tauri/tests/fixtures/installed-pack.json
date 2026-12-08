@@ -1,0 +1,46 @@
+{
+  "header": {
+    "createdAt": "2026-12-08T00:00:00Z",
+    "dtype": "float16",
+    "grid": {
+      "b0Deg": -4.0,
+      "dbDeg": 4.0,
+      "dlDeg": 4.0,
+      "frame": "galactic",
+      "l0Deg": 0.0,
+      "nb": 2,
+      "nl": 3
+    },
+    "kind": "hi-cube",
+    "name": "hi4pi-sky",
+    "resolution": {
+      "fwhmDeg": 10.0,
+      "kernelFwhmDeg": 9.9,
+      "sourceBeamFwhmDeg": 1.5,
+      "velocityBin": 2
+    },
+    "source": {
+      "attribution": "",
+      "doi": "",
+      "license": "",
+      "md5": "",
+      "name": "test",
+      "url": ""
+    },
+    "unit": "K",
+    "velocity": {
+      "convention": "radio",
+      "dvKms": 5.0,
+      "frame": "LSRK",
+      "nv": 4,
+      "v0Kms": -10.0
+    },
+    "version": 1
+  },
+  "installedAt": "2026-12-08T12:00:00Z",
+  "kind": "hi-cube",
+  "name": "hi4pi-sky",
+  "sha256": "abababababababababababababababababababababababababababababababab",
+  "sizeBytes": 1234,
+  "version": 1
+}

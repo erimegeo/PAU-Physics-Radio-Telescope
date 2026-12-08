@@ -89,6 +89,16 @@ fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.sync_all()
 }
 
+/// Makes renames in `dir` durable. Directories cannot be opened for syncing on Windows.
+fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(file) = fs::File::open(dir) {
+        let _ = file.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
 fn io_error(what: &str, error: std::io::Error) -> CommandError {
     CommandError::Message(format!("{what}: {error}"))
 }
@@ -116,7 +126,35 @@ impl PacksState {
     pub fn open(dir: impl Into<PathBuf>) -> std::io::Result<Self> {
         let dir = dir.into();
         fs::create_dir_all(&dir)?;
-        Ok(Self { dir, write: Mutex::new(()), cubes: Mutex::new(HashMap::new()) })
+        let state = Self { dir, write: Mutex::new(()), cubes: Mutex::new(HashMap::new()) };
+        for entry in fs::read_dir(&state.dir)?.flatten() {
+            if let Some(name) = entry.file_name().to_str().and_then(|f| f.strip_suffix(".rtpack.bak")) {
+                state.recover(name);
+            }
+        }
+        Ok(state)
+    }
+
+    /// Takes the write lock if no install or remove holds it. `observe_start` uses this to refuse
+    /// a recording while a pack changes; the guard must be held until the recording has started.
+    pub fn try_write(&self) -> Option<MutexGuard<'_, ()>> {
+        match self.write.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// Settles a backup left by an install that was interrupted mid-swap: when the record still
+    /// describes the backup, the new pack never got its record, so the backup is put back.
+    fn recover(&self, name: &str) {
+        let bak = self.dir.join(format!("{name}.rtpack.bak"));
+        let restore = match (read_record(&self.dir, name), fs::read(&bak)) {
+            (Ok(record), Ok(bytes)) => sha256_hex(&bytes) == record.sha256,
+            _ => false,
+        };
+        let _ = if restore { fs::rename(&bak, self.dir.join(format!("{name}.rtpack"))) } else { fs::remove_file(&bak) };
+        sync_dir(&self.dir);
     }
 
     /// Installed packs, by name. A record that is damaged or whose pack file is missing is
@@ -149,17 +187,26 @@ impl PacksState {
         packs
     }
 
-    /// Verifies and installs a pack. `recording` is true while a recording runs.
-    fn install(&self, request: &InstallRequest, bytes: &[u8], recording: bool) -> Result<InstalledPack, CommandError> {
-        if recording {
-            return fail(RECORDING_MESSAGE);
-        }
+    /// Verifies and installs a pack. `recording` says whether a recording runs; it is asked while
+    /// the write lock is held, and recordings cannot start while that lock is held.
+    fn install(
+        &self,
+        request: &InstallRequest,
+        bytes: &[u8],
+        recording: impl Fn() -> bool,
+    ) -> Result<InstalledPack, CommandError> {
         check_name(&request.name)?;
         let _guard = lock(&self.write);
+        if recording() {
+            return fail(RECORDING_MESSAGE);
+        }
+        self.recover(&request.name);
         let partial = self.dir.join(format!("{}.rtpack.partial", request.name));
-        let result = self.install_locked(request, bytes, &partial);
-        // A leftover partial (also from an earlier crash) is never useful.
+        let temp = self.dir.join(format!("{}.json.tmp", request.name));
+        let result = self.install_locked(request, bytes, &partial, &temp);
+        // Leftovers (also from an earlier crash) are never useful.
         let _ = fs::remove_file(&partial);
+        let _ = fs::remove_file(&temp);
         result
     }
 
@@ -168,6 +215,7 @@ impl PacksState {
         request: &InstallRequest,
         bytes: &[u8],
         partial: &Path,
+        temp: &Path,
     ) -> Result<InstalledPack, CommandError> {
         let sha256 = sha256_hex(bytes);
         if !sha256.eq_ignore_ascii_case(&request.sha256) {
@@ -191,27 +239,38 @@ impl PacksState {
             header,
         };
         let save = |e| io_error("The data pack could not be saved", e);
-        write_synced(partial, bytes).map_err(save)?;
-        fs::rename(partial, self.dir.join(format!("{}.rtpack", record.name))).map_err(save)?;
-        // The record follows the pack; if this step fails, `load_hi_cube` notices the mismatch.
-        let temp = self.dir.join(format!("{}.json.tmp", record.name));
+        let pack = self.dir.join(format!("{}.rtpack", record.name));
+        let bak = self.dir.join(format!("{}.rtpack.bak", record.name));
         let json = serde_json::to_vec_pretty(&record).expect("a record serializes");
-        let committed =
-            write_synced(&temp, &json).and_then(|_| fs::rename(&temp, self.dir.join(format!("{}.json", record.name))));
-        if let Err(error) = committed {
-            let _ = fs::remove_file(&temp);
+        write_synced(partial, bytes).map_err(save)?;
+        // The old pack moves aside, so any failure below can put it back with its record.
+        let had_old = pack.exists();
+        if had_old {
+            fs::rename(&pack, &bak).map_err(save)?;
+        }
+        let swapped = fs::rename(partial, &pack)
+            .and_then(|_| write_synced(temp, &json))
+            .and_then(|_| fs::rename(temp, self.dir.join(format!("{}.json", record.name))));
+        if let Err(error) = swapped {
+            let _ = fs::remove_file(&pack);
+            if had_old {
+                let _ = fs::rename(&bak, &pack);
+            }
+            sync_dir(&self.dir);
             return Err(save(error));
         }
+        let _ = fs::remove_file(&bak);
+        sync_dir(&self.dir);
         lock(&self.cubes).remove(&record.name);
         Ok(record)
     }
 
-    fn remove(&self, name: &str, recording: bool) -> Result<(), CommandError> {
-        if recording {
-            return fail(RECORDING_MESSAGE);
-        }
+    fn remove(&self, name: &str, recording: impl Fn() -> bool) -> Result<(), CommandError> {
         check_name(name)?;
         let _guard = lock(&self.write);
+        if recording() {
+            return fail(RECORDING_MESSAGE);
+        }
         // The record goes first: without it the pack no longer counts as installed.
         for file in [format!("{name}.json"), format!("{name}.rtpack")] {
             match fs::remove_file(self.dir.join(file)) {
@@ -269,7 +328,7 @@ pub fn packs_install(
         return fail("Install expects the data pack as a raw request body.");
     };
     let parsed = install_request(&request)?;
-    state.install(&parsed, bytes, observe.is_recording())
+    state.install(&parsed, bytes, || observe.is_recording())
 }
 
 #[tauri::command]
@@ -278,7 +337,7 @@ pub fn packs_remove(
     observe: State<'_, ObserveState>,
     name: String,
 ) -> Result<(), CommandError> {
-    state.remove(&name, observe.is_recording())
+    state.remove(&name, || observe.is_recording())
 }
 
 #[cfg(test)]
@@ -357,7 +416,7 @@ mod tests {
     fn installs_a_pack_and_lists_it() {
         let (_dir, state) = state();
         let (bytes, request) = pack("hi4pi-sky", 1);
-        let record = state.install(&request, &bytes, false).unwrap();
+        let record = state.install(&request, &bytes, || false).unwrap();
         assert_eq!((record.name.as_str(), record.version, record.kind.as_str()), ("hi4pi-sky", 1, "hi-cube"));
         assert_eq!(record.sha256, request.sha256);
         assert_eq!(record.size_bytes, bytes.len() as u64);
@@ -370,10 +429,10 @@ mod tests {
     fn reinstall_with_a_higher_version_replaces_the_pack() {
         let (_dir, state) = state();
         let (b1, r1) = pack("hi4pi-sky", 1);
-        state.install(&r1, &b1, false).unwrap();
+        state.install(&r1, &b1, || false).unwrap();
         let first = state.load_hi_cube("hi4pi-sky").unwrap();
         let (b2, r2) = pack("hi4pi-sky", 2);
-        state.install(&r2, &b2, false).unwrap();
+        state.install(&r2, &b2, || false).unwrap();
         let list = state.list();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].version, 2);
@@ -385,11 +444,11 @@ mod tests {
     fn checksum_mismatch_keeps_the_old_pack_and_removes_the_partial() {
         let (_dir, state) = state();
         let (b1, r1) = pack("hi4pi-sky", 1);
-        let old = state.install(&r1, &b1, false).unwrap();
+        let old = state.install(&r1, &b1, || false).unwrap();
         fs::write(state.dir.join("hi4pi-sky.rtpack.partial"), b"stale").unwrap();
         let (b2, mut r2) = pack("hi4pi-sky", 2);
         r2.sha256 = "0".repeat(64);
-        let error = message(state.install(&r2, &b2, false).unwrap_err());
+        let error = message(state.install(&r2, &b2, || false).unwrap_err());
         assert!(error.contains("checksum"), "{error}");
         assert_eq!(files(&state), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
         assert_eq!(state.list(), vec![old]);
@@ -402,7 +461,7 @@ mod tests {
         let (bytes, _) = pack("hi4pi-sky", 1);
         let cut = &bytes[..bytes.len() - 2];
         let request = InstallRequest { name: "hi4pi-sky".into(), version: 1, sha256: sha256_hex(cut) };
-        assert!(message(state.install(&request, cut, false).unwrap_err()).contains("Not a valid data pack"));
+        assert!(message(state.install(&request, cut, || false).unwrap_err()).contains("Not a valid data pack"));
         assert!(files(&state).is_empty());
     }
 
@@ -411,9 +470,9 @@ mod tests {
         let (_dir, state) = state();
         let (bytes, request) = pack("hi4pi-sky", 1);
         let wrong_version = InstallRequest { version: 2, ..request.clone_with() };
-        assert!(message(state.install(&wrong_version, &bytes, false).unwrap_err()).contains("version 1"));
+        assert!(message(state.install(&wrong_version, &bytes, || false).unwrap_err()).contains("version 1"));
         let wrong_name = InstallRequest { name: "other".into(), ..request.clone_with() };
-        assert!(message(state.install(&wrong_name, &bytes, false).unwrap_err()).contains("\"hi4pi-sky\""));
+        assert!(message(state.install(&wrong_name, &bytes, || false).unwrap_err()).contains("\"hi4pi-sky\""));
         assert!(files(&state).is_empty());
     }
 
@@ -429,8 +488,8 @@ mod tests {
         let (bytes, request) = pack("hi4pi-sky", 1);
         for name in ["", "../evil", "a/b", "Upper", "-lead", "a.b", &"a".repeat(65)] {
             let r = InstallRequest { name: name.into(), ..request.clone_with() };
-            assert!(message(state.install(&r, &bytes, false).unwrap_err()).contains("invalid"), "{name}");
-            assert!(state.remove(name, false).is_err(), "{name}");
+            assert!(message(state.install(&r, &bytes, || false).unwrap_err()).contains("invalid"), "{name}");
+            assert!(state.remove(name, || false).is_err(), "{name}");
             assert!(state.load_hi_cube(name).is_err(), "{name}");
         }
         assert!(files(&state).is_empty());
@@ -440,10 +499,10 @@ mod tests {
     fn install_and_remove_are_refused_while_recording() {
         let (_dir, state) = state();
         let (bytes, request) = pack("hi4pi-sky", 1);
-        assert!(message(state.install(&request, &bytes, true).unwrap_err()).contains("recording"));
+        assert!(message(state.install(&request, &bytes, || true).unwrap_err()).contains("recording"));
         assert!(files(&state).is_empty());
-        state.install(&request, &bytes, false).unwrap();
-        assert!(message(state.remove("hi4pi-sky", true).unwrap_err()).contains("recording"));
+        state.install(&request, &bytes, || false).unwrap();
+        assert!(message(state.remove("hi4pi-sky", || true).unwrap_err()).contains("recording"));
         assert_eq!(state.list().len(), 1);
     }
 
@@ -451,23 +510,23 @@ mod tests {
     fn remove_deletes_the_pack_and_its_record() {
         let (_dir, state) = state();
         let (bytes, request) = pack("hi4pi-sky", 1);
-        state.install(&request, &bytes, false).unwrap();
+        state.install(&request, &bytes, || false).unwrap();
         state.load_hi_cube("hi4pi-sky").unwrap();
-        state.remove("hi4pi-sky", false).unwrap();
+        state.remove("hi4pi-sky", || false).unwrap();
         assert!(files(&state).is_empty());
         assert!(state.list().is_empty());
         assert!(state.load_hi_cube("hi4pi-sky").is_err());
-        state.remove("hi4pi-sky", false).unwrap(); // already gone: not an error
+        state.remove("hi4pi-sky", || false).unwrap(); // already gone: not an error
     }
 
     #[test]
     fn list_skips_damaged_records_and_records_without_a_pack() {
         let (_dir, state) = state();
         let (bytes, request) = pack("hi4pi-sky", 1);
-        state.install(&request, &bytes, false).unwrap();
+        state.install(&request, &bytes, || false).unwrap();
         fs::write(state.dir.join("broken.json"), b"{not json").unwrap();
         let (b2, r2) = pack("gone", 1);
-        state.install(&r2, &b2, false).unwrap();
+        state.install(&r2, &b2, || false).unwrap();
         fs::remove_file(state.dir.join("gone.rtpack")).unwrap();
         let names: Vec<String> = state.list().into_iter().map(|p| p.name).collect();
         assert_eq!(names, ["hi4pi-sky"]);
@@ -477,11 +536,11 @@ mod tests {
     fn the_cube_is_cached_until_the_pack_changes() {
         let (_dir, state) = state();
         let (bytes, request) = pack("hi4pi-sky", 1);
-        state.install(&request, &bytes, false).unwrap();
+        state.install(&request, &bytes, || false).unwrap();
         let a = state.load_hi_cube("hi4pi-sky").unwrap();
         assert!(Arc::ptr_eq(&a, &state.load_hi_cube("hi4pi-sky").unwrap()));
         let (b2, r2) = pack("hi4pi-sky", 2);
-        state.install(&r2, &b2, false).unwrap();
+        state.install(&r2, &b2, || false).unwrap();
         assert!(!Arc::ptr_eq(&a, &state.load_hi_cube("hi4pi-sky").unwrap()));
     }
 
@@ -489,7 +548,7 @@ mod tests {
     fn load_refuses_a_pack_that_differs_from_its_record() {
         let (_dir, state) = state();
         let (bytes, request) = pack("hi4pi-sky", 1);
-        state.install(&request, &bytes, false).unwrap();
+        state.install(&request, &bytes, || false).unwrap();
         let (other, _) = pack("hi4pi-sky", 2);
         fs::write(state.dir.join("hi4pi-sky.rtpack"), other).unwrap();
         assert!(message(load_hi_cube(&state.dir, "hi4pi-sky").unwrap_err()).contains("install record"));
@@ -500,7 +559,108 @@ mod tests {
         let (_dir, state) = state();
         let bytes = include_bytes!("../../crates/rt-core/tests/fixtures/hi4pi-test.rtpack");
         let request = InstallRequest { name: "hi4pi-sky-test".into(), version: 1, sha256: sha256_hex(bytes) };
-        let record = state.install(&request, bytes, false).unwrap();
+        let record = state.install(&request, bytes, || false).unwrap();
         assert_eq!(record.header.grid.nl, 90);
+    }
+
+    #[test]
+    fn a_failed_record_write_leaves_the_old_pack_and_record_intact() {
+        let (_dir, state) = state();
+        let (b1, r1) = pack("hi4pi-sky", 1);
+        let old = state.install(&r1, &b1, || false).unwrap();
+        let record_text = fs::read(state.dir.join("hi4pi-sky.json")).unwrap();
+        // A directory in the way makes the record write fail after the pack has been swapped.
+        fs::create_dir(state.dir.join("hi4pi-sky.json.tmp")).unwrap();
+        let (b2, r2) = pack("hi4pi-sky", 2);
+        assert!(message(state.install(&r2, &b2, || false).unwrap_err()).contains("could not be saved"));
+        fs::remove_dir(state.dir.join("hi4pi-sky.json.tmp")).unwrap();
+        assert_eq!(files(&state), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
+        assert_eq!(fs::read(state.dir.join("hi4pi-sky.json")).unwrap(), record_text);
+        assert_eq!(state.list(), vec![old]);
+        assert_eq!(state.load_hi_cube("hi4pi-sky").unwrap().header.version, 1);
+    }
+
+    #[test]
+    fn a_failed_first_install_leaves_nothing() {
+        let (_dir, state) = state();
+        fs::create_dir(state.dir.join("hi4pi-sky.json.tmp")).unwrap();
+        let (bytes, request) = pack("hi4pi-sky", 1);
+        assert!(state.install(&request, &bytes, || false).is_err());
+        fs::remove_dir(state.dir.join("hi4pi-sky.json.tmp")).unwrap();
+        assert!(files(&state).is_empty());
+    }
+
+    #[test]
+    fn startup_restores_a_backup_left_by_an_interrupted_swap() {
+        let (_dir, state) = state();
+        let (b1, r1) = pack("hi4pi-sky", 1);
+        state.install(&r1, &b1, || false).unwrap();
+        // Crash after the new pack went in and before its record: the backup matches the record.
+        let (b2, _) = pack("hi4pi-sky", 2);
+        fs::rename(state.dir.join("hi4pi-sky.rtpack"), state.dir.join("hi4pi-sky.rtpack.bak")).unwrap();
+        fs::write(state.dir.join("hi4pi-sky.rtpack"), b2).unwrap();
+        let reopened = PacksState::open(&state.dir).unwrap();
+        assert_eq!(files(&reopened), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
+        assert_eq!(reopened.load_hi_cube("hi4pi-sky").unwrap().header.version, 1);
+        // A backup that no longer matches the record (crash after the record) is dropped.
+        fs::write(reopened.dir.join("hi4pi-sky.rtpack.bak"), b"old").unwrap();
+        let reopened = PacksState::open(&reopened.dir).unwrap();
+        assert_eq!(files(&reopened), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
+    }
+
+    #[test]
+    fn a_stale_record_temp_is_removed_by_the_next_install() {
+        let (_dir, state) = state();
+        fs::write(state.dir.join("hi4pi-sky.json.tmp"), b"junk").unwrap();
+        let (bytes, request) = pack("hi4pi-sky", 1);
+        state.install(&request, &bytes, || false).unwrap();
+        assert_eq!(files(&state), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
+    }
+
+    #[test]
+    fn recording_is_checked_under_the_write_lock() {
+        let (_dir, state) = state();
+        let (bytes, request) = pack("hi4pi-sky", 1);
+        let held = state.try_write().expect("lock is free");
+        assert!(state.try_write().is_none());
+        drop(held);
+        // The check runs while the lock is held, so a recording cannot start in between.
+        let held_during_install = std::cell::Cell::new(false);
+        state
+            .install(&request, &bytes, || {
+                held_during_install.set(state.try_write().is_none());
+                false
+            })
+            .unwrap();
+        assert!(held_during_install.get());
+        held_during_install.set(false);
+        state
+            .remove("hi4pi-sky", || {
+                held_during_install.set(state.try_write().is_none());
+                false
+            })
+            .unwrap();
+        assert!(held_during_install.get());
+    }
+
+    #[test]
+    fn the_record_serializes_as_the_shared_fixture() {
+        let record = InstalledPack {
+            name: "hi4pi-sky".into(),
+            version: 1,
+            kind: "hi-cube".into(),
+            sha256: "ab".repeat(32),
+            size_bytes: 1234,
+            installed_at: "2026-12-08T12:00:00Z".into(),
+            header: header("hi4pi-sky", 1),
+        };
+        let json = serde_json::to_value(&record).unwrap();
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/installed-pack.json");
+        if std::env::var_os("UPDATE_FIXTURES").is_some() {
+            fs::write(path, serde_json::to_string_pretty(&json).unwrap() + "\n").unwrap();
+        }
+        let fixture: serde_json::Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(json, fixture);
+        assert_eq!(serde_json::from_value::<InstalledPack>(fixture).unwrap(), record);
     }
 }

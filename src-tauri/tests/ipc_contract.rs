@@ -396,6 +396,18 @@ fn packs_install_list_remove_round_trip() {
 }
 
 #[test]
+fn recording_is_refused_while_a_pack_is_being_installed() {
+    use tauri::Manager;
+    let harness = Harness::new();
+    let packs = harness.app.state::<PacksState>();
+    let busy = packs.try_write().unwrap();
+    let error = harness.call("observe_start", harness.body("observe_start")).unwrap_err();
+    assert!(error.as_str().unwrap().contains("data pack is being installed"), "{error}");
+    drop(busy);
+    harness.ok("observe_start");
+}
+
+#[test]
 fn packs_install_is_refused_while_recording() {
     let harness = Harness::new();
     let finished = harness.finished_events();

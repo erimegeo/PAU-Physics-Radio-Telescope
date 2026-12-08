@@ -4,6 +4,7 @@ const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args), isTauri: () => true }));
 
 import * as api from "./api";
+import fixture from "../../src-tauri/tests/fixtures/installed-pack.json";
 
 beforeEach(() => {
   invoke.mockReset();
@@ -21,5 +22,22 @@ describe("packsInstall", () => {
     const header = options.headers["x-pack"] as string;
     expect(header).toMatch(/^[A-Za-z0-9\-_.!~*'()%]*$/);
     expect(JSON.parse(decodeURIComponent(header))).toEqual(request);
+  });
+});
+
+describe("InstalledPack record", () => {
+  // The Rust serialization of an InstalledPack is pinned to this file by a test in packs.rs.
+  it("the shared fixture has the shape of the TypeScript type", () => {
+    const pack: api.InstalledPack = fixture;
+    expect(pack.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(typeof pack.sizeBytes).toBe("number");
+    expect(pack.installedAt).toMatch(/Z$/);
+    expect(pack.header.grid.nl).toBe(3);
+    expect(pack.header.velocity.frame).toBe("LSRK");
+    expect(pack.header.resolution.velocityBin).toBe(2);
+    expect(pack.header.source.attribution).toBe("");
+    expect(Object.keys(pack).sort()).toEqual(
+      ["header", "installedAt", "kind", "name", "sha256", "sizeBytes", "version"],
+    );
   });
 });
