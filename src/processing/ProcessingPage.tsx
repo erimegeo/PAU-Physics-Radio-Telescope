@@ -3,7 +3,7 @@
  * spectrum (or the waterfall) and the range editor in the plots, and the pipeline's steps in the right
  * panel. Every change re-runs `process_observation` after 150 ms of quiet, one run at a time; the last
  * result stays on screen until a newer one arrives, and a stored run is shown at once when an observation
- * is opened.
+ * is opened. The rotation curve is read again whenever a run is shown or the constants change.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -16,19 +16,24 @@ import {
   processingExportCsv,
   processingGet,
   processingSuggestSameReference,
+  processingTangents,
+  processingTangentsExportCsv,
   processObservation,
   type ProcessResponse,
   type ProcessRequest,
   type SameReferenceRequest,
   type SpectrumRange,
+  type TangentPoint,
 } from "./api";
 import { csvFileName, processingCsv } from "./csv";
-import { buildRequest, errorStep, formFromRequest, initialForm, targetOf, type ProcessingForm, type RequestContext } from "./form";
+import { buildRequest, CONSTANTS, errorStep, formFromRequest, initialForm, targetOf, type ProcessingForm, type RequestContext } from "./form";
 import { DEFAULT_OVERLAYS, type Run, type Stage } from "./plotData";
 import { ProcessingInspector, type SuggestionState } from "./ProcessingInspector";
 import { ProcessingPlots, type View } from "./ProcessingPlots";
 import { ProcessingToolbar } from "./ProcessingToolbar";
 import { addBand, outsideOf, type Bands } from "./ranges";
+import { RotationCurve } from "./RotationCurve";
+import { curveCsv, curveFileName } from "./curve";
 import { LatestRunner } from "./runner";
 import { useRecording } from "./useRecording";
 
@@ -55,6 +60,8 @@ export function ProcessingPage() {
   const [suggestion, setSuggestion] = useState<SuggestionState>({ kind: "idle" });
   const [downloading, setDownloading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [curve, setCurve] = useState<{ points: TangentPoint[] | null; error: string | null }>({ points: null, error: null });
+  const [exportingCurve, setExportingCurve] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const runner = useRef(new LatestRunner<ProcessRequest, ProcessResponse>(processObservation, DEBOUNCE_MS)).current;
   const suggester = useRef(new LatestRunner<SameReferenceRequest, SpectrumRange[]>(processingSuggestSameReference, DEBOUNCE_MS)).current;
@@ -220,6 +227,28 @@ export function ProcessingPage() {
     update(patch);
   };
 
+  // The curve follows the Tangent point constants (IAU while no observation is open) and every shown run,
+  // whose processing.json is written before the run returns.
+  const preset = form?.constants ?? "iau";
+  const shownRun = run ? `${run.request.id} ${run.processedAt}` : "";
+  useEffect(() => {
+    if (!insideTauri()) return;
+    let current = true;
+    const { r0Kpc, v0Kms } = CONSTANTS[preset];
+    processingTangents(r0Kpc, v0Kms).then(
+      (points) => current && setCurve({ points, error: null }),
+      (error) => current && setCurve({ points: null, error: describeError(error) }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [preset, shownRun]);
+
+  const open = (id: string) => {
+    setSelectedId(id);
+    setNotice(null);
+  };
+
   const download = async () => {
     setDownloading(true);
     const error = await library.download(selectedId);
@@ -227,18 +256,24 @@ export function ProcessingPage() {
     setNotice(error ? { kind: "error", text: `Could not download the observation: ${error}` } : null);
   };
 
-  const exportCsv = async () => {
-    if (!run || !meta) return;
-    setExporting(true);
+  const saveCsv = async (save: () => Promise<string | null>, setBusy: (busy: boolean) => void) => {
+    setBusy(true);
     setNotice(null);
     try {
-      const path = await processingExportCsv(csvFileName(meta), processingCsv(meta, run));
+      const path = await save();
       if (path) setNotice({ kind: "ok", text: `Saved: ${path}` });
     } catch (error) {
       setNotice({ kind: "error", text: `Could not save the CSV: ${describeError(error)}` });
     } finally {
-      setExporting(false);
+      setBusy(false);
     }
+  };
+  const exportCsv = () => {
+    if (run && meta) void saveCsv(() => processingExportCsv(csvFileName(meta), processingCsv(meta, run)), setExporting);
+  };
+  const exportCurve = () => {
+    const points = curve.points;
+    if (points) void saveCsv(() => processingTangentsExportCsv(curveFileName(preset), curveCsv(points, preset)), setExportingCurve);
   };
 
   const placeholder = !insideTauri()
@@ -260,10 +295,7 @@ export function ProcessingPage() {
         <ProcessingToolbar
           entries={entries}
           selectedId={selectedId}
-          onSelect={(id) => {
-            setSelectedId(id);
-            setNotice(null);
-          }}
+          onSelect={open}
           onDownload={entry && !entry.local && entry.canDownload ? download : null}
           downloading={downloading || library.busyIds.has(selectedId)}
           stage={stage}
@@ -309,6 +341,17 @@ export function ProcessingPage() {
         onBands={changeBands}
         canAddReference={form?.referenceKind === "same"}
         referenceRoom={referenceRoom}
+        curve={
+          <RotationCurve
+            points={insideTauri() ? curve.points : []}
+            error={curve.error}
+            preset={preset}
+            openId={selectedId}
+            onOpen={open}
+            onExport={exportCurve}
+            exporting={exportingCurve}
+          />
+        }
         messages={
           notice && (
             <p className={`banner ${notice.kind} live-banner`} role={notice.kind === "ok" ? "status" : "alert"}>

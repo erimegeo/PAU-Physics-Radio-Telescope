@@ -23,39 +23,51 @@ const PACK_BYTES: &[u8] = include_bytes!("../../crates/rt-core/tests/fixtures/hi
 /// 2026-12-08 00:00 UTC.
 const DEC_8_2026: f64 = 1_796_688_000.0;
 /// `SyntheticParams::default()`.
-const T_SYS_K: f64 = 150.0;
-const ETA: f64 = 0.7;
+pub(super) const T_SYS_K: f64 = 150.0;
+pub(super) const ETA: f64 = 0.7;
 
-/// A temporary store and pack folder with the test pack installed.
-struct Lab {
+/// A temporary store and pack folder with a pack installed (the test pack unless given).
+pub(super) struct Lab {
     _dir: tempfile::TempDir,
-    store: Store,
-    packs: PacksState,
-    cube: Arc<HiCube>,
+    pub(super) store: Store,
+    pub(super) packs: PacksState,
+    pub(super) cube: Arc<HiCube>,
+    /// Name of the installed pack, from its header.
+    pub(super) pack: String,
     sha256: String,
 }
 
 impl Lab {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
+        Self::with_pack(PACK_BYTES)
+    }
+
+    pub(super) fn with_pack(bytes: &[u8]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().join("observations")).unwrap();
         let packs = PacksState::open(dir.path().join("packs")).unwrap();
-        let sha256: String = Sha256::digest(PACK_BYTES).iter().map(|b| format!("{b:02x}")).collect();
-        let install = InstallRequest { name: PACK.into(), version: 1, sha256: sha256.clone() };
-        packs.install(&install, PACK_BYTES, || false).unwrap();
-        let (cube, _) = packs.load_hi_cube_with_sha(PACK).unwrap();
-        Self { _dir: dir, store, packs, cube, sha256 }
+        let sha256: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let header = HiCube::parse(bytes).unwrap().header;
+        let install = InstallRequest { name: header.name.clone(), version: header.version, sha256: sha256.clone() };
+        packs.install(&install, bytes, || false).unwrap();
+        let (cube, _) = packs.load_hi_cube_with_sha(&header.name).unwrap();
+        Self { _dir: dir, store, packs, cube, pack: header.name, sha256 }
     }
 
     /// Parameters with the pack sky (η = 0.7); otherwise `SyntheticParams::default()`.
-    fn sky(&self, seed: u32) -> SyntheticParams {
-        let sky = PackSky { name: PACK.into(), version: 1, sha256: self.sha256.clone(), eta: ETA };
+    pub(super) fn sky(&self, seed: u32) -> SyntheticParams {
+        let sky = PackSky {
+            name: self.pack.clone(),
+            version: self.cube.header.version,
+            sha256: self.sha256.clone(),
+            eta: ETA,
+        };
         SyntheticParams { seed, sky: Some(sky), ..SyntheticParams::default() }
     }
 
     /// Records `n` spectra from Denizli with a 4 m dish, the first integration starting at `start`
     /// (Unix s), and returns the observation ID.
-    fn record(&self, params: SyntheticParams, pointing: Pointing, start: i64, n: usize) -> String {
+    pub(super) fn record(&self, params: SyntheticParams, pointing: Pointing, start: i64, n: usize) -> String {
         self.record_with_dish(params, pointing, start, n, 4.0)
     }
 
@@ -101,7 +113,7 @@ impl Lab {
     }
 
     /// Processes a request given as the UI's JSON and saves `processing.json`.
-    fn run(&self, request: &Value) -> Result<ProcessResponse, String> {
+    pub(super) fn run(&self, request: &Value) -> Result<ProcessResponse, String> {
         let request: ProcessRequest = serde_json::from_value(request.clone()).unwrap();
         process_and_save(&self.store, &self.packs, request).map_err(|e| match e {
             CommandError::Message(m) => m,
@@ -110,19 +122,19 @@ impl Lab {
     }
 }
 
-fn tracking(l_deg: f64, b_deg: f64) -> Pointing {
+pub(super) fn tracking(l_deg: f64, b_deg: f64) -> Pointing {
     let target = TargetCoordinate { frame: TargetFrame::Galactic, lon_deg: l_deg, lat_deg: b_deg };
     Pointing { mode: MountMode::Tracking, azimuth_deg: 0.0, elevation_deg: 0.0, target: Some(target) }
 }
 
 /// First transit of (l, b) over Denizli after 2026-12-08 00:00 UTC (Unix s).
-fn transit(l_deg: f64, b_deg: f64) -> f64 {
+pub(super) fn transit(l_deg: f64, b_deg: f64) -> f64 {
     let e = galactic_to_equatorial(Galactic { l_deg, b_deg });
     (next_transit(e, &Site::default(), julian_date(DEC_8_2026)).jd - 2_440_587.5) * 86400.0
 }
 
 /// The UI defaults with the given line window.
-fn params(window: Value) -> Value {
+pub(super) fn params(window: Value) -> Value {
     json!({
         "maskK": 5.0, "maskWindow": 61, "baselineDegree": 1, "lineWindowKms": window, "eta": ETA, "r0Kpc": 8.5,
         "v0Kms": 220.0, "tangentSmoothingKms": 2.5
@@ -141,7 +153,7 @@ fn in_window(r: &Processed) -> Vec<(f64, f64)> {
 
 /// The tangent method on the noise-free model, as the data went through it: η·T_B sampled on the
 /// result's grid and coverage, the same boxcar, window and threshold (the spec's "same threshold").
-fn noise_free_v_max(r: &Processed, model: &Profile) -> f64 {
+pub(super) fn noise_free_v_max(r: &Processed, model: &Profile) -> f64 {
     let tangent = r.tangent.unwrap();
     let v: Vec<f64> = (0..r.t_b.len()).map(|j| r.velocity.v0_kms + j as f64 * r.velocity.dv_kms).collect();
     let t_b: Vec<f64> = v.iter().map(|v| model.at(*v) / ETA).collect();
@@ -823,4 +835,72 @@ fn reference_suggest_checks_the_dish_and_the_rest_frequency() {
     assert_eq!(message(request(f64::NAN, None)), "Dish diameter must be between 0.3 and 100 meters.");
     assert_eq!(message(request(4.0, Some(1e9 * 3.0))), "Rest frequency must be 24 MHz to 2.2 GHz.");
     assert!(suggest(&lab.packs, &request(100.0, Some(24e6))).unwrap().is_some());
+}
+
+/// The rotation curve takes the stored tangent result of every processed observation, with R and V for
+/// the requested constants; runs without a tangent, damaged files and unprocessed observations add nothing.
+#[test]
+fn the_rotation_curve_lists_the_stored_tangents_with_the_requested_constants() {
+    let lab = Lab::new();
+    let record = |seed| {
+        lab.record(SyntheticParams { seed, ..SyntheticParams::default() }, Pointing::default(), 1_796_700_000, 2)
+    };
+    let (with, without, damaged, _unprocessed) = (record(81), record(82), record(83), record(84));
+    let ProcessingFile { mut request, response, .. } = sample_file();
+    request.id = with.clone();
+    save(&lab.store, request.clone(), response.clone());
+    let mut no_tangent = response.clone();
+    no_tangent.result.tangent = None;
+    no_tangent.result.tangent_note = Some("No tangent velocity.".into());
+    request.id = without;
+    save(&lab.store, request, no_tangent);
+    lab.store.write_processing(&damaged, b"{\"schemaVersion\": 1").unwrap();
+
+    let started_at = lab.store.get(&with).unwrap().meta.started_at;
+    let sin_l = 30f64.to_radians().sin();
+    for (r0, v0) in [(8.5, 220.0), (8.15, 236.0)] {
+        let points = tangents(&lab.store, r0, v0).unwrap();
+        let want = TangentPoint {
+            id: with.clone(),
+            target_name: "test".into(),
+            started_at: started_at.clone(),
+            l_deg: 30.0,
+            b_deg: 0.25,
+            v_max_kms: 110.0,
+            smoothing_kms: 2.5,
+            threshold_k: 1.0,
+            r_kpc: r0 * sin_l,
+            v_kms: 110.0 + v0 * sin_l,
+        };
+        assert_eq!(points, [want]);
+    }
+    for (r0, v0) in [(0.0, 220.0), (8.5, f64::NAN), (-8.5, 220.0), (8.5, 0.0)] {
+        let error = tangents(&lab.store, r0, v0).unwrap_err();
+        assert!(
+            matches!(error, CommandError::Message(m) if m == "R0 and V0 must be finite numbers greater than zero.")
+        );
+    }
+}
+
+#[test]
+fn a_tangent_point_serializes_as_the_shared_fixture() {
+    let point = TangentPoint {
+        id: "33333333-3333-4333-8333-333333333333".into(),
+        target_name: "l = 30°".into(),
+        started_at: "2026-12-08T20:00:00.000Z".into(),
+        l_deg: 30.0,
+        b_deg: 0.25,
+        v_max_kms: 110.0,
+        smoothing_kms: 2.5,
+        threshold_k: 1.0,
+        r_kpc: 4.25,
+        v_kms: 220.0,
+    };
+    let json = serde_json::to_value(&point).unwrap();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tangent-point.json");
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        std::fs::write(path, serde_json::to_string_pretty(&json).unwrap() + "\n").unwrap();
+    }
+    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(json, fixture);
 }

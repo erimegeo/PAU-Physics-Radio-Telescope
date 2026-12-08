@@ -40,6 +40,7 @@ const calls: { [Command in keyof Fixtures]: (body: Fixtures[Command]) => Promise
   reference_suggest: (body) => processingApi.referenceSuggest(body.request),
   processing_suggest_same_reference: (body) =>
     processingApi.processingSuggestSameReference(body.request as processingApi.SameReferenceRequest),
+  processing_tangents: (body) => processingApi.processingTangents(body.r0Kpc, body.v0Kms),
 };
 
 beforeEach(() => {

@@ -94,5 +94,6 @@
       "pack": "hi4pi-sky",
       "durationS": 600
     }
-  }
+  },
+  "processing_tangents": { "r0Kpc": 8.5, "v0Kms": 220 }
 }

@@ -83,10 +83,19 @@ export const FIELD_STEP: Record<FormKey, Step> = {
   smoothing: "tangent",
 };
 
-/** Galactocentric distance and circular speed of the Sun. IAU is the default (ruling R13). */
-export const CONSTANTS: Record<ConstantsPreset, { r0Kpc: number; v0Kms: number; label: string }> = {
-  iau: { r0Kpc: DEFAULT_PARAMS.r0Kpc, v0Kms: DEFAULT_PARAMS.v0Kms, label: "IAU: 8.5 kpc, 220 km/s (Kerr and Lynden-Bell 1986)" },
-  reid: { r0Kpc: 8.15, v0Kms: 236, label: "Reid et al. 2019: 8.15 kpc, 236 km/s" },
+/**
+ * Galactocentric distance and circular speed of the Sun. IAU is the default (ruling R13). `label` is the
+ * select's text, `name` the short one of the rotation curve's model, `source` the reference.
+ */
+export const CONSTANTS: Record<ConstantsPreset, { r0Kpc: number; v0Kms: number; label: string; name: string; source: string }> = {
+  iau: {
+    r0Kpc: DEFAULT_PARAMS.r0Kpc,
+    v0Kms: DEFAULT_PARAMS.v0Kms,
+    label: "IAU: 8.5 kpc, 220 km/s (Kerr and Lynden-Bell 1986)",
+    name: "IAU",
+    source: "IAU values of Kerr and Lynden-Bell 1986, MNRAS 221, 1023",
+  },
+  reid: { r0Kpc: 8.15, v0Kms: 236, label: "Reid et al. 2019: 8.15 kpc, 236 km/s", name: "Reid et al. 2019", source: "Reid et al. 2019, ApJ 885, 131" },
 };
 
 export const NUMBER_MESSAGE = "Enter a number (for example 45 or 0.5).";

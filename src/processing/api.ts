@@ -1,7 +1,8 @@
 /**
  * Bindings for the processing commands (`src-tauri/src/processing_cmd.rs`). Command names and request
  * bodies are checked on both sides against the contract `src-tauri/tests/fixtures/ipc.json`; the
- * `processing.json` shape against `src-tauri/tests/fixtures/processing-file.json`.
+ * `processing.json` shape against `src-tauri/tests/fixtures/processing-file.json`, a rotation-curve point
+ * against `src-tauri/tests/fixtures/tangent-point.json`.
  */
 
 import { invoke } from "@tauri-apps/api/core";
@@ -214,4 +215,34 @@ export function processingSuggestSameReference(request: SameReferenceRequest): P
 /** Saves CSV text through a save dialog proposing `fileName`; the saved path, or `null` if cancelled. */
 export function processingExportCsv(fileName: string, csv: string): Promise<string | null> {
   return invoke<string | null>("processing_export_csv", { fileName, csv });
+}
+
+/** One point of the rotation curve: an observation's stored tangent result. */
+export type TangentPoint = {
+  id: string;
+  targetName: string;
+  startedAt: string;
+  /** Mean direction of the ON spectra; its l is the one of the tangent point. */
+  lDeg: number;
+  bDeg: number;
+  vMaxKms: number;
+  smoothingKms: number;
+  thresholdK: number;
+  /** R0·sin l with the requested R0 [kpc]. */
+  rKpc: number;
+  /** v_max + V0·sin l with the requested V0 [km/s]. */
+  vKms: number;
+};
+
+/**
+ * Every local observation whose `processing.json` has a tangent result, sorted by R, with R and V for these
+ * constants; damaged files and runs without a tangent are left out.
+ */
+export function processingTangents(r0Kpc: number, v0Kms: number): Promise<TangentPoint[]> {
+  return invoke<TangentPoint[]>("processing_tangents", { r0Kpc, v0Kms });
+}
+
+/** Saves the rotation curve's CSV through a save dialog proposing `fileName`; the saved path, or `null` if cancelled. */
+export function processingTangentsExportCsv(fileName: string, csv: string): Promise<string | null> {
+  return invoke<string | null>("processing_tangents_export_csv", { fileName, csv });
 }

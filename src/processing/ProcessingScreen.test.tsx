@@ -66,6 +66,7 @@ function plots(stage: Stage, overrides: Partial<Parameters<typeof ProcessingPlot
       canAddReference={false}
       referenceRoom
       messages={null}
+      curve={null}
       {...overrides}
     />,
   );
@@ -151,9 +152,9 @@ describe("main pane by stage", () => {
     expect(html).not.toContain('<path class="series context"');
   });
 
-  it("leaves the rotation curve pane for later and edits the ranges below", () => {
-    const html = plots("calibrated");
-    expect(html).toContain("The rotation curve appears here once observations have a tangent result.");
+  it("places the rotation curve pane it is given and edits the ranges below", () => {
+    const html = plots("calibrated", { curve: <section id="curve-pane" /> });
+    expect(html).toContain('<section id="curve-pane"></section>');
     expect(html).toContain(">Add ON<");
     expect(html).not.toContain(">Add reference<");
     expect(plots("calibrated", { canAddReference: true })).toContain(">Add reference<");

@@ -6,6 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(
 import * as api from "./api";
 import fixtures from "../../src-tauri/tests/fixtures/ipc.json";
 import file from "../../src-tauri/tests/fixtures/processing-file.json";
+import point from "../../src-tauri/tests/fixtures/tangent-point.json";
 
 beforeEach(() => {
   invoke.mockReset();
@@ -82,7 +83,24 @@ describe("processing.json", () => {
   });
 });
 
+describe("rotation curve", () => {
+  // The Rust serialization of a TangentPoint is pinned to this file by a test in processing_cmd_tests.rs.
+  it("a point has the keys of the TypeScript type", () => {
+    expect(sorted(point)).toEqual(
+      keys<api.TangentPoint>({
+        id: true, targetName: true, startedAt: true, lDeg: true, bDeg: true, vMaxKms: true, smoothingKms: true, thresholdK: true,
+        rKpc: true, vKms: true,
+      }),
+    );
+  });
+});
+
 describe("bindings", () => {
+  it("processingTangentsExportCsv passes the file name and the text (outside the contract file: it opens a dialog)", async () => {
+    await api.processingTangentsExportCsv("curve.csv", "a,b\n");
+    expect(invoke).toHaveBeenCalledWith("processing_tangents_export_csv", { fileName: "curve.csv", csv: "a,b\n" });
+  });
+
   it("processingExportCsv passes the file name and the text (outside the contract file: it opens a dialog)", async () => {
     await api.processingExportCsv("profile.csv", "a,b\n");
     expect(invoke).toHaveBeenCalledWith("processing_export_csv", { fileName: "profile.csv", csv: "a,b\n" });

@@ -39,6 +39,8 @@ pub fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         processing_cmd::processing_export_csv,
         processing_cmd::reference_suggest,
         processing_cmd::processing_suggest_same_reference,
+        processing_cmd::processing_tangents,
+        processing_cmd::processing_tangents_export_csv,
     ])
 }
 

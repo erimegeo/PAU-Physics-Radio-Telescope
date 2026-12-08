@@ -2499,6 +2499,37 @@ tbody tr:hover td {
   border-left: 1px solid var(--grid);
 }
 
+/* Rotation curve: one point per observation; the open one is larger and ringed. */
+.plot .curve-point {
+  fill: var(--series-1);
+  stroke: var(--card);
+  stroke-width: 1.5;
+  cursor: pointer;
+}
+
+.plot .curve-point.open {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.plot .curve-point:focus-visible {
+  outline: none;
+  stroke: var(--series-2);
+  stroke-width: 3;
+}
+
+/* The model's key in the plot's top margin, right-aligned; it wraps rather than cover the axis title. */
+.curve-legend {
+  position: absolute;
+  top: 0;
+  right: 16px;
+  max-width: calc(100% - 140px);
+  text-align: right;
+  font-size: 0.75rem;
+  color: var(--muted);
+  pointer-events: none;
+}
+
 .processing-picker select {
   max-width: 220px;
   text-overflow: ellipsis;

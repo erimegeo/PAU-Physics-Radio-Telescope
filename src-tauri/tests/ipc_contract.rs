@@ -672,6 +672,15 @@ fn processing_suggest_same_reference_answers_with_one_range() {
 }
 
 #[test]
+fn processing_tangents_lists_the_rotation_curve_or_refuses_the_constants() {
+    let harness = Harness::new();
+    // No observation has a tangent result yet (the points themselves: processing_cmd_tests.rs).
+    assert_eq!(harness.ok("processing_tangents"), json!([]));
+    let error = harness.call("processing_tangents", json!({ "r0Kpc": 0, "v0Kms": 220 })).unwrap_err();
+    assert_eq!(error, "R0 and V0 must be finite numbers greater than zero.");
+}
+
+#[test]
 fn the_reference_flag_is_stored_in_meta() {
     let harness = Harness::new();
     let finished = harness.finished_events();

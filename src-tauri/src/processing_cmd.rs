@@ -1,5 +1,6 @@
 //! Processing commands: `process_observation` runs `rt_core::processing::process` on recordings from
-//! the local store and keeps the run in the observation's `processing.json`; `processing_get` reads it.
+//! the local store and keeps the run in the observation's `processing.json`; `processing_get` reads it;
+//! `processing_tangents` collects the tangent results of every local observation for the rotation curve.
 //!
 //! This module adds what the pure pipeline takes as input:
 //!
@@ -598,6 +599,57 @@ pub fn read(store: &Store, id: &str) -> Result<Option<ProcessingFile>, CommandEr
     }
 }
 
+/// One point of the rotation curve: an observation's stored tangent result, with R and V for the
+/// constants asked for.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TangentPoint {
+    pub id: String,
+    pub target_name: String,
+    pub started_at: String,
+    /// Mean direction of the ON spectra; its l is the one of the tangent point.
+    pub l_deg: f64,
+    pub b_deg: f64,
+    pub v_max_kms: f64,
+    pub smoothing_kms: f64,
+    pub threshold_k: f64,
+    /// R0·sin l (kpc).
+    pub r_kpc: f64,
+    /// v_max + V0·sin l (km/s).
+    pub v_kms: f64,
+}
+
+/// Every local observation whose `processing.json` holds a tangent result, sorted by R, with
+/// R = R0·sin l and V = v_max + V0·sin l recomputed for `r0_kpc` and `v0_kms`, so that all points use
+/// one set of constants. Damaged files and runs without a tangent are skipped.
+pub fn tangents(store: &Store, r0_kpc: f64, v0_kms: f64) -> Result<Vec<TangentPoint>, CommandError> {
+    if !([r0_kpc, v0_kms].iter().all(|v| v.is_finite() && *v > 0.0)) {
+        return fail("R0 and V0 must be finite numbers greater than zero.");
+    }
+    let mut points: Vec<TangentPoint> = (store.list()?.observations.into_iter())
+        .filter_map(|observation| {
+            let response = read(store, &observation.meta.id).ok().flatten()?.response;
+            let tangent = response.result.tangent?;
+            let Direction { l_deg, b_deg } = response.direction;
+            let sin_l = l_deg.to_radians().sin();
+            Some(TangentPoint {
+                id: observation.meta.id,
+                target_name: observation.meta.target_name,
+                started_at: observation.meta.started_at,
+                l_deg,
+                b_deg,
+                v_max_kms: tangent.v_max_kms,
+                smoothing_kms: tangent.smoothing_kms,
+                threshold_k: tangent.threshold_k,
+                r_kpc: r0_kpc * sin_l,
+                v_kms: tangent.v_max_kms + v0_kms * sin_l,
+            })
+        })
+        .collect();
+    points.sort_by(|a, b| a.r_kpc.total_cmp(&b.r_kpc));
+    Ok(points)
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SuggestRequest {
@@ -718,6 +770,29 @@ pub async fn processing_export_csv<R: Runtime>(
     csv: String,
 ) -> Result<Option<String>, String> {
     crate::commands::save_csv(&app, "Save processed profile", &file_name, &csv)
+}
+
+/// Saves the rotation curve's CSV (built by the interface) through a save dialog, as
+/// [`processing_export_csv`].
+#[tauri::command]
+pub async fn processing_tangents_export_csv<R: Runtime>(
+    app: AppHandle<R>,
+    file_name: String,
+    csv: String,
+) -> Result<Option<String>, String> {
+    crate::commands::save_csv(&app, "Save rotation curve", &file_name, &csv)
+}
+
+/// The rotation curve's points; reads every local `processing.json`, so off the async runtime.
+#[tauri::command]
+pub async fn processing_tangents<R: Runtime>(
+    app: AppHandle<R>,
+    r0_kpc: f64,
+    v0_kms: f64,
+) -> Result<Vec<TangentPoint>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || tangents(app.state::<ObserveState>().store(), r0_kpc, v0_kms))
+        .await
+        .map_err(|e| CommandError::Message(format!("Reading the rotation curve stopped unexpectedly: {e}")))?
 }
 
 #[tauri::command]

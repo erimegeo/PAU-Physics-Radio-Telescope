@@ -1,6 +1,6 @@
 /**
  * Plot area of the processing screen: the selected stage's spectrum or the ON recording's waterfall on
- * top; below, the waterfall where the ranges are edited and the rotation curve (Task 5).
+ * top; below, the waterfall where the ranges are edited and the rotation curve (`curve`).
  */
 
 import { useState, type ReactNode } from "react";
@@ -43,6 +43,8 @@ type Props = {
   /** A reference range fits beside the ON ranges. */
   referenceRoom: boolean;
   messages: ReactNode;
+  /** The rotation curve pane. */
+  curve: ReactNode;
 };
 
 function Spectrum({ meta, placeholder, run, stage, overlays, onOverlay }: Pick<Props, "meta" | "placeholder" | "run" | "stage" | "overlays" | "onOverlay">) {
@@ -121,7 +123,7 @@ function WaterfallBody({ meta, recording, children }: { meta: ObservationMeta | 
 }
 
 export function ProcessingPlots(props: Props) {
-  const { meta, view, recording, bands, onBands, canAddReference, referenceRoom, messages } = props;
+  const { meta, view, recording, bands, onBands, canAddReference, referenceRoom, messages, curve } = props;
   const [showFlags, setShowFlags] = useState(true);
   const [selected, setSelected] = useState<Band | null>(null);
   const n = recording.data?.count ?? 0;
@@ -211,14 +213,7 @@ export function ProcessingPlots(props: Props) {
         </WaterfallBody>
       </section>
 
-      <section className="live-pane processing-curve" aria-labelledby="processing-curve-title">
-        <div className="pane-head">
-          <h2 id="processing-curve-title">Rotation curve</h2>
-        </div>
-        <div className="pane-body">
-          <p className="pane-empty">The rotation curve appears here once observations have a tangent result.</p>
-        </div>
-      </section>
+      {curve}
     </div>
   );
 }
