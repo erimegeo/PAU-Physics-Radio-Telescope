@@ -7,11 +7,28 @@
 //! Each HI component i is a Gaussian of peak A_i, offset δ_i and width FWHM_i; n_k ~ N(0, 1).
 //! The noise term is the radiometer equation (S21). The bandpass G is not removed, so the
 //! output is in raw units. The spectra are representative, not a measurement.
+//!
+//! With a pack sky ([`PackSky`], [`SyntheticSource::with_sky`]) the line term is instead the antenna
+//! temperature T_A(ν_k) = η·T_B(v_topo(ν_k) + Δv_LSR), and the Gaussian components are ignored. T_B is
+//! the pack's beam-convolved profile ([`crate::sky::beam_profile`]) toward the beam direction at the
+//! spectrum's mid time t_k = start + (k + ½)·t, v_topo = c·(ν0 − ν)/ν0 (radio convention), Δv_LSR is
+//! [`crate::astro::lsr_correction_kms`] at t_k and η the main-beam efficiency (stray radiation from
+//! the sidelobes is not modelled). Below the horizon T_A = 0.
+
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::constants::HI_REST_HZ;
+use crate::astro::{
+    Equatorial, Galactic, Horizontal, galactic_to_equatorial, julian_date, lsr_correction_kms, separation_deg,
+    to_equatorial, to_galactic, to_horizontal,
+};
+use crate::constants::{C, HI_REST_HZ};
 use crate::fft::{sk_is_flagged, sk_null_sample, sk_thresholds, spectral_kurtosis};
+use crate::observation::{MountMode, Pointing, Site, TargetFrame};
+use crate::pack::HiCube;
+use crate::processing::Profile;
+use crate::sky::{beam_fwhm_deg, beam_profile};
 use crate::spectrum::{Integration, SourceKind, SpectrumFormat, SpectrumSource, Unit, pack_flags};
 use crate::validation::FieldError;
 
@@ -23,6 +40,10 @@ const MAX_BURSTS_PER_MINUTE: f64 = 600.0;
 
 /// Maximum number of Gaussian HI components.
 pub const MAX_COMPONENTS: usize = 8;
+
+/// A pack sky's profile is recomputed once the beam has moved more than this from where it was last
+/// computed (deg); far below the 3.7 deg beam of a 4 m dish.
+const PROFILE_STEP_DEG: f64 = 0.1;
 
 /// Gaussian HI emission component.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -54,6 +75,32 @@ pub struct RfiInjection {
     pub burst_k: f64,
 }
 
+/// HI sky from an installed data pack, in place of the Gaussian components.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackSky {
+    /// Pack name and version as in the pack header.
+    pub name: String,
+    pub version: u32,
+    /// SHA-256 of the pack file (hex); the caller checks it when installing the pack.
+    pub sha256: String,
+    /// Main-beam efficiency η: T_A = η·T_B, 0 < η ≤ 1.
+    pub eta: f64,
+}
+
+/// What a pack sky needs besides the parameters: the pack, and where, when and how the dish points.
+#[derive(Debug, Clone)]
+pub struct SkyContext {
+    pub cube: Arc<HiCube>,
+    pub site: Site,
+    pub pointing: Pointing,
+    /// Start of the first integration (Unix time, s).
+    pub start_unix_s: f64,
+    pub dish_diameter_m: f64,
+    /// Rest frequency ν0 of the line (Hz); sets the beam width and the velocity axis.
+    pub rest_hz: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyntheticParams {
@@ -70,6 +117,9 @@ pub struct SyntheticParams {
     /// Injected interference; `None` leaves the spectra clean.
     #[serde(default)]
     pub rfi: Option<RfiInjection>,
+    /// HI sky from a data pack; `None` uses `components`.
+    #[serde(default)]
+    pub sky: Option<PackSky>,
 }
 
 impl Default for SyntheticParams {
@@ -86,6 +136,7 @@ impl Default for SyntheticParams {
             ],
             seed: 1,
             rfi: None,
+            sky: None,
         }
     }
 }
@@ -156,6 +207,19 @@ impl SyntheticParams {
                     "synthetic.rfi",
                     "Interference values must be finite and zero or more, the burst width greater than zero, the carrier within the band and at most 600 bursts per minute.",
                 ));
+            }
+        }
+
+        if let Some(sky) = &self.sky {
+            if !(sky.eta > 0.0 && sky.eta <= 1.0) {
+                errors.push(FieldError::new(
+                    "synthetic.sky.eta",
+                    "Main-beam efficiency must be greater than 0 and at most 1.",
+                ));
+            }
+            if !(sky.sha256.len() == 64 && sky.sha256.bytes().all(|c| c.is_ascii_hexdigit())) {
+                errors
+                    .push(FieldError::new("synthetic.sky.sha256", "The pack checksum must be 64 hexadecimal digits."));
             }
         }
 
@@ -240,11 +304,110 @@ pub struct SyntheticSource {
     last_injection: Vec<f32>,
     last_sk: Vec<f64>,
     blocks_in_burst: Vec<bool>,
+    sky: Option<SkyState>,
+}
+
+#[derive(Debug, Clone)]
+struct SkyState {
+    context: SkyContext,
+    eta: f64,
+    beam_fwhm_deg: f64,
+    /// Beam direction (J2000) where the profile was last computed, and the profile.
+    cached: Option<(Equatorial, Profile)>,
+    computations: u64,
+}
+
+impl SkyState {
+    /// The T_B profile toward the beam direction at `unix_s` and Δv_LSR there (km/s); `None` below
+    /// the horizon. The profile is recomputed only when the direction has moved more than
+    /// [`PROFILE_STEP_DEG`] since it was last computed.
+    fn at(&mut self, unix_s: f64) -> Option<(&Profile, f64)> {
+        let (c, jd) = (&self.context, julian_date(unix_s));
+        let (equatorial, galactic, elevation) = match c.pointing.target {
+            Some(t) if c.pointing.mode == MountMode::Tracking => {
+                let (e, g) = match t.frame {
+                    TargetFrame::Equatorial => {
+                        let e = Equatorial { ra_deg: t.lon_deg, dec_deg: t.lat_deg };
+                        (e, to_galactic(e))
+                    }
+                    TargetFrame::Galactic => {
+                        let g = Galactic { l_deg: t.lon_deg, b_deg: t.lat_deg };
+                        (galactic_to_equatorial(g), g)
+                    }
+                };
+                (e, g, to_horizontal(e, &c.site, jd).el_deg)
+            }
+            _ => {
+                let h = Horizontal { az_deg: c.pointing.azimuth_deg, el_deg: c.pointing.elevation_deg };
+                let e = to_equatorial(h, &c.site, jd);
+                (e, to_galactic(e), h.el_deg)
+            }
+        };
+        if elevation < 0.0 {
+            return None;
+        }
+        let dv = lsr_correction_kms(equatorial, &c.site, jd);
+        if !self.cached.as_ref().is_some_and(|(at, _)| separation_deg(*at, equatorial) <= PROFILE_STEP_DEG) {
+            let sky = beam_profile(&c.cube, galactic.l_deg, galactic.b_deg, self.beam_fwhm_deg);
+            self.cached = Some((equatorial, sky.profile));
+            self.computations += 1;
+        }
+        self.cached.as_ref().map(|(_, profile)| (profile, dv))
+    }
 }
 
 impl SyntheticSource {
+    /// A source with the Gaussian components; parameters with a pack sky need [`Self::with_sky`].
     pub fn new(params: SyntheticParams) -> Result<Self, Vec<FieldError>> {
-        let errors = params.validate();
+        Self::build(params, None)
+    }
+
+    /// A source whose sky comes from the pack in `sky`, which must be the pack `params.sky` names.
+    pub fn with_sky(params: SyntheticParams, sky: SkyContext) -> Result<Self, Vec<FieldError>> {
+        Self::build(params, Some(sky))
+    }
+
+    fn build(params: SyntheticParams, context: Option<SkyContext>) -> Result<Self, Vec<FieldError>> {
+        let mut errors = params.validate();
+        let sky = match (&params.sky, context) {
+            (None, None) => None,
+            (Some(_), None) => {
+                errors.push(FieldError::new(
+                    "synthetic.sky",
+                    "A pack sky needs the installed pack, the site and the pointing.",
+                ));
+                None
+            }
+            (None, Some(_)) => {
+                errors.push(FieldError::new("synthetic.sky", "No pack sky is selected."));
+                None
+            }
+            (Some(pack), Some(c)) => {
+                let header = &c.cube.header;
+                if header.name != pack.name || header.version != pack.version {
+                    errors.push(FieldError::new(
+                        "synthetic.sky",
+                        format!(
+                            "The installed pack is {} version {}, not {} version {}.",
+                            header.name, header.version, pack.name, pack.version
+                        ),
+                    ));
+                }
+                if c.pointing.mode == MountMode::Tracking && c.pointing.target.is_none() {
+                    errors.push(FieldError::new("pointing.target", "Tracking mode requires a target coordinate."));
+                }
+                if !(c.start_unix_s.is_finite()
+                    && [c.dish_diameter_m, c.rest_hz].iter().all(|v| v.is_finite() && *v > 0.0))
+                {
+                    errors.push(FieldError::new(
+                        "synthetic.sky",
+                        "The start time must be finite and the dish diameter and rest frequency greater than zero.",
+                    ));
+                }
+                let beam_fwhm_deg = beam_fwhm_deg(c.dish_diameter_m, c.rest_hz);
+                Some(SkyState { context: c, eta: pack.eta, beam_fwhm_deg, cached: None, computations: 0 })
+            }
+        };
         if !errors.is_empty() {
             return Err(errors);
         }
@@ -256,15 +419,9 @@ impl SyntheticSource {
             integration_s: params.integration_s,
             unit: Unit::Raw,
         };
-        let middle = f64::from(params.channels / 2);
-        let half = f64::from(params.channels) / 2.0;
-        let expected = (0..params.channels)
-            .map(|k| {
-                let x = (f64::from(k) - middle) / half;
-                let sky = sky_temperature(&params.components, format.channel_frequency_hz(k));
-                bandpass(x) * (params.system_temperature_k + sky)
-            })
-            .collect();
+        // With a pack sky the line is set per spectrum; until the first, T_sys alone.
+        let components = if sky.is_some() { &[][..] } else { &params.components[..] };
+        let expected = model_spectrum(&format, params.system_temperature_k, |f| sky_temperature(components, f));
 
         let blocks =
             ((params.integration_s * params.sample_rate_hz / f64::from(params.channels)).round() as u64).max(1);
@@ -291,6 +448,7 @@ impl SyntheticSource {
             params,
             format,
             expected,
+            sky,
         })
     }
 
@@ -310,15 +468,44 @@ impl SyntheticSource {
         &self.params
     }
 
-    /// Noise-free model spectrum G(x_k)·(T_sys + T_HI(ν_k)).
+    /// Noise-free model spectrum G(x_k)·(T_sys + T_HI(ν_k)); with a pack sky, that of the last
+    /// spectrum (T_HI = T_A).
     pub fn expected(&self) -> &[f64] {
         &self.expected
     }
 
-    /// Summed HI line temperature T_HI at the given frequency (K), excluding T_sys.
+    /// Summed HI line temperature T_HI of the Gaussian components at the given frequency (K),
+    /// excluding T_sys; not the pack sky.
     pub fn sky_temperature_k(&self, frequency_hz: f64) -> f64 {
         sky_temperature(&self.params.components, frequency_hz)
     }
+
+    /// With a pack sky, the beam direction (J2000) where the profile was last computed.
+    pub fn profile_direction(&self) -> Option<Equatorial> {
+        self.sky.as_ref()?.cached.as_ref().map(|(at, _)| *at)
+    }
+
+    /// With a pack sky, how many times the beam profile has been computed.
+    pub fn profile_computations(&self) -> u64 {
+        self.sky.as_ref().map_or(0, |s| s.computations)
+    }
+}
+
+/// G(x_k)·(T_sys + T(ν_k)) for every channel, with the line temperature T(ν) from `line` (K).
+fn model_spectrum(format: &SpectrumFormat, t_sys: f64, line: impl Fn(f64) -> f64) -> Vec<f64> {
+    let middle = f64::from(format.channels / 2);
+    let half = f64::from(format.channels) / 2.0;
+    (0..format.channels)
+        .map(|k| {
+            let x = (f64::from(k) - middle) / half;
+            bandpass(x) * (t_sys + line(format.channel_frequency_hz(k)))
+        })
+        .collect()
+}
+
+/// Antenna temperature η·T_B(v_LSR) (K) at topocentric frequency ν, with v_LSR = c·(ν0 − ν)/ν0 + Δv_LSR.
+fn pack_antenna_temperature(profile: &Profile, eta: f64, rest_hz: f64, dv_kms: f64, frequency_hz: f64) -> f64 {
+    eta * profile.at(C / 1000.0 * (rest_hz - frequency_hz) / rest_hz + dv_kms)
 }
 
 /// Exponential gap to the next burst of a Poisson process (s); infinite at rate 0.
@@ -346,6 +533,16 @@ impl SpectrumSource for SyntheticSource {
     }
 
     fn next_spectrum(&mut self) -> Result<Integration, String> {
+        if let Some(sky) = &mut self.sky {
+            let t = sky.context.start_unix_s + (self.index as f64 + 0.5) * self.params.integration_s;
+            let (eta, rest_hz, t_sys) = (sky.eta, sky.context.rest_hz, self.params.system_temperature_k);
+            self.expected = match sky.at(t) {
+                Some((profile, dv)) => {
+                    model_spectrum(&self.format, t_sys, |f| pack_antenna_temperature(profile, eta, rest_hz, dv, f))
+                }
+                None => model_spectrum(&self.format, t_sys, |_| 0.0),
+            };
+        }
         let sigma = self.relative_sigma;
         let rng = &mut self.rng;
         let mut mean: Vec<f32> =

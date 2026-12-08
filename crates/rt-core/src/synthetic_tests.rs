@@ -327,3 +327,249 @@ fn rfi_defaults_and_validation() {
     }
     assert!(SyntheticParams { rfi: Some(rfi(Some(1e5))), ..SyntheticParams::default() }.validate().is_empty());
 }
+
+// ---- Pack sky ----
+
+use std::sync::Arc;
+
+use crate::astro::{Galactic, galactic_to_equatorial, julian_date, lsr_correction_kms, next_transit, to_horizontal};
+use crate::constants::C;
+use crate::observation::{MountMode, Pointing, Site, TargetCoordinate, TargetFrame};
+use crate::pack::HiCube;
+use crate::sky::{beam_fwhm_deg, beam_profile};
+
+const PACK_SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+/// 2026-12-08 00:00 UTC.
+const DEC_8_2026: f64 = 1_796_688_000.0;
+
+fn test_cube() -> Arc<HiCube> {
+    Arc::new(HiCube::parse(include_bytes!("../tests/fixtures/hi4pi-test.rtpack")).unwrap())
+}
+
+fn pack_sky(eta: f64) -> PackSky {
+    PackSky { name: "hi4pi-sky-test".into(), version: 1, sha256: PACK_SHA.into(), eta }
+}
+
+fn sky_params(eta: f64) -> SyntheticParams {
+    SyntheticParams { sky: Some(pack_sky(eta)), ..SyntheticParams::default() }
+}
+
+fn tracking(l_deg: f64, b_deg: f64) -> Pointing {
+    Pointing {
+        mode: MountMode::Tracking,
+        azimuth_deg: 0.0,
+        elevation_deg: 0.0,
+        target: Some(TargetCoordinate { frame: TargetFrame::Galactic, lon_deg: l_deg, lat_deg: b_deg }),
+    }
+}
+
+/// Denizli (the default site), a 4 m dish at the HI rest frequency.
+fn context(cube: Arc<HiCube>, pointing: Pointing, start_unix_s: f64) -> SkyContext {
+    SkyContext { cube, site: Site::default(), pointing, start_unix_s, dish_diameter_m: 4.0, rest_hz: HI_REST_HZ }
+}
+
+/// Unix time of the first transit of (l, b) over Denizli after 2026-12-08 00:00 UTC.
+fn transit_unix(l_deg: f64, b_deg: f64) -> f64 {
+    let e = galactic_to_equatorial(Galactic { l_deg, b_deg });
+    (next_transit(e, &Site::default(), julian_date(DEC_8_2026)).jd - 2_440_587.5) * 86400.0
+}
+
+fn gain(channels: u32, k: usize) -> f64 {
+    let half = f64::from(channels) / 2.0;
+    bandpass((k as f64 - half) / half)
+}
+
+fn argmax(values: &[f64]) -> usize {
+    values.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0
+}
+
+/// Tracking (l, b) = (30, 0) deg from Denizli around transit, 400 spectra of 1 s: in every channel
+/// the mean spectrum over the bandpass, minus T_sys, is η·T_B(v_topo + Δv_LSR) from the beam profile
+/// within 5σ of the radiometer noise of the mean.
+#[test]
+fn tracking_spectrum_is_the_lsr_shifted_beam_profile() {
+    let (eta, n) = (0.7, 400usize);
+    let start = transit_unix(30.0, 0.0) - 200.0;
+    let cube = test_cube();
+    let params = SyntheticParams { seed: 3, ..sky_params(eta) };
+    let mut source = SyntheticSource::with_sky(params, context(cube.clone(), tracking(30.0, 0.0), start)).unwrap();
+    let format = source.format();
+    let channels = format.channels as usize;
+    let sky = beam_profile(&cube, 30.0, 0.0, beam_fwhm_deg(4.0, HI_REST_HZ));
+    let target = galactic_to_equatorial(Galactic { l_deg: 30.0, b_deg: 0.0 });
+    let c_kms = C / 1000.0;
+
+    let mut mean = RunningMean::new(channels);
+    let mut want = vec![0.0; channels];
+    for i in 0..n {
+        let jd = julian_date(start + (i as f64 + 0.5) * format.integration_s);
+        assert!(to_horizontal(target, &Site::default(), jd).el_deg > 40.0);
+        let dv = lsr_correction_kms(target, &Site::default(), jd);
+        for (k, w) in want.iter_mut().enumerate() {
+            let nu = format.channel_frequency_hz(k as u32);
+            *w += eta * sky.profile.at(c_kms * (HI_REST_HZ - nu) / HI_REST_HZ + dv) / n as f64;
+        }
+        mean.add(&source.next_spectrum().unwrap().mean);
+    }
+    assert!(want.iter().cloned().fold(0.0, f64::max) > 10.0, "no line in the band");
+    let sigma = format.relative_noise(n as u64);
+    let mean = mean.mean();
+    for k in 0..channels {
+        let got = f64::from(mean[k]) / gain(format.channels, k) - 150.0;
+        let noise = (150.0 + want[k]) * sigma;
+        assert!((got - want[k]).abs() < 5.0 * noise, "channel {k}: {got} K, expected {} ± {noise}", want[k]);
+    }
+}
+
+/// The model line peaks at the frequency where v_topo + Δv_LSR is the profile's peak velocity, and a
+/// Δv_LSR larger by 10 km/s moves it up by 10 km/s / (c/ν0).
+#[test]
+fn line_peak_sits_at_the_lsr_shifted_frequency() {
+    let start = transit_unix(30.0, 0.0);
+    let cube = test_cube();
+    // The first spectrum is centred on `start`.
+    let mut source =
+        SyntheticSource::with_sky(sky_params(1.0), context(cube.clone(), tracking(30.0, 0.0), start - 0.5)).unwrap();
+    source.next_spectrum().unwrap();
+    let format = source.format();
+    let t_a: Vec<f64> =
+        source.expected().iter().enumerate().map(|(k, p)| p / gain(format.channels, k) - 150.0).collect();
+
+    let sky = beam_profile(&cube, 30.0, 0.0, beam_fwhm_deg(4.0, HI_REST_HZ));
+    let v_peak = sky.profile.v0_kms + argmax(&sky.profile.values) as f64 * sky.profile.dv_kms;
+    let target = galactic_to_equatorial(Galactic { l_deg: 30.0, b_deg: 0.0 });
+    let dv = lsr_correction_kms(target, &Site::default(), julian_date(start));
+    let c_kms = C / 1000.0;
+    let nu_peak = HI_REST_HZ * (1.0 - (v_peak - dv) / c_kms);
+    let got = format.channel_frequency_hz(argmax(&t_a) as u32);
+    assert!((got - nu_peak).abs() <= format.channel_width_hz() / 2.0, "peak at {got} Hz, expected {nu_peak} Hz");
+
+    // Peak of η·T_B on a 10 Hz grid across the band.
+    let peak_hz = |dv: f64| {
+        let grid: Vec<f64> = (0..240_000).map(|i| format.channel_frequency_hz(0) + 10.0 * i as f64).collect();
+        let t: Vec<f64> =
+            grid.iter().map(|&f| pack_antenna_temperature(&sky.profile, 1.0, HI_REST_HZ, dv, f)).collect();
+        grid[argmax(&t)]
+    };
+    let shift = peak_hz(dv + 10.0) - peak_hz(dv);
+    let want = 10.0 / (c_kms / HI_REST_HZ);
+    assert!((shift - want).abs() <= 20.0, "shift {shift} Hz, expected {want} Hz");
+}
+
+/// A fixed pointing over 30 simulated minutes: the sky drifts through the beam and the profile is
+/// recomputed as it moves, but not for every spectrum.
+#[test]
+fn fixed_pointing_drifts_and_recomputes_the_profile() {
+    let params = SyntheticParams { channels: 256, integration_s: 10.0, ..sky_params(0.7) };
+    let mut source = SyntheticSource::with_sky(params, context(test_cube(), Pointing::default(), DEC_8_2026)).unwrap();
+    source.next_spectrum().unwrap();
+    let first = source.profile_direction().unwrap();
+    for _ in 1..180 {
+        source.next_spectrum().unwrap();
+    }
+    let last = source.profile_direction().unwrap();
+    let moved = crate::astro::separation_deg(first, last);
+    let computations = source.profile_computations();
+    eprintln!("moved {moved:.2} deg, {computations} profile computations over 180 spectra");
+    let (l0, l1) = (crate::astro::to_galactic(first).l_deg, crate::astro::to_galactic(last).l_deg);
+    assert!((l1 - l0).abs() > 1.0, "l {l0} -> {l1}");
+    assert!(computations > 1 && computations < 180, "{computations}");
+}
+
+/// Twelve hours from transit, (30, 0) deg is below the horizon: no line, only T_sys.
+#[test]
+fn target_below_the_horizon_adds_nothing() {
+    let start = transit_unix(30.0, 0.0) + 12.0 * 3600.0;
+    let target = galactic_to_equatorial(Galactic { l_deg: 30.0, b_deg: 0.0 });
+    assert!(to_horizontal(target, &Site::default(), julian_date(start + 0.5)).el_deg < 0.0);
+    let mut source =
+        SyntheticSource::with_sky(sky_params(1.0), context(test_cube(), tracking(30.0, 0.0), start)).unwrap();
+    source.next_spectrum().unwrap();
+    for (k, p) in source.expected().iter().enumerate() {
+        assert_eq!(*p, gain(2048, k) * 150.0, "channel {k}");
+    }
+}
+
+#[test]
+fn pack_sky_round_trips_and_is_validated() {
+    let params = sky_params(0.7);
+    let value = serde_json::to_value(&params).unwrap();
+    for key in ["name", "version", "sha256", "eta"] {
+        assert!(value["sky"].get(key).is_some(), "missing key: {key}");
+    }
+    assert_eq!(serde_json::from_value::<SyntheticParams>(value).unwrap(), params);
+
+    let mut old = serde_json::to_value(SyntheticParams::default()).unwrap();
+    old.as_object_mut().unwrap().remove("sky");
+    assert!(serde_json::from_value::<SyntheticParams>(old).unwrap().sky.is_none());
+
+    assert!(SyntheticParams { sky: Some(pack_sky(1.0)), ..SyntheticParams::default() }.validate().is_empty());
+    for eta in [0.0, -0.5, 1.01, f64::NAN, f64::INFINITY] {
+        assert_eq!(fields(&sky_params(eta).validate()), ["synthetic.sky.eta"], "eta {eta}");
+    }
+    let sha = |s: &str| SyntheticParams {
+        sky: Some(PackSky { sha256: s.into(), ..pack_sky(0.7) }),
+        ..SyntheticParams::default()
+    };
+    for bad in ["", &PACK_SHA[1..], &format!("{PACK_SHA}0"), &PACK_SHA.replace('a', "g")] {
+        assert_eq!(fields(&sha(bad).validate()), ["synthetic.sky.sha256"], "sha {bad}");
+    }
+}
+
+#[test]
+fn pack_sky_needs_its_context_and_the_matching_pack() {
+    let errors = SyntheticSource::new(sky_params(0.7)).unwrap_err();
+    assert_eq!(fields(&errors), ["synthetic.sky"]);
+
+    let ctx = || context(test_cube(), tracking(30.0, 0.0), DEC_8_2026);
+    for sky in [PackSky { name: "hi4pi-sky".into(), ..pack_sky(0.7) }, PackSky { version: 2, ..pack_sky(0.7) }] {
+        let params = SyntheticParams { sky: Some(sky), ..SyntheticParams::default() };
+        assert_eq!(fields(&SyntheticSource::with_sky(params, ctx()).unwrap_err()), ["synthetic.sky"]);
+    }
+    assert_eq!(fields(&SyntheticSource::with_sky(SyntheticParams::default(), ctx()).unwrap_err()), ["synthetic.sky"]);
+
+    let no_target = Pointing { target: None, ..tracking(30.0, 0.0) };
+    let errors = SyntheticSource::with_sky(sky_params(0.7), context(test_cube(), no_target, DEC_8_2026)).unwrap_err();
+    assert_eq!(fields(&errors), ["pointing.target"]);
+    assert!(SyntheticSource::with_sky(sky_params(0.7), ctx()).is_ok());
+}
+
+/// Recording speed with a pack sky in fixed mode at 0.1 s and 2048 channels; 100× real time needs
+/// 1000 spectra/s. Run with
+/// `cargo test --release -p rt-core pack_sky_throughput -- --ignored --nocapture`.
+#[test]
+#[ignore = "benchmark"]
+fn pack_sky_throughput() {
+    use std::time::Instant;
+    let n = 20_000;
+    let params = SyntheticParams { integration_s: 0.1, ..sky_params(0.7) };
+    let rate = |source: &mut SyntheticSource| {
+        let t = Instant::now();
+        for _ in 0..n {
+            source.next_spectrum().unwrap();
+        }
+        n as f64 / t.elapsed().as_secs_f64()
+    };
+    let plain = rate(&mut SyntheticSource::new(SyntheticParams { sky: None, ..params.clone() }).unwrap());
+    let fixed = |cube: Arc<HiCube>| context(cube, Pointing::default(), DEC_8_2026);
+    let test_pack = rate(&mut SyntheticSource::with_sky(params.clone(), fixed(test_cube())).unwrap());
+    // A pack fine enough for the smoothing branch: 1 deg grid at 1.5 deg resolution, 171 channels.
+    let fine = Arc::new(crate::sky::tests::cube(1.0, 1.5, 171, |l, b, k| {
+        50.0 * (-(b / 5.0).powi(2)).exp() * (1.0 + (l + k as f64).to_radians().sin())
+    }));
+    let fine_params = SyntheticParams { sky: Some(PackSky { name: "test-sky".into(), ..pack_sky(0.7) }), ..params };
+    let mut fine_source = SyntheticSource::with_sky(fine_params, fixed(fine.clone())).unwrap();
+    let fine_rate = rate(&mut fine_source);
+    let t = Instant::now();
+    let profiles = 200;
+    for i in 0..profiles {
+        std::hint::black_box(beam_profile(&fine, 30.0 + 0.2 * i as f64, 0.0, beam_fwhm_deg(4.0, HI_REST_HZ)));
+    }
+    let per_profile_ms = t.elapsed().as_secs_f64() * 1e3 / profiles as f64;
+    eprintln!(
+        "spectra/s: no sky {plain:.0}, test pack (interpolation) {test_pack:.0}, 1 deg pack (smoothing) {fine_rate:.0} \
+         with {} profile computations over {n} spectra; one smoothed profile {per_profile_ms:.3} ms",
+        fine_source.profile_computations()
+    );
+    assert!(test_pack >= 1000.0 && fine_rate >= 1000.0);
+}

@@ -104,7 +104,25 @@ impl PackHeader {
                 return Err(PackError::Unsupported(format!("{what} \"{got}\" (expected \"{want}\")")));
             }
         }
-        self.count().map(|_| ())
+        self.count()?;
+        // A whole-sky CAR grid, as `sphere::smooth_point` and `sky::beam_profile` assume: 360 deg of
+        // longitude and every row on the sphere (1e-9 deg tolerance for rounding).
+        let g = &self.grid;
+        let step_ok = |d: f64| d.is_finite() && d != 0.0;
+        if !(step_ok(g.dl_deg) && step_ok(g.db_deg) && g.l0_deg.is_finite()) {
+            return Err(PackError::BadDimensions(format!(
+                "grid steps {} and {} deg must be finite and non-zero, l0 {} finite",
+                g.dl_deg, g.db_deg, g.l0_deg
+            )));
+        }
+        if (g.nl as f64 * g.dl_deg.abs() - 360.0).abs() > 1e-9 {
+            return Err(PackError::BadDimensions(format!("{} columns of {} deg do not span 360 deg", g.nl, g.dl_deg)));
+        }
+        let last_b = g.b0_deg + (g.nb - 1) as f64 * g.db_deg;
+        if ![g.b0_deg, last_b].iter().all(|b| b.abs() <= 90.0 + 1e-9) {
+            return Err(PackError::BadDimensions(format!("rows from {} to {last_b} deg leave -90..+90", g.b0_deg)));
+        }
+        Ok(())
     }
 }
 
@@ -121,7 +139,7 @@ pub enum PackError {
     UnknownKind(String),
     /// A frame, convention or unit this version does not support.
     Unsupported(String),
-    /// A zero or overflowing grid dimension.
+    /// A zero or overflowing dimension, or a grid that does not cover the sphere.
     BadDimensions(String),
     /// The header length leaves the data unaligned (offset not a multiple of 8).
     Misaligned,

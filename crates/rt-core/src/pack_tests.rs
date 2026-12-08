@@ -14,7 +14,15 @@ fn header(nl: usize, nb: usize, nv: usize) -> PackHeader {
             license: "CC BY 4.0".into(),
             attribution: "HI4PI Collaboration".into(),
         },
-        grid: PackGrid { frame: "galactic".into(), l0_deg: 0.0, dl_deg: 4.0, nl, b0_deg: -88.0, db_deg: 4.0, nb },
+        grid: PackGrid {
+            frame: "galactic".into(),
+            l0_deg: 0.0,
+            dl_deg: 360.0 / nl as f64,
+            nl,
+            b0_deg: -88.0,
+            db_deg: 4.0,
+            nb,
+        },
         velocity: PackVelocity { v0_kms: -220.0, dv_kms: 2.5, nv, frame: "LSRK".into(), convention: "radio".into() },
         unit: "K".into(),
         dtype: "float16".into(),
@@ -136,7 +144,7 @@ fn grid_and_velocity_axes() {
     let cube = HiCube::parse(&write_pack(&h, &values(60)).unwrap()).unwrap();
     assert_eq!(cube.velocity_kms(0), -220.0);
     assert_eq!(cube.velocity_kms(4), -210.0);
-    assert_eq!(cube.grid_l(3), 12.0);
+    assert_eq!(cube.grid_l(3), 270.0);
     assert_eq!(cube.grid_b(0), -88.0);
     assert_eq!(cube.grid_b(2), -80.0);
 }
@@ -257,6 +265,40 @@ fn rejects_unsupported_frames_and_unit() {
         edit(&mut h);
         assert!(matches!(write_pack(&h, &values(8)), Err(PackError::Unsupported(_))));
     }
+}
+
+#[test]
+fn rejects_degenerate_grids() {
+    let edits: [fn(&mut PackHeader); 6] = [
+        |h| h.grid.dl_deg = 170.0, // nl * dl = 340
+        |h| h.grid.dl_deg = 0.0,
+        |h| h.grid.db_deg = 0.0,
+        |h| h.grid.b0_deg = 87.0, // second row at +91
+        |h| h.grid.b0_deg = -90.5,
+        |h| h.grid.nl = 3, // 3 * 180 = 540
+    ];
+    for edit in edits {
+        assert!(matches!(read_header(&forged(edit)), Err(PackError::BadDimensions(_))));
+        let mut h = header(2, 2, 2);
+        edit(&mut h);
+        let n = h.grid.nl * h.grid.nb * h.velocity.nv;
+        assert!(matches!(write_pack(&h, &values(n)), Err(PackError::BadDimensions(_))));
+    }
+    // JSON has no NaN or infinity (serde writes null), so a non-finite step only reaches the writer.
+    for bad in [f64::NAN, f64::INFINITY] {
+        let mut h = header(2, 2, 2);
+        h.grid.dl_deg = bad;
+        assert!(matches!(write_pack(&h, &values(8)), Err(PackError::BadDimensions(_))));
+        let mut h = header(2, 2, 2);
+        h.grid.db_deg = bad;
+        assert!(matches!(write_pack(&h, &values(8)), Err(PackError::BadDimensions(_))));
+        assert!(read_header(&forged(|h| h.grid.dl_deg = f64::NAN)).is_err());
+    }
+    // A descending longitude axis spanning 360 deg and rows reaching both poles are valid.
+    let mut h = header(2, 2, 2);
+    h.grid.dl_deg = -180.0;
+    (h.grid.b0_deg, h.grid.db_deg) = (90.0, -180.0);
+    assert!(write_pack(&h, &values(8)).is_ok());
 }
 
 #[test]

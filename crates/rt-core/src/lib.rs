@@ -10,6 +10,7 @@ pub mod fft;
 pub mod observation;
 pub mod pack;
 pub mod processing;
+pub mod sky;
 pub mod spectrum;
 pub mod sphere;
 pub mod synthetic;
