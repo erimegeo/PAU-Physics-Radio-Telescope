@@ -237,7 +237,10 @@ channel count, sample rate and integration time.
   290 K) and at cold sky (near the zenith, 10 K), give
   *T*<sub>rx</sub> = (*T*<sub>hot</sub> − Y·*T*<sub>cold</sub>)/(Y − 1) and
   *T*<sub>sys</sub> = *T*<sub>rx</sub> + *T*<sub>cold</sub>.
-- *Manual*: a *T*<sub>sys</sub> known from elsewhere.
+- *Manual*: a *T*<sub>sys</sub> known from elsewhere. With a sky or same-recording reference it is
+  the system temperature at the reference position,
+  *T*<sub>A</sub> = *T*<sub>sys</sub>·(*P*<sub>on</sub> − *P*<sub>ref</sub>)/*P*<sub>ref</sub>; with
+  a load, the one at the ON position, unless the system temperature on the load is entered.
 
 Then *T*<sub>B</sub> = *T*<sub>A</sub>/η with the main-beam efficiency η = 0.7, an assumed value
 until it is measured.
@@ -259,7 +262,8 @@ lies about 20 km s⁻¹ above v<sub>t</sub> on the HI4PI sky. *R* and *V*(*R*) f
 tangent-point formula in [Scientific background](#scientific-background) with v<sub>t</sub> as
 v<sub>max</sub> and the mean *l* of the ON spectra.
 Each run is kept in the observation's `processing.json`; the rotation curve plots every observation
-with a tangent result beside a flat curve at *V*<sub>0</sub> and, with the IAU constants, the HI
+with a tangent result that is not marked invalid, a synthetic recording as a hollow point, beside a
+flat curve at *V*<sub>0</sub> and, with the IAU constants, the HI
 rotation curve Θ(*R*)/Θ<sub>0</sub> = 0.171 *R*/*R*<sub>0</sub> + 0.889 for 3 to 8 kpc
 (McClure-Griffiths and Dickey 2016), which was derived with those constants.
 

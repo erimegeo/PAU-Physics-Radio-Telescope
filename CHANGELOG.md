@@ -15,7 +15,7 @@ its release notes and shown to users in the update dialog.
   stages Raw and Flagged are drawn against frequency, Bandpass and Calibrated against v_LSR
   increasing to the right; the calibrated profile can show the data pack's profile of the same
   directions and the residual. Every change is processed again after 150 ms, and the run exports
-  as CSV with every parameter in its header.
+  as CSV with the recording's source and every parameter in its header.
 - Calibration by a manual system temperature; by the Y factor of a hot-load and a cold-sky
   recording, T_rx = (T_hot − Y·T_cold)/(Y − 1) and T_sys = T_rx + T_cold, defaults 290 K and 10 K
   (arXiv:0903.0562; Pozar, Microwave Engineering); or by a least-squares fit of the profile to the
@@ -52,16 +52,17 @@ its release notes and shown to users in the update dialog.
   l = 20° to 60° on the HI4PI pack. The smoothing keeps noise on the shallow edge of the line from
   moving the crossing outward, by 2.9 to 12.3 km/s on the raw 0.25 km/s channels in 12 synthetic
   test runs.
-- Results: v_t with the rms of its fit, the threshold crossing, R, V(R), the mean (l, b), the rms of
-  the residual against the pack's profile next to the rms the radiometer equation predicts for the ON
-  and reference times, the flagged share, T_sys and the data pack used. The calibrated profile marks
-  v_t, and the threshold crossing more lightly.
+- Results: v_t with the rms of its fit, the threshold crossing, R, V(R) with the R0 and V0 used, the
+  mean (l, b), the rms of the residual against the pack's profile next to the rms the radiometer
+  equation predicts for the ON and reference times, the flagged share, T_sys and the data pack used.
+  The calibrated profile marks v_t, and the threshold crossing more lightly.
 - Rotation curve: V against R for every observation on this computer whose processing found a
-  tangent velocity, all with the chosen constants, beside a flat curve at V0 and, with the IAU
-  constants, the HI rotation curve Θ(R) = Θ0·(0.171·R/R0 + 0.889) for 3 to 8 kpc
-  (McClure-Griffiths and Dickey 2016, ApJ 831, 124, §5.1), which was derived with them. A point
-  opens its observation, and the points export as CSV with v_t, the threshold crossing, the
-  constants, the method and their sources.
+  tangent velocity and that is not marked invalid, all with the chosen constants, beside a flat
+  curve at V0 and, with the IAU constants, the HI rotation curve Θ(R) = Θ0·(0.171·R/R0 + 0.889) for
+  3 to 8 kpc (McClure-Griffiths and Dickey 2016, ApJ 831, 124, §5.1), which was derived with them.
+  A synthetic recording's point is hollow and named as simulated. A point opens its observation,
+  and the points export as CSV with their source, v_t, the threshold crossing, the constants, the
+  method and their sources.
 - Synthetic recordings can take their HI line from the HI4PI data pack instead of the built-in
   components: η·T_B of the profile smoothed to the beam, toward where the dish points at each
   spectrum's time and shifted by that spectrum's LSR correction.
@@ -69,7 +70,8 @@ its release notes and shown to users in the update dialog.
   elevation, at least 10° high 15 minutes later, where the pack's hydrogen is weakest
   (W = ∫T_B dv; N_HI = 1.823 × 10¹⁸ W cm⁻², Dickey and Lockman 1990).
 - A recording can be marked as a reference recording; lists show it, and the processing page offers
-  the nearest compatible reference recordings first.
+  the nearest compatible reference recordings first. Tracking the suggested direction marks the
+  recording, until another target is set.
 
 ### Recorded data
 
@@ -79,9 +81,10 @@ its release notes and shown to users in the update dialog.
   computer.
 - New file `processing.json` next to the spectra: the last processing run of the observation, its
   request (ranges, reference, calibration, pack and parameters) and its result (the channel means,
-  every series on the velocity grid, the results with v_t, its fit window, amplitudes and rms and the
-  threshold crossing, the pack's name, version, SHA-256 and attribution, the warnings), with its own schema version 1, the app version and the time. Each run replaces it;
-  it stays on the computer and is never uploaded.
+  every series on the velocity grid, the results with v_t, its fit window, amplitudes and rms and
+  the threshold crossing, the pack's name, version, SHA-256 and attribution, the warnings), with its
+  own schema version 1, the app version and the time. Each run replaces it; it stays on the
+  computer and is never uploaded.
 - Spectrum values, units and the observation schema (version 2) are unchanged.
 
 ## [0.3.0] - 2026-12-08
