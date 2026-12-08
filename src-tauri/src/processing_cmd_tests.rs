@@ -725,3 +725,32 @@ fn the_same_recording_reference_handles_short_blocks_and_errors() {
     assert!(same_reference(&lab, &id, json!([[0, 31]]), Some(PACK), None).is_err());
     assert!(same_reference(&lab, &id, json!([[0, 5]]), Some(PACK), Some(0.0)).is_err());
 }
+
+#[test]
+fn the_same_recording_reference_is_for_fixed_recordings_only() {
+    let lab = Lab::new();
+    let id = lab.record(lab.sky(33), tracking(30.0, 0.0), transit(30.0, 0.0).round() as i64, 20);
+    let error = same_reference(&lab, &id, json!([[0, 5]]), Some(PACK), None).unwrap_err();
+    assert_eq!(error, "A same-recording reference by hydrogen applies to fixed (drift) recordings only.");
+}
+
+#[test]
+fn reference_suggest_checks_the_dish_and_the_rest_frequency() {
+    let lab = Lab::new();
+    let request = |dish: f64, rest: Option<f64>| SuggestRequest {
+        pack: PACK.into(),
+        site: Site::default(),
+        unix_s: DEC_8_2026,
+        target_elevation_deg: 45.0,
+        dish_diameter_m: dish,
+        rest_hz: rest,
+    };
+    let message = |r: SuggestRequest| match suggest(&lab.packs, &r) {
+        Err(CommandError::Message(m)) => m,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(message(request(0.2, None)), "Dish diameter must be between 0.3 and 100 meters.");
+    assert_eq!(message(request(f64::NAN, None)), "Dish diameter must be between 0.3 and 100 meters.");
+    assert_eq!(message(request(4.0, Some(1e9 * 3.0))), "Rest frequency must be 24 MHz to 2.2 GHz.");
+    assert!(suggest(&lab.packs, &request(100.0, Some(24e6))).unwrap().is_some());
+}

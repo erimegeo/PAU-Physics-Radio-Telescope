@@ -177,7 +177,7 @@ describe("reference recording and the suggested reference", () => {
   it("shows az/el, l/b, W and N_HI of the suggestion with a button to track it", () => {
     const html = inspector({ form: TRACKING, reference: { kind: "ready", suggestion: SUGGESTION, pack: "hi4pi-sky" } });
     expect(html).toContain("Suggested reference");
-    expect(html).toContain("az 40°, el 47°");
+    expect(html).toContain("az 40°, el 47.0°");
     expect(html).toContain("l 145.7°, b 52.3°");
     expect(html).toContain("39.5 K km/s");
     expect(html).toContain("7.20 × 10¹⁹ cm⁻²");
@@ -190,6 +190,9 @@ describe("reference recording and the suggested reference", () => {
   it("points to the Data packs page without a pack, and shows nothing when off", () => {
     expect(inspector({ form: TRACKING, reference: { kind: "noPack" } })).toContain("Data packs page");
     expect(inspector({ form: TRACKING, reference: { kind: "off" } })).not.toContain("Suggested reference");
+    const message = inspector({ form: TRACKING, reference: { kind: "message", text: "Waiting for the target position." } });
+    expect(message).toContain("Waiting for the target position.");
+    expect(message).not.toContain("Track this reference");
   });
 
   it("formats column densities with a power of ten", () => {

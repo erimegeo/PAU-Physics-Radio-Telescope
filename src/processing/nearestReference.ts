@@ -18,7 +18,7 @@ export function mismatches(on: RecordingInfo, other: RecordingInfo): string[] {
   const reasons: string[] = [];
   const mhz = (hz: number) => `${hz / 1e6} MHz`;
   if (a.centerFrequencyHz !== b.centerFrequencyHz) {
-    reasons.push(`Centre frequency ${mhz(b.centerFrequencyHz)}, not ${mhz(a.centerFrequencyHz)}.`);
+    reasons.push(`Center frequency ${mhz(b.centerFrequencyHz)}, not ${mhz(a.centerFrequencyHz)}.`);
   }
   if (a.channels !== b.channels) reasons.push(`${b.channels} channels, not ${a.channels}.`);
   if (a.sampleRateHz !== b.sampleRateHz) reasons.push(`Sample rate ${mhz(b.sampleRateHz)}, not ${mhz(a.sampleRateHz)}.`);

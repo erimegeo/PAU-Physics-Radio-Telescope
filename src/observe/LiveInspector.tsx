@@ -342,11 +342,12 @@ function SuggestedReference({ state, locked, onTrack }: { state: ReferenceState;
       {state.kind === "none" && (
         <p className="field-hint">No direction at a similar elevation stays above 10° for the next 15 minutes.</p>
       )}
+      {state.kind === "message" && <p className="field-hint">{state.text}</p>}
       {state.kind === "error" && <p className="field-error">{state.message}</p>}
       {state.kind === "ready" && (
         <>
           <p className="helper-value">
-            az {degrees(state.suggestion.azDeg, 0)}, el {degrees(state.suggestion.elDeg, 0)}
+            az {degrees(state.suggestion.azDeg, 0)}, el {degrees(state.suggestion.elDeg, 1)}
           </p>
           <Readout
             rows={[

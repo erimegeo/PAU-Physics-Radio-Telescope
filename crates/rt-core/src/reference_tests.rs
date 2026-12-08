@@ -54,23 +54,54 @@ fn matches_the_brute_force_minimum_on_the_test_pack() {
         // The reported (l, b) is the direction's, and W is that direction's.
         assert_eq!((got.l_deg, got.b_deg), galactic_of(&site, got.az_deg, got.el_deg, jd));
         assert_eq!(got.w_k_kms, w_at(&cube, got.l_deg, got.b_deg));
-        // The target itself, at the south, is no weaker than the suggestion.
-        let (l, b) = galactic_of(&site, 180.0, target_el, jd);
+        // The target's own direction (here toward az 150) is no weaker than the suggestion.
+        let (l, b) = galactic_of(&site, 150.0, target_el, jd);
         let target_w = w_at(&cube, l, b);
         assert!(got.w_k_kms <= target_w, "W {} vs target {target_w}", got.w_k_kms);
     }
 }
 
-/// With a sky that is weakest toward the south, where low directions set within minutes, the
-/// suggestion is still one that is above 10 deg 15 minutes later.
+fn dist(l1: f64, b1: f64, l2: f64, b2: f64) -> f64 {
+    let (l1, b1, l2, b2) = (l1.to_radians(), b1.to_radians(), l2.to_radians(), b2.to_radians());
+    (b1.sin() * b2.sin() + b1.cos() * b2.cos() * (l1 - l2).cos()).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+/// The weakest hydrogen of the whole candidate set lies where a low western direction is about to set:
+/// the unconstrained minimum is a direction that is under 10 deg 15 minutes later, and the suggestion
+/// is another one that stays up (so the test fails when the 15-minute check is removed).
 #[test]
 fn skips_directions_that_set_within_15_minutes() {
     let site = Site::default();
-    // Weakest toward negative b only.
-    let c = cube(1.0, 1.0, 4, |_, b, _| 50.0 + b / 2.0);
+    let (jd, later) = (astro::julian_date(T0), astro::julian_date(T0 + 900.0));
+    let el_after = |az: f64, el: f64| {
+        let e = astro::to_equatorial(Horizontal { az_deg: az, el_deg: el }, &site, jd);
+        astro::to_horizontal(e, &site, later).el_deg
+    };
+    // A candidate (target elevation 12 deg: band 10..22 deg) that sets within 15 minutes.
+    let (az, el) = (0..72)
+        .map(|i| (i as f64 * 5.0, 10.0))
+        .find(|&(az, el)| el_after(az, el) < 10.0)
+        .expect("a low direction sets within 15 minutes");
+    let (hole_l, hole_b) = galactic_of(&site, az, el, jd);
+    let c = cube(1.0, 1.0, 4, |l, b, _| 60.0 - 50.0 * (-dist(l, b, hole_l, hole_b).powi(2) / 50.0).exp());
+
+    // Unconstrained minimum over the same candidates.
+    let mut best = (f64::INFINITY, 0.0, 0.0);
+    for i in 0..72 {
+        for j in 0..=6 {
+            let (az, el) = (i as f64 * 5.0, 10.0 + j as f64 * 2.0);
+            let (l, b) = galactic_of(&site, az, el, jd);
+            let w = w_at(&c, l, b);
+            if w < best.0 {
+                best = (w, az, el);
+            }
+        }
+    }
+    assert!(el_after(best.1, best.2) < 10.0, "the unconstrained minimum {best:?} does not set");
+
     let got = suggest_reference(&c, &site, T0, 12.0, beam()).unwrap();
-    let e = astro::to_equatorial(Horizontal { az_deg: got.az_deg, el_deg: got.el_deg }, &site, astro::julian_date(T0));
-    assert!(astro::to_horizontal(e, &site, astro::julian_date(T0 + 900.0)).el_deg >= 10.0);
+    assert!(got.w_k_kms > best.0);
+    assert!(el_after(got.az_deg, got.el_deg) >= 10.0);
 }
 
 #[test]

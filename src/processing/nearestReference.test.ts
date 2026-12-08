@@ -35,7 +35,7 @@ describe("nearestReferences", () => {
     expect(candidates.map((c) => c.meta.id)).toEqual(["ok"]);
     expect(incompatible.map((i) => i.meta.id)).toEqual(["other", "slow"]);
     expect(incompatible[0].reasons).toEqual([
-      "Centre frequency 1420 MHz, not 1420.405 MHz.",
+      "Center frequency 1420 MHz, not 1420.405 MHz.",
       "1024 channels, not 2048.",
       "Sample rate 2.048 MHz, not 2.4 MHz.",
       "Integration 2 s, not 1 s.",

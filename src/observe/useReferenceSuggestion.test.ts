@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { InstalledPack } from "../packs/api";
 import { initialForm } from "./liveForm";
-import { suggestionPack, suggestRequest, wantsSuggestion } from "./useReferenceSuggestion";
+import { suggestionKey, suggestionPack, suggestRequest, wantsSuggestion } from "./useReferenceSuggestion";
 
 const FORM = initialForm(
   {
@@ -27,7 +27,9 @@ describe("suggestions of a reference direction", () => {
   });
 
   it("build the request from the form, with the rest frequency in Hz", () => {
-    const { restHz, ...rest } = suggestRequest(FORM, PACK, 45, 1_796_688_000)!;
+    const built = suggestRequest(FORM, PACK, 45, 1_796_688_000);
+    if (!("request" in built)) throw new Error(built.error);
+    const { restHz, ...rest } = built.request;
     expect(restHz).toBeCloseTo(1_420_405_751.768, 3);
     expect(rest).toEqual({
       pack: "hi4pi-sky",
@@ -36,6 +38,28 @@ describe("suggestions of a reference direction", () => {
       targetElevationDeg: 45,
       dishDiameterM: 4,
     });
-    expect(suggestRequest({ ...FORM, latitude: "x" }, PACK, 45, 0)).toBeNull();
+  });
+
+  it("refuse numbers that are missing or outside the dish and receiver limits", () => {
+    const error = (changes: Partial<typeof FORM>) => {
+      const built = suggestRequest({ ...FORM, ...changes }, PACK, 45, 0);
+      return "error" in built ? built.error : null;
+    };
+    expect(error({ latitude: "x" })).toContain("as numbers");
+    expect(error({ dishDiameter: "0.2" })).toContain("between 0.3 and 100 meters");
+    expect(error({ dishDiameter: "101" })).toContain("between 0.3 and 100 meters");
+    expect(error({ restFrequency: "3000" })).toContain("24 MHz to 2.2 GHz");
+    expect(error({ restFrequency: "10" })).toContain("24 MHz to 2.2 GHz");
+    expect(error({ dishDiameter: "100", restFrequency: "24" })).toBeNull();
+  });
+
+  it("have a key that follows the target's elevation, so a new target is not searched with the old elevation", () => {
+    const form = { ...FORM, mode: "tracking", targetLon: "30", targetLat: "0" };
+    const key = (f: typeof form, el: number | null) => suggestionKey(f, PACK, el, null);
+    expect(key(form, null)).not.toBe(key(form, 40.2));
+    expect(key(form, 40.2)).toBe(key(form, 39.8));
+    expect(key(form, 40.2)).not.toBe(key(form, 52));
+    expect(key({ ...form, targetLon: "80" }, 40.2)).not.toBe(key(form, 40.2));
+    expect(key({ ...form, reference: "on" }, 40.2)).not.toBe(key(form, 40.2));
   });
 });

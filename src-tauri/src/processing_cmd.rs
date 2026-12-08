@@ -21,6 +21,7 @@ use rt_core::pack::HiCube;
 use rt_core::processing::{self, Calibration, Params, ProcessError, Processed, Profile, Recording, Reference};
 use rt_core::reference::{ReferenceSuggestion, suggest_reference, velocity_integral};
 use rt_core::sky::{PROFILE_STEP_DEG, beam_fwhm_deg, beam_profile, smoothing_kernel_deg};
+use rt_observe::rtl_sdr::{MAX_CENTER_HZ, MIN_CENTER_HZ};
 use rt_observe::{Store, StoreError};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -287,8 +288,8 @@ impl Loaded {
 
     /// The window of `len` consecutive spectra outside `on` (checked) with the smallest mean W = ∫T_B dv
     /// of the beam profile (beam-averaged model, profiles recomputed after `PROFILE_STEP_DEG` as in
-    /// [`Self::expected_profile`]). Spectra taken below the horizon have no line and are not
-    /// eligible. When no outside block holds `len` spectra, the largest block (the earliest of equals).
+    /// [`Self::expected_profile`]). Fixed recordings only (the caller checks), where no spectrum is below
+    /// the horizon. When no outside block holds `len` spectra, the largest block (the earliest of equals).
     fn weakest_outside(&self, cube: &HiCube, on: &[Range<usize>], len: usize) -> Result<Range<usize>, CommandError> {
         let blocks = outside(on, self.lsr_kms.len());
         let Some(largest) = blocks.iter().reduce(|best, r| if r.len() > best.len() { r } else { best }) else {
@@ -300,24 +301,18 @@ impl Loaded {
         let mut cached: Option<(Equatorial, f64)> = None;
         let mut best: Option<(f64, usize)> = None;
         for block in blocks.iter().filter(|b| b.len() >= len) {
-            // Prefix sums of W; a spectrum without a usable sky counts as infinite.
+            // Prefix sums of W.
             let mut prefix = vec![0.0];
             for i in block.clone() {
-                let w = if self.below_horizon[i] {
-                    f64::INFINITY
-                } else {
-                    let e = self.equatorial[i];
-                    if !cached.as_ref().is_some_and(|(at, _)| astro::separation_deg(*at, e) <= PROFILE_STEP_DEG) {
-                        let g = self.galactic[i];
-                        let profile = beam_profile(cube, g.l_deg, g.b_deg, self.beam_fwhm_deg()).profile;
-                        cached = Some((e, velocity_integral(&profile)));
-                    }
-                    cached.as_ref().map_or(0.0, |(_, w)| *w)
-                };
-                prefix.push(prefix[prefix.len() - 1] + w);
+                let e = self.equatorial[i];
+                if !cached.as_ref().is_some_and(|(at, _)| astro::separation_deg(*at, e) <= PROFILE_STEP_DEG) {
+                    let g = self.galactic[i];
+                    let profile = beam_profile(cube, g.l_deg, g.b_deg, self.beam_fwhm_deg()).profile;
+                    cached = Some((e, velocity_integral(&profile)));
+                }
+                prefix.push(prefix[prefix.len() - 1] + cached.as_ref().map_or(0.0, |(_, w)| *w));
             }
             for start in 0..=block.len() - len {
-                // inf - inf is NaN: a window with any infinite spectrum is skipped.
                 let sum = prefix[start + len] - prefix[start];
                 if sum.is_finite() && best.is_none_or(|(b, _)| sum < b) {
                     best = Some((sum, block.start + start));
@@ -326,7 +321,7 @@ impl Loaded {
         }
         match best {
             Some((_, start)) => Ok(start..start + len),
-            None => fail("No part of the recording outside the ON ranges has the target above the horizon."),
+            None => fail("The data pack gives no usable hydrogen value outside the ON ranges."),
         }
     }
 
@@ -604,8 +599,11 @@ pub fn suggest(packs: &PacksState, request: &SuggestRequest) -> Result<Option<Re
     if !(finite(request.target_elevation_deg) && (-90.0..=90.0).contains(&request.target_elevation_deg)) {
         return fail("The target elevation must be between −90° and 90°.");
     }
-    if !(finite(request.dish_diameter_m) && request.dish_diameter_m > 0.0 && finite(rest_hz) && rest_hz > 0.0) {
-        return fail("The dish diameter and rest frequency must be greater than zero.");
+    if !(0.3..=100.0).contains(&request.dish_diameter_m) {
+        return fail("Dish diameter must be between 0.3 and 100 meters.");
+    }
+    if !(MIN_CENTER_HZ..=MAX_CENTER_HZ).contains(&rest_hz) {
+        return fail("Rest frequency must be 24 MHz to 2.2 GHz.");
     }
     let cube = packs.load_hi_cube(&request.pack)?;
     let beam = beam_fwhm_deg(request.dish_diameter_m, rest_hz);
@@ -636,6 +634,9 @@ pub fn suggest_same_reference(
         return fail("The reference duration must be greater than zero.");
     }
     let on = Loaded::read(store, &request.id, "ON")?;
+    if on.meta.pointing.mode != MountMode::Fixed {
+        return fail("A same-recording reference by hydrogen applies to fixed (drift) recordings only.");
+    }
     let on_ranges = on.ranges(&request.on_ranges, "ON")?;
     let cube = packs.load_hi_cube(name)?;
     let len = ((duration / on.meta.format.integration_s).round() as usize).max(1);

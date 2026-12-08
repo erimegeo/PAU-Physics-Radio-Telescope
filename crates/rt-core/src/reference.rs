@@ -85,7 +85,8 @@ pub fn suggest_reference(
             if astro::to_horizontal(e, site, jd_later).el_deg >= EL_AFTER_TRACK_DEG {
                 let g = astro::to_galactic(e);
                 let w = velocity_integral(&beam_profile(cube, g.l_deg, g.b_deg, beam_fwhm_deg).profile);
-                if best.is_none_or(|b| w < b.w_k_kms) {
+                // A non-finite W (damaged pack) must not win the minimum.
+                if w.is_finite() && best.is_none_or(|b| w < b.w_k_kms) {
                     best = Some(ReferenceSuggestion {
                         az_deg: az,
                         el_deg: el,
