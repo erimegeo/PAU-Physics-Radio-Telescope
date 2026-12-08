@@ -803,3 +803,7 @@ pub fn processing_get(state: State<'_, ObserveState>, id: String) -> Result<Opti
 #[cfg(test)]
 #[path = "processing_cmd_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "processing_acceptance_tests.rs"]
+mod acceptance_tests;

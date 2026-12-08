@@ -28,7 +28,7 @@ pub(super) const ETA: f64 = 0.7;
 
 /// A temporary store and pack folder with a pack installed (the test pack unless given).
 pub(super) struct Lab {
-    _dir: tempfile::TempDir,
+    pub(super) dir: tempfile::TempDir,
     pub(super) store: Store,
     pub(super) packs: PacksState,
     pub(super) cube: Arc<HiCube>,
@@ -51,7 +51,7 @@ impl Lab {
         let install = InstallRequest { name: header.name.clone(), version: header.version, sha256: sha256.clone() };
         packs.install(&install, bytes, || false).unwrap();
         let (cube, _) = packs.load_hi_cube_with_sha(&header.name).unwrap();
-        Self { _dir: dir, store, packs, cube, pack: header.name, sha256 }
+        Self { dir, store, packs, cube, pack: header.name, sha256 }
     }
 
     /// Parameters with the pack sky (η = 0.7); otherwise `SyntheticParams::default()`.
