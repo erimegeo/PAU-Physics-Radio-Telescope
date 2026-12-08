@@ -362,7 +362,7 @@ mod tests {
             grid: PackGrid {
                 frame: "galactic".into(),
                 l0_deg: 0.0,
-                dl_deg: 4.0,
+                dl_deg: 120.0,
                 nl: 3,
                 b0_deg: -4.0,
                 db_deg: 4.0,

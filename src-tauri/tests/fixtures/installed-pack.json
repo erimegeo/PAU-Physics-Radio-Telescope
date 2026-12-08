@@ -5,7 +5,7 @@
     "grid": {
       "b0Deg": -4.0,
       "dbDeg": 4.0,
-      "dlDeg": 4.0,
+      "dlDeg": 120.0,
       "frame": "galactic",
       "l0Deg": 0.0,
       "nb": 2,
