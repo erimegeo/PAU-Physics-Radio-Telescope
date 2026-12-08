@@ -6,7 +6,8 @@ import type { Settings } from "../../observe/api";
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args), isTauri: () => true }));
 
-import { computeDish, dishForm, dishInput, DishView, saveDish } from "./DishPage";
+import { computeDish, dishForm, dishInput, saveDish } from "./dish";
+import { DishView } from "./DishPage";
 
 const SETTINGS: Settings = {
   site: { latitudeDeg: 37.78, longitudeDeg: 29.09, heightM: 350 },

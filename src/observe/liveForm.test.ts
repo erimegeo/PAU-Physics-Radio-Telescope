@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HI_REST_HZ, type SyntheticParams } from "../lib/observation";
 import type { InstalledPack } from "../packs/api";
 import type { Settings } from "./api";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args), isTauri: () => true }));
+
 import {
   belowHorizonWarning,
   buildRequest,
@@ -13,6 +17,7 @@ import {
   megahertzText,
   NUMBER_MESSAGE,
   skyChoice,
+  startLive,
   withField,
   withReference,
 } from "./liveForm";
@@ -136,6 +141,77 @@ describe("liveSettings", () => {
       deviceName: "pc",
       hardware: { ...current.hardware, feed: "horn" },
     });
+  });
+});
+
+describe("startLive", () => {
+  // The Dish page saved another dish, and the Live fields changed elsewhere, after this form was made.
+  const CURRENT: Settings = {
+    ...SETTINGS,
+    deviceName: "old",
+    hardware: { ...SETTINGS.hardware, dish: "new dish", dishDiameterM: 10, fOverD: 0.5, surfaceRmsMm: 2, mainBeamEfficiency: 0.6, feed: "old feed" },
+  };
+  const FORM = { ...initialForm(SETTINGS, DEFAULTS), feed: "horn", deviceName: "lab-2" };
+  const INFO = { id: "r1", startedAt: "2026-12-09T03:00:00Z" };
+  const names = () => invoke.mock.calls.map(([name]) => name);
+  const body = (name: string) => invoke.mock.calls.find(([called]) => called === name)?.[1];
+
+  /** The Rust side; `start` and `save` are thrown by `observe_start` and `observe_settings_set`. */
+  function backend({ start, save }: { start?: unknown; save?: unknown } = {}) {
+    invoke.mockImplementation(async (name: string) => {
+      if (name === "observe_settings_get") return CURRENT;
+      if (name === "observe_start") {
+        if (start) throw start;
+        return INFO;
+      }
+      if (name === "observe_settings_set") {
+        if (save) throw save;
+        return undefined;
+      }
+      throw new Error(`unexpected command ${name}`);
+    });
+  }
+
+  beforeEach(() => {
+    invoke.mockReset();
+  });
+
+  it("starts with the dish as saved now and the form's feed, LNA, SDR and gain, then remembers the Live fields", async () => {
+    backend();
+    const result = await startLive(FORM, DEFAULTS, null);
+    expect(names()).toEqual(["observe_settings_get", "observe_start", "observe_settings_get", "observe_settings_set"]);
+    const { lna, sdr, gain } = SETTINGS.hardware;
+    expect(body("observe_start").request.setup.hardware).toEqual({ ...CURRENT.hardware, feed: "horn", lna, sdr, gain });
+    const saved = { site: SETTINGS.site, deviceName: "lab-2", hardware: { ...CURRENT.hardware, feed: "horn", lna, sdr, gain } };
+    expect(body("observe_settings_set").settings).toEqual(saved);
+    expect(result).toEqual({ ok: true, settings: saved, warning: null });
+  });
+
+  it("saves nothing when the form or the start is refused", async () => {
+    backend();
+    expect(await startLive({ ...FORM, integration: "x" }, DEFAULTS, null)).toEqual({ ok: false, errors: { integration: NUMBER_MESSAGE }, other: [] });
+    expect(names()).toEqual(["observe_settings_get"]);
+
+    invoke.mockReset();
+    backend({ start: [{ field: "pointing.elevationDeg", message: "Elevation must be between 0 and 90 degrees." }] });
+    expect(await startLive(FORM, DEFAULTS, null)).toEqual({
+      ok: false,
+      errors: { elevation: "Elevation must be between 0 and 90 degrees." },
+      other: [],
+    });
+    expect(names()).not.toContain("observe_settings_set");
+
+    invoke.mockReset();
+    backend({ start: "A recording is already running. Stop it first." });
+    await expect(startLive(FORM, DEFAULTS, null)).rejects.toBe("A recording is already running. Stop it first.");
+    expect(names()).not.toContain("observe_settings_set");
+  });
+
+  it("reports a failed save after the start as a warning, not an error", async () => {
+    backend({ save: "Could not save settings: disk full" });
+    const result = await startLive(FORM, DEFAULTS, null);
+    expect(result).toMatchObject({ ok: true, settings: CURRENT });
+    expect(result.ok && result.warning).toContain("Could not save settings: disk full");
   });
 });
 

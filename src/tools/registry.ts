@@ -73,7 +73,7 @@ export const DEFAULT_TOOL_ID = "dashboard";
 export const ACCOUNT_ID = "account";
 
 /** Dish calculator (focus, rib profile, cutting table). Not part of the menu groups; opened from the Dish page. */
-export const DISH_CALCULATOR_ID = "dish-calculator";
+export { DISH_CALCULATOR_ID } from "./dish/dish";
 
 /** Page marked in the menu while a recording is running. */
 export const LIVE_TOOL_ID = "observe";

@@ -18,18 +18,16 @@ import { HI_REST_HZ, type SyntheticParams } from "../lib/observation";
 import { valuesInBand, type FrequencyAxis } from "../lib/plot";
 import { useNav } from "../nav";
 import { packsList, type InstalledPack } from "../packs/api";
-import { computeDish } from "../tools/dish/DishPage";
-import { observeSettingsGet, observeSettingsUpdate, observeSyntheticDefaults, type Outcome, type Settings } from "./api";
+import { computeDish } from "../tools/dish/dish";
+import { observeSettingsGet, observeSyntheticDefaults, type Outcome, type Settings } from "./api";
 import { LiveInspector, type Cursor } from "./LiveInspector";
 import { LiveToolbar } from "./LiveToolbar";
 import {
   belowHorizonWarning,
-  buildRequest,
   chosenPack,
   initialForm,
-  liveSettings,
-  mapServerErrors,
   skyNote,
+  startLive,
   TOOLBAR_FIELDS,
   withField,
   withReference,
@@ -37,14 +35,17 @@ import {
   type FormKey,
   type LiveForm,
 } from "./liveForm";
-import { dismissOutcome, initRecorder, startRecording, stopRecording, useRecorder } from "./recorder";
+import { dismissOutcome, initRecorder, stopRecording, useRecorder } from "./recorder";
 import { binRange, burstStarts, rowTarget, useLiveRows, useRangePower } from "./useLiveRows";
 import { usePointing } from "./usePointing";
 import type { ReferenceSuggestion } from "../processing/api";
 import { useReferenceSuggestion } from "./useReferenceSuggestion";
 
-/** The form outlives the page, so returning to it during a recording shows the settings in use. */
-let remembered: { form: LiveForm; synthetic: SyntheticParams } | null = null;
+/**
+ * The form outlives the page, so returning to it during a recording shows the settings in use. The saved
+ * settings are kept too, so the page shows at once while they are read again.
+ */
+let remembered: { form: LiveForm; synthetic: SyntheticParams; settings: Settings } | null = null;
 
 function OutcomeBanner({ outcome }: { outcome: Outcome }) {
   const nav = useNav();
@@ -95,7 +96,7 @@ export function LivePage() {
   const nav = useNav();
   const [form, setForm] = useState<LiveForm | null>(remembered?.form ?? null);
   /** The saved settings, read each time the page opens: the Dish page may have changed the dish meanwhile. */
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(remembered?.settings ?? null);
   const [beamDeg, setBeamDeg] = useState<number | null>(null);
   const [synthetic, setSynthetic] = useState<SyntheticParams | null>(remembered?.synthetic ?? null);
   /** Installed data packs; `null` until listed. */
@@ -104,6 +105,8 @@ export function LivePage() {
   const [errors, setErrors] = useState<FormErrors>({});
   const [reveal, setReveal] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
+  /** A problem after a successful start that does not stop the recording. */
+  const [warning, setWarning] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [visible, setVisible] = useState({ mean: true, maxHold: true, last: false });
@@ -117,13 +120,15 @@ export function LivePage() {
       setFailure("This page runs inside the desktop app. Start it with `pnpm app:dev`.");
       return;
     }
-    Promise.all([observeSettingsGet(), observeSyntheticDefaults(), initRecorder()])
+    Promise.all([observeSettingsGet(), observeSyntheticDefaults()])
       .then(([settings, defaults]) => {
         setSettings(settings);
         setSynthetic((current) => current ?? defaults);
         setForm((current) => current ?? initialForm(settings, defaults));
       })
       .catch((error: unknown) => setFailure(`Could not load observation settings: ${describeError(error)}`));
+    // Apart from the settings, so a failed status query never hides the page and its Stop control.
+    initRecorder().catch((error: unknown) => setFailure(`Could not read the recording state: ${describeError(error)}`));
   }, []);
 
   useEffect(() => {
@@ -149,8 +154,8 @@ export function LivePage() {
   }, [installedPacks, form]);
 
   useEffect(() => {
-    if (form && synthetic) remembered = { form, synthetic };
-  }, [form, synthetic]);
+    if (form && synthetic && settings) remembered = { form, synthetic, settings };
+  }, [form, synthetic, settings]);
 
   const recording = recorder.recording;
   const shown = recorder.lastRecording;
@@ -195,34 +200,26 @@ export function LivePage() {
   };
 
   const start = async () => {
-    if (!form || !synthetic || !settings) return;
+    if (!form || !synthetic) return;
     const tracking =
       form.mode === "tracking" && pointing.target
         ? { azimuthDeg: pointing.target.current.azDeg, elevationDeg: pointing.target.current.elDeg }
         : null;
-    const built = buildRequest(form, settings.hardware, synthetic, tracking, packs);
-    setErrors(built.errors);
     setFailure(null);
-    if (!built.request) {
-      setReveal((n) => n + 1);
-      return;
-    }
-
+    setWarning(null);
     setStarting(true);
     try {
-      // This page's fields go onto the settings as saved now; the recording takes the dish from what was saved.
-      const saved = await observeSettingsUpdate(liveSettings(built.request.setup));
-      if (saved.ok) setSettings(saved.value);
-      const fieldErrors = saved.ok
-        ? await startRecording({ ...built.request, setup: { ...built.request.setup, hardware: saved.value.hardware } })
-        : saved.errors;
-      if (fieldErrors) {
-        const { fields, other } = mapServerErrors(fieldErrors);
-        setErrors(fields);
+      const started = await startLive(form, synthetic, tracking, packs);
+      setErrors(started.ok ? {} : started.errors);
+      if (started.ok) {
+        setSettings(started.settings);
+        setWarning(started.warning);
+      } else {
         setReveal((n) => n + 1);
-        if (other.length > 0) setFailure(other.join(" "));
+        if (started.other.length > 0) setFailure(started.other.join(" "));
       }
     } catch (error) {
+      setErrors({});
       setFailure(`Could not start recording: ${describeError(error)}`);
     } finally {
       setStarting(false);
@@ -328,6 +325,11 @@ export function LivePage() {
           {failure && (
             <p className="banner error live-banner" role="alert">
               {failure}
+            </p>
+          )}
+          {warning && (
+            <p className="banner warn live-banner" role="status">
+              {warning}
             </p>
           )}
           {horizonWarning && (

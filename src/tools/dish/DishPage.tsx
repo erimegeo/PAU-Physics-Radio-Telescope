@@ -3,88 +3,23 @@
 import { useEffect, useState } from "react";
 import { describeError } from "../../auth/messages";
 import { TextField } from "../../components/Field";
-import { dishCompute, dishDefaults, insideTauri, type DishInput, type DishOutput } from "../../lib/api";
-import { formatInput, formatNumber, parseNumber } from "../../lib/format";
+import { insideTauri, type DishOutput } from "../../lib/api";
+import { formatNumber } from "../../lib/format";
 import type { Hardware } from "../../lib/observation";
 import { useNav } from "../../nav";
-import { observeSettingsGet, observeSettingsUpdate, type Settings } from "../../observe/api";
-import { NUMBER_MESSAGE } from "../../observe/liveForm";
+import { observeSettingsGet } from "../../observe/api";
+import { computeDish, DISH_CALCULATOR_ID, dishForm, saveDish, type DishErrors, type DishForm, type DishKey } from "./dish";
 
-/** The page's fields, named as in `Hardware`; the Dish page owns exactly these settings. */
-const FIELDS = [
+const FIELDS: { key: DishKey; label: string; unit?: string; hint?: string; placeholder?: string }[] = [
   { key: "dish", label: "Name", placeholder: "PAU 4 m" },
   { key: "dishDiameterM", label: "Diameter", unit: "m", hint: "0.3 to 100 m" },
   { key: "fOverD", label: "f/D", hint: "Focal length divided by diameter, 0.20 to 1.00" },
   { key: "surfaceRmsMm", label: "Surface RMS", unit: "mm", hint: "RMS error of the surface; sets the surface efficiency" },
   { key: "apertureEfficiency", label: "Aperture efficiency", hint: "Above 0, at most 1; sets the gain" },
   { key: "mainBeamEfficiency", label: "Main-beam efficiency", hint: "Above 0, at most 1; T_A = η_mb · T_B" },
-] as const;
+];
 
-type DishKey = (typeof FIELDS)[number]["key"];
-type NumberKey = Exclude<DishKey, "dish">;
-export type DishForm = Record<DishKey, string>;
-export type DishErrors = Partial<Record<DishKey, string>>;
 type Note = { kind: "ok" | "error"; text: string };
-
-export function dishForm(hardware: Hardware): DishForm {
-  return {
-    dish: hardware.dish,
-    dishDiameterM: formatInput(hardware.dishDiameterM),
-    fOverD: formatInput(hardware.fOverD),
-    surfaceRmsMm: formatInput(hardware.surfaceRmsMm),
-    apertureEfficiency: formatInput(hardware.apertureEfficiency),
-    mainBeamEfficiency: formatInput(hardware.mainBeamEfficiency),
-  };
-}
-
-/** Calculator input for the user's dish; rib count, hub radius, table step and frequency (HI) from `defaults`. */
-export function dishInput(defaults: DishInput, hardware: Hardware): DishInput {
-  return {
-    ...defaults,
-    diameterM: hardware.dishDiameterM,
-    fOverD: hardware.fOverD,
-    surfaceRmsMm: hardware.surfaceRmsMm,
-    apertureEfficiency: hardware.apertureEfficiency,
-    // The hub changes none of the dish's values; kept inside the smallest dish (0.3 m) so the calculation runs.
-    hubRadiusM: Math.min(defaults.hubRadiusM, hardware.dishDiameterM / 4),
-  };
-}
-
-/** Focal length, depth, beam width, gain and surface efficiency of the dish, from `dish_compute`. */
-export async function computeDish(hardware: Hardware): Promise<DishOutput> {
-  const result = await dishCompute(dishInput(await dishDefaults(), hardware));
-  if (!result.ok) throw new Error(result.errors.map((error) => error.message).join(" "));
-  return result.output;
-}
-
-/** Saves the form's dish onto the settings as saved now; the Live page's fields stay as they are. */
-export async function saveDish(form: DishForm): Promise<{ ok: true; settings: Settings } | { ok: false; errors: DishErrors; other: string[] }> {
-  const errors: DishErrors = {};
-  const number = (key: NumberKey): number => {
-    const value = parseNumber(form[key]);
-    if (value === null) errors[key] = NUMBER_MESSAGE;
-    return value ?? 0;
-  };
-  const dish = {
-    dish: form.dish.trim(),
-    dishDiameterM: number("dishDiameterM"),
-    fOverD: number("fOverD"),
-    surfaceRmsMm: number("surfaceRmsMm"),
-    apertureEfficiency: number("apertureEfficiency"),
-    mainBeamEfficiency: number("mainBeamEfficiency"),
-  };
-  if (Object.keys(errors).length > 0) return { ok: false, errors, other: [] };
-
-  const result = await observeSettingsUpdate((current) => ({ ...current, hardware: { ...current.hardware, ...dish } }));
-  if (result.ok) return { ok: true, settings: result.value };
-  const other: string[] = [];
-  for (const error of result.errors) {
-    const key = error.field.replace(/^hardware\./, "");
-    if (key !== error.field && key in dish) errors[key as DishKey] ??= error.message;
-    else other.push(error.message);
-  }
-  return { ok: false, errors, other };
-}
 
 type ViewProps = {
   /** `null` while the settings are read. */
@@ -143,9 +78,9 @@ export function DishView({ form, errors, output, failure, saving, note, onChange
                 id={`dish-page-${field.key}`}
                 label={field.label}
                 kind={field.key === "dish" ? "text" : "decimal"}
-                unit={"unit" in field ? field.unit : undefined}
-                hint={"hint" in field ? field.hint : undefined}
-                placeholder={"placeholder" in field ? field.placeholder : undefined}
+                unit={field.unit}
+                hint={field.hint}
+                placeholder={field.placeholder}
                 value={form[field.key]}
                 error={errors[field.key]}
                 disabled={saving}
@@ -228,6 +163,9 @@ export function DishPage() {
 
   useEffect(() => {
     if (!saved) return;
+    // Values of the previous dish do not stay on screen while the new ones are computed.
+    setOutput(null);
+    setFailure(null);
     let cancelled = false;
     computeDish(saved).then(
       (computed) => !cancelled && setOutput(computed),
@@ -273,7 +211,7 @@ export function DishPage() {
         setNote(null);
       }}
       onSave={() => void save()}
-      onOpenCalculator={() => nav("dish-calculator")}
+      onOpenCalculator={() => nav(DISH_CALCULATOR_ID)}
     />
   );
 }

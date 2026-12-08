@@ -1,9 +1,10 @@
 /**
- * Form of the live observation screen: the text of every field, its defaults, and the start
- * request built from it. Numbers are parsed here; ranges are checked on the Rust side, whose field
- * errors map back onto the form keys.
+ * Form of the live observation screen: the text of every field, its defaults, the start request built
+ * from it, and the start itself. Numbers are parsed here; ranges are checked on the Rust side, whose
+ * field errors map back onto the form keys.
  */
 
+import { describeError } from "../auth/messages";
 import type { FieldError } from "../lib/api";
 import { formatInput, parseNumber } from "../lib/format";
 import {
@@ -16,7 +17,8 @@ import {
   type TargetFrame,
 } from "../lib/observation";
 import type { InstalledPack } from "../packs/api";
-import type { Settings, StartRequest } from "./api";
+import { observeSettingsGet, observeSettingsUpdate, type Settings, type StartRequest } from "./api";
+import { startRecording } from "./recorder";
 
 export type FormKey =
   | "source"
@@ -166,7 +168,7 @@ export function initialForm(settings: Settings, defaults: SyntheticParams): Live
 /** The Live page's part of the settings: site, device name, feed, LNA, SDR and gain; the dish stays as saved. */
 export function liveSettings(setup: ObservationSetup): (current: Settings) => Settings {
   const { feed, lna, sdr, gain } = setup.hardware;
-  return (current) => ({ site: setup.site, deviceName: setup.deviceName, hardware: { ...current.hardware, feed, lna, sdr, gain } });
+  return (current) => ({ ...current, site: setup.site, deviceName: setup.deviceName, hardware: { ...current.hardware, feed, lna, sdr, gain } });
 }
 
 /** Form value of the sky choice: the pack and the exact file, so a changed pack is not chosen silently. */
@@ -322,4 +324,39 @@ export function buildRequest(
       restFrequencyHz: restMhz * 1e6,
     },
   };
+}
+
+export type LiveStart =
+  /** Started; `settings` as saved after it, `warning` when the Live fields could not be remembered. */
+  | { ok: true; settings: Settings; warning: string | null }
+  | { ok: false; errors: FormErrors; other: string[] };
+
+/**
+ * Starts a recording from the form with the dish as saved now (re-read, the Dish page owns it), then
+ * remembers the Live page's fields for the next observation. A refused start saves nothing; a failed save
+ * after a start does not stop the recording and comes back as a warning. Other errors are thrown.
+ */
+export async function startLive(
+  form: LiveForm,
+  synthetic: SyntheticParams,
+  tracking: { azimuthDeg: number; elevationDeg: number } | null,
+  packs: InstalledPack[] = [],
+): Promise<LiveStart> {
+  const current = await observeSettingsGet();
+  const { request, errors } = buildRequest(form, current.hardware, synthetic, tracking, packs);
+  if (!request) return { ok: false, errors, other: [] };
+  const refused = await startRecording(request);
+  if (refused) {
+    const { fields, other } = mapServerErrors(refused);
+    return { ok: false, errors: fields, other };
+  }
+
+  const warning = "The recording runs, but the site and receiver settings were not saved for the next observation:";
+  try {
+    const saved = await observeSettingsUpdate(liveSettings(request.setup));
+    if (saved.ok) return { ok: true, settings: saved.value, warning: null };
+    return { ok: true, settings: current, warning: `${warning} ${saved.errors.map((error) => error.message).join(" ")}` };
+  } catch (error) {
+    return { ok: true, settings: current, warning: `${warning} ${describeError(error)}` };
+  }
 }

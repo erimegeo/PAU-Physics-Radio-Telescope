@@ -11,7 +11,7 @@ import {
 import { formatInput, formatNumber, parseNumber } from "../../lib/format";
 import { useNav } from "../../nav";
 import { observeSettingsGet } from "../../observe/api";
-import { dishInput } from "./DishPage";
+import { dishInput } from "./dish";
 import { INPUT_FIELDS, OUTPUT_GROUPS } from "./fields";
 import { RibProfile } from "./RibProfile";
 
