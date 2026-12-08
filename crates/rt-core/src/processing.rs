@@ -175,11 +175,24 @@ pub struct Processed {
     pub a: Vec<f64>,
     /// Grid mean of r·T_ref (K).
     pub b: Vec<f64>,
+    /// fit(a): the polynomial fitted to `a` outside the line window, the bandpass baseline in ratio units.
+    /// Empty in `processing.json` files written before it existed.
+    #[serde(default)]
+    pub a_baseline: Vec<f64>,
     /// Baseline in kelvin, T_sys·fit(a) + fit(b); t_a = a·T_sys + b − baseline.
     pub baseline: Vec<f64>,
+    /// The subtracted baseline on the T_B scale less its weighted mean outside the line window (the ON
+    /// system temperature T_sys + T̄ of `expected_rms_k`): (baseline − (T_sys + T̄))/η, the slope and
+    /// curvature the polynomial removed. Identically 0 for degree 0. Empty in older files.
+    #[serde(default)]
+    pub t_b_baseline: Vec<f64>,
     pub t_a: Vec<f64>,
     /// T_B = T_A/η.
     pub t_b: Vec<f64>,
+    /// T_B smoothed with the boxcar of `tangent_smoothing_kms` ([`boxcar`]), the profile the tangent
+    /// search runs on; 0 at uncovered points. Empty in older files.
+    #[serde(default)]
+    pub t_b_smoothed: Vec<f64>,
     /// The scale multiplying a: T_sys for a sky reference, the system temperature on the load for a load.
     pub t_sys_k: f64,
     /// Receiver temperature from the Y factor.
@@ -829,6 +842,7 @@ pub fn process(
     let t_off = ref_sel.usable(ch) as f64 * params.integration_s;
     let t_total = mean_out(&|j| a[j] * t_sys + b[j]);
     let expected_rms_k = t_total * (1.0 / (dnu * t_on) + 1.0 / (dnu * t_off)).sqrt() / params.eta;
+    let t_b_baseline = baseline.iter().map(|x| (x - t_total) / params.eta).collect();
 
     // Tangent search on T_B smoothed over `tangent_smoothing_kms`, its threshold from the smoothed rms.
     let l = params.galactic_l_deg;
@@ -866,9 +880,12 @@ pub fn process(
         velocity,
         a,
         b,
+        a_baseline: fa,
         baseline,
+        t_b_baseline,
         t_a,
         t_b,
+        t_b_smoothed: smoothed,
         t_sys_k: t_sys,
         t_rx_k: t_rx,
         line_window_kms: window,

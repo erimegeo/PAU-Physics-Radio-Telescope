@@ -346,6 +346,43 @@ fn manual_calibration_recovers_the_line() {
     assert!(worst < 1e-3, "worst T_A error {worst} K");
     assert!(out.t_a.iter().zip(&out.t_b).all(|(a, b)| (a / 0.7 - b).abs() < 1e-12));
     assert!(all_finite(&out));
+
+    // The display series: the profile the tangent search ran on, and the baselines. a·T_sys + b is flat
+    // outside the line window (the reference line at −40 km/s divides out), so the shape is 0.
+    assert_eq!(out.t_b_smoothed, boxcar(&out.t_b, &out.velocity.values, out.velocity.dv_kms, 2.5));
+    assert_ne!(out.t_b_smoothed, out.t_b);
+    assert_eq!((out.a_baseline.len(), out.t_b_baseline.len()), (out.a.len(), out.a.len()));
+    assert!(out.t_b_baseline.iter().all(|x| x.abs() < 1e-6), "the baseline shape is not 0");
+}
+
+#[test]
+fn the_baseline_shape_is_the_fit_about_its_mean_outside_the_window() {
+    // A gain tilt of 2 % across the band in the ON scan only, and a reference without a line: outside
+    // the line window a = 1 + tilt, which degree 1 fits exactly, and b = 0.
+    let a = analytic(120.0);
+    let tilt = |k: usize| 1.0 + 0.02 * (k as f32 / 4096.0 - 0.5);
+    let on: Vec<f32> = a.on.iter().enumerate().map(|(i, p)| p * tilt(i % 4096)).collect();
+    let reference = a.band.spectra(&a.ref_lsr, 120.0, no_line, None);
+    let sky = Reference::Sky { rec: a.band.recording(&reference, &a.ref_lsr), ranges: vec![0..40], line_k: None };
+    let manual = Calibration::Manual { t_sys_k: 120.0 };
+    let out = process(&a.band.recording(&on, &a.on_lsr), &[0..40], &sky, &manual, &params(WINDOW)).unwrap();
+    let (lo, hi) = out.line_window_kms;
+    let outside: Vec<usize> = grid(&out)
+        .iter()
+        .enumerate()
+        .filter(|(j, v)| !(lo..=hi).contains(*v) && out.velocity.values[*j] > 0.0)
+        .map(|(j, _)| j)
+        .collect();
+    assert!(outside.iter().all(|&j| (out.a_baseline[j] - out.a[j]).abs() < 1e-6), "fit(a) misses the tilt");
+    let weight: f64 = outside.iter().map(|&j| out.velocity.values[j]).sum();
+    let mean = outside.iter().map(|&j| out.velocity.values[j] * out.t_b_baseline[j]).sum::<f64>() / weight;
+    assert!(mean.abs() < 1e-6, "weighted mean outside the window {mean}");
+    let (min, max) =
+        out.t_b_baseline.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(*x), hi.max(*x)));
+    // 2 % of 120 K across the band on the T_B scale; the grid spans slightly less than the band.
+    assert!((max - min - 0.02 * 120.0 / 0.7).abs() < 0.1, "baseline span {} K", max - min);
+    let scaled = out.a_baseline.iter().map(|f| out.t_sys_k * f);
+    assert!(out.baseline.iter().zip(scaled).all(|(b, f)| (b - f).abs() < 1e-6), "fit(b) is not 0");
 }
 
 #[test]

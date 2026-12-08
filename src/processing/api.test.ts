@@ -70,8 +70,8 @@ describe("processing.json", () => {
     expect(sorted(response.result)).toEqual(
       keys<api.Processed>({
         rawMean: true, flaggedMean: true, refMean: true, flaggedFraction: true, velocity: true, a: true, b: true,
-        baseline: true, tA: true, tB: true, tSysK: true, tRxK: true, lineWindowKms: true, rmsK: true,
-        expectedRmsK: true, tangent: true, tangentNote: true,
+        aBaseline: true, baseline: true, tBBaseline: true, tA: true, tB: true, tBSmoothed: true, tSysK: true,
+        tRxK: true, lineWindowKms: true, rmsK: true, expectedRmsK: true, tangent: true, tangentNote: true,
       }),
     );
     expect(sorted(response.result.velocity)).toEqual(p);
@@ -83,6 +83,11 @@ describe("processing.json", () => {
 });
 
 describe("bindings", () => {
+  it("processingExportCsv passes the file name and the text (outside the contract file: it opens a dialog)", async () => {
+    await api.processingExportCsv("profile.csv", "a,b\n");
+    expect(invoke).toHaveBeenCalledWith("processing_export_csv", { fileName: "profile.csv", csv: "a,b\n" });
+  });
+
   it("processingGet passes null through for an observation without a run", async () => {
     expect(await api.processingGet(fixtures.processing_get.id)).toBeNull();
     expect(invoke).toHaveBeenCalledWith("processing_get", { id: fixtures.processing_get.id });

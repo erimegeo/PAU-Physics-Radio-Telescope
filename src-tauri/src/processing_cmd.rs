@@ -615,6 +615,9 @@ pub fn suggest(packs: &PacksState, request: &SuggestRequest) -> Result<Option<Re
 pub struct SameReferenceRequest {
     pub id: String,
     pub on_ranges: Vec<SpectrumRange>,
+    /// Narrows the ON ranges as in [`process`] before the window is chosen; absent or `None` for none.
+    #[serde(default)]
+    pub target: Option<Direction>,
     pub pack: Option<String>,
     /// Length of the reference window (s); 600 when absent.
     #[serde(default)]
@@ -622,7 +625,8 @@ pub struct SameReferenceRequest {
 }
 
 /// The default reference of a fixed (drift) recording: one window of `duration_s` outside the ON
-/// ranges where the pack's hydrogen is weakest (see [`Loaded::weakest_outside`]).
+/// ranges (after the target selection, if any) where the pack's hydrogen is weakest (see
+/// [`Loaded::weakest_outside`]).
 pub fn suggest_same_reference(
     store: &Store,
     packs: &PacksState,
@@ -637,7 +641,10 @@ pub fn suggest_same_reference(
     if on.meta.pointing.mode != MountMode::Fixed {
         return fail("A same-recording reference by hydrogen applies to fixed (drift) recordings only.");
     }
-    let on_ranges = on.ranges(&request.on_ranges, "ON")?;
+    let mut on_ranges = on.ranges(&request.on_ranges, "ON")?;
+    if let Some(target) = request.target {
+        on_ranges = on.near(&on_ranges, target)?;
+    }
     let cube = packs.load_hi_cube(name)?;
     let len = ((duration / on.meta.format.integration_s).round() as usize).max(1);
     Ok(pairs(&[on.weakest_outside(&cube, &on_ranges, len)?]))
@@ -676,6 +683,17 @@ pub async fn process_observation<R: Runtime>(
     })
     .await
     .map_err(|e| CommandError::Message(format!("Processing stopped unexpectedly: {e}")))?
+}
+
+/// Saves the processing screen's CSV (built by the interface from the shown run) through a save
+/// dialog. Returns the saved path, or `None` if the dialog is canceled.
+#[tauri::command]
+pub async fn processing_export_csv<R: Runtime>(
+    app: AppHandle<R>,
+    file_name: String,
+    csv: String,
+) -> Result<Option<String>, String> {
+    crate::commands::save_csv(&app, "Save processed profile", &file_name, &csv)
 }
 
 #[tauri::command]

@@ -650,11 +650,18 @@ fn processing_suggest_same_reference_answers_with_one_range() {
     let id = outcome["meta"]["id"].as_str().unwrap();
     install_test_pack(&harness);
 
-    // Two 1 s spectra, the first ON: the 600 s window does not fit, so the largest outside block.
+    // The fixture's target narrows the ON ranges first; the beam at el 45° never comes near (30°, 0°).
     let mut body = harness.body("processing_suggest_same_reference");
     body["request"]["id"] = json!(id);
     body["request"]["onRanges"] = json!([[0, 1]]);
     body["request"]["pack"] = json!("hi4pi-sky-test");
+    let far = harness.call("processing_suggest_same_reference", body.clone()).unwrap_err();
+    assert!(far.as_str().unwrap().starts_with("No selected ON spectrum points within"), "{far}");
+
+    // Two 1 s spectra, the first ON: the 600 s window does not fit, so the largest outside block.
+    body["request"]["target"] = Value::Null;
+    assert_eq!(harness.call("processing_suggest_same_reference", body.clone()).unwrap(), json!([[1, 2]]));
+    body["request"].as_object_mut().unwrap().remove("target");
     assert_eq!(harness.call("processing_suggest_same_reference", body.clone()).unwrap(), json!([[1, 2]]));
     body["request"]["pack"] = Value::Null;
     let error = harness.call("processing_suggest_same_reference", body).unwrap_err();

@@ -36,6 +36,7 @@ pub fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         packs::packs_remove,
         processing_cmd::process_observation,
         processing_cmd::processing_get,
+        processing_cmd::processing_export_csv,
         processing_cmd::reference_suggest,
         processing_cmd::processing_suggest_same_reference,
     ])

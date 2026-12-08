@@ -81,10 +81,16 @@ export type Processed = {
   velocity: Profile;
   a: number[];
   b: number[];
+  /** fit(a), the bandpass baseline in ratio units; empty in files written before it existed. */
+  aBaseline: number[];
   /** Baseline [K]. */
   baseline: number[];
+  /** The subtracted baseline on the T_B scale less its mean outside the line window [K]; empty in older files. */
+  tBBaseline: number[];
   tA: number[];
   tB: number[];
+  /** T_B smoothed to `params.tangentSmoothingKms`, the profile of the tangent search [K]; empty in older files. */
+  tBSmoothed: number[];
   tSysK: number;
   tRxK: number | null;
   lineWindowKms: [number, number];
@@ -182,6 +188,8 @@ export function referenceSuggest(request: ReferenceSuggestRequest): Promise<Refe
 export type SameReferenceRequest = {
   id: string;
   onRanges: SpectrumRange[];
+  /** Narrows the ON ranges to the target selection first, as `ProcessRequest.target`. */
+  target?: Direction | null;
   /** Installed `hi-cube` data pack; required. */
   pack: string | null;
   /** Length of the reference window [s]; 600 when absent. */
@@ -194,4 +202,9 @@ export type SameReferenceRequest = {
  */
 export function processingSuggestSameReference(request: SameReferenceRequest): Promise<SpectrumRange[]> {
   return invoke<SpectrumRange[]>("processing_suggest_same_reference", { request });
+}
+
+/** Saves CSV text through a save dialog proposing `fileName`; the saved path, or `null` if cancelled. */
+export function processingExportCsv(fileName: string, csv: string): Promise<string | null> {
+  return invoke<string | null>("processing_export_csv", { fileName, csv });
 }

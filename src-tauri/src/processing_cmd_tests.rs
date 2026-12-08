@@ -486,9 +486,12 @@ fn sample_file() -> ProcessingFile {
         velocity: grid(vec![600.0, 600.0, 598.0]),
         a: vec![1.0, 1.25, 1.0],
         b: vec![0.5, 0.25, 0.0],
+        a_baseline: vec![1.0, 1.0, 1.0],
         baseline: vec![0.5, 0.5, 0.5],
+        t_b_baseline: vec![0.0, 0.0, 0.0],
         t_a: vec![0.0, 37.5, 0.0],
         t_b: vec![0.0, 53.5, 0.0],
+        t_b_smoothed: vec![0.0, 26.75, 0.0],
         t_sys_k: 150.0,
         t_rx_k: Some(140.0),
         line_window_kms: (-60.0, 140.0),
@@ -533,7 +536,15 @@ fn the_file_serializes_as_the_shared_fixture() {
     }
     let fixture: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(json, fixture);
-    assert_eq!(serde_json::from_value::<ProcessingFile>(fixture).unwrap(), sample_file());
+    assert_eq!(serde_json::from_value::<ProcessingFile>(fixture.clone()).unwrap(), sample_file());
+
+    // A file written before the display series existed still reads, with them empty.
+    let mut older = fixture;
+    for key in ["aBaseline", "tBBaseline", "tBSmoothed"] {
+        older["response"]["result"].as_object_mut().unwrap().remove(key);
+    }
+    let read = serde_json::from_value::<ProcessingFile>(older).unwrap().response.result;
+    assert!(read.a_baseline.is_empty() && read.t_b_baseline.is_empty() && read.t_b_smoothed.is_empty());
 }
 
 #[test]
@@ -724,6 +735,32 @@ fn the_same_recording_reference_handles_short_blocks_and_errors() {
     assert!(same_reference(&lab, &id, json!([[0, 30]]), Some(PACK), None).unwrap_err().contains("cover the whole"));
     assert!(same_reference(&lab, &id, json!([[0, 31]]), Some(PACK), None).is_err());
     assert!(same_reference(&lab, &id, json!([[0, 5]]), Some(PACK), Some(0.0)).is_err());
+}
+
+/// A target narrows the whole-file ON range to the target selection first, so the suggestion fits
+/// outside it instead of failing on an ON range that covers the recording.
+#[test]
+fn the_same_recording_reference_avoids_the_target_selection() {
+    let lab = Lab::new();
+    let target = galactic_to_equatorial(Galactic { l_deg: 30.0, b_deg: 0.0 });
+    let pointing =
+        Pointing { elevation_deg: 90.0 - Site::default().latitude_deg + target.dec_deg, ..Pointing::default() };
+    let (n, integration_s) = (240, 10.0);
+    let start = (transit(30.0, 0.0) - n as f64 * integration_s / 2.0).round() as i64;
+    let id = lab.record(SyntheticParams { integration_s, ..lab.sky(22) }, pointing, start, n);
+    let suggest = |target: Value| {
+        let request = json!({ "id": id, "onRanges": [[0, n]], "target": target, "pack": PACK, "durationS": 300.0 });
+        suggest_same_reference(&lab.store, &lab.packs, &serde_json::from_value(request).unwrap())
+    };
+    assert!(suggest(Value::Null).is_err(), "the whole file is ON without a target");
+    let got = suggest(json!({ "lDeg": 30.0, "bDeg": 0.0 })).unwrap();
+    let whole = ranges(&[[0, n as u64]]);
+    let selection =
+        Loaded::read(&lab.store, &id, "ON").unwrap().near(&whole, Direction { l_deg: 30.0, b_deg: 0.0 }).unwrap();
+    assert_eq!(selection.len(), 1);
+    let [from, to] = got[0];
+    assert_eq!(to - from, 30, "300 s of 10 s spectra");
+    assert!(to as usize <= selection[0].start || from as usize >= selection[0].end, "{got:?} overlaps {selection:?}");
 }
 
 #[test]

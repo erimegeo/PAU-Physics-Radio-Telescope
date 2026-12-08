@@ -90,6 +90,7 @@
     "request": {
       "id": "00000000-0000-4000-8000-000000000000",
       "onRanges": [[0, 600]],
+      "target": { "lDeg": 30, "bDeg": 0 },
       "pack": "hi4pi-sky",
       "durationS": 600
     }
