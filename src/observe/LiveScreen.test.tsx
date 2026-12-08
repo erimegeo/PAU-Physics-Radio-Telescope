@@ -82,6 +82,9 @@ function inspector(overrides: Partial<Parameters<typeof LiveInspector>[0]> = {})
       packs={[]}
       reference={{ kind: "off" }}
       onTrackReference={() => undefined}
+      dish={SETTINGS.hardware}
+      beamDeg={3.69}
+      onOpenDish={() => undefined}
       {...overrides}
     />,
   );
@@ -151,9 +154,9 @@ describe("LiveInspector", () => {
   });
 
   it("opens More settings when one of its fields has an error", () => {
-    const html = inspector({ errors: { dishDiameter: "Dish diameter must be between 0.3 and 100 meters." }, reveal: 1 });
+    const html = inspector({ errors: { latitude: "Latitude must be between −90 and 90 degrees." }, reveal: 1 });
     expect(html).toMatch(/aria-expanded="true"><span>More settings/);
-    expect(html).toContain("Dish diameter must be between 0.3 and 100 meters.");
+    expect(html).toContain("Latitude must be between −90 and 90 degrees.");
   });
 
   it("summarises the interference of the shown recording", () => {

@@ -9,6 +9,9 @@ import {
   type FieldError,
 } from "../../lib/api";
 import { formatInput, formatNumber, parseNumber } from "../../lib/format";
+import { useNav } from "../../nav";
+import { observeSettingsGet } from "../../observe/api";
+import { dishInput } from "./DishPage";
 import { INPUT_FIELDS, OUTPUT_GROUPS } from "./fields";
 import { RibProfile } from "./RibProfile";
 
@@ -36,7 +39,9 @@ function parseTexts(texts: Texts): { input: DishInput | null; errors: Messages }
   return { input: Object.keys(errors).length === 0 ? input : null, errors };
 }
 
+/** Dish calculator: a design tool opened from the Dish page; it never changes the saved dish. */
 export function DishTool() {
+  const nav = useNav();
   const [defaults, setDefaults] = useState<DishInput | null>(null);
   const [texts, setTexts] = useState<Texts | null>(null);
   const [result, setResult] = useState<{ input: DishInput; output: DishOutput } | null>(null);
@@ -50,10 +55,11 @@ export function DishTool() {
       setFailure("This page runs inside the desktop app. Start it with `pnpm app:dev`.");
       return;
     }
-    dishDefaults()
-      .then((input) => {
+    // Starts from the user's dish when the settings can be read.
+    Promise.all([dishDefaults(), observeSettingsGet().catch(() => null)])
+      .then(([input, settings]) => {
         setDefaults(input);
-        setTexts(toTexts(input));
+        setTexts(toTexts(settings ? dishInput(input, settings.hardware) : input));
       })
       .catch((error: unknown) => setFailure(`Could not load default values: ${String(error)}`));
   }, []);
@@ -112,10 +118,16 @@ export function DishTool() {
   return (
     <div className="tool">
       <header className="tool-head">
-        <h1>Dish geometry</h1>
+        <p>
+          <button type="button" className="link" onClick={() => nav("dish")}>
+            Back to Dish
+          </button>
+        </p>
+        <h1>Dish calculator</h1>
         <p className="lead">
           Enter the diameter, the f/D ratio and the number of ribs. The tool gives the focal length, the rib length and a
-          cutting table for making templates in the workshop.
+          cutting table for making templates in the workshop. It starts from your dish; what you change here does not change
+          it.
         </p>
       </header>
 

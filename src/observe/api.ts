@@ -126,6 +126,16 @@ export function observeSettingsSet(settings: Settings): Promise<CommandResult<vo
   return withFieldErrors(invoke<void>("observe_settings_set", { settings }));
 }
 
+/**
+ * Saves `patch` applied to the settings as saved now, so a page writes only its own fields and never
+ * puts back another page's fields from an old copy. Every settings write in the app goes through here.
+ */
+export async function observeSettingsUpdate(patch: (current: Settings) => Settings): Promise<CommandResult<Settings>> {
+  const next = patch(await observeSettingsGet());
+  const saved = await observeSettingsSet(next);
+  return saved.ok ? { ok: true, value: next } : saved;
+}
+
 export function observeSyntheticDefaults(): Promise<SyntheticParams> {
   return invoke<SyntheticParams>("observe_synthetic_defaults");
 }

@@ -107,6 +107,31 @@ describe("error shapes", () => {
   });
 });
 
+describe("observeSettingsUpdate", () => {
+  const saved = fixtures.observe_settings_set.settings;
+  const current = { ...saved, hardware: { ...saved.hardware, fOverD: 0.5 } };
+  const setCalls = () => invoke.mock.calls.filter(([name]) => name === "observe_settings_set");
+
+  it("applies the patch to the settings as saved now and saves only what it changes", async () => {
+    invoke.mockImplementation(async (name: string) => (name === "observe_settings_get" ? current : undefined));
+    const result = await api.observeSettingsUpdate((settings) => ({ ...settings, hardware: { ...settings.hardware, feed: "horn" } }));
+
+    const written = { ...current, hardware: { ...current.hardware, feed: "horn" } };
+    expect(setCalls()).toEqual([["observe_settings_set", { settings: written }]]);
+    expect(written.hardware.fOverD).toBe(0.5);
+    expect(result).toEqual({ ok: true, value: written });
+  });
+
+  it("returns the field errors of the save", async () => {
+    const errors = [{ field: "hardware.fOverD", message: "f/D must be between 0.20 and 1.00." }];
+    invoke.mockImplementation(async (name: string) => {
+      if (name === "observe_settings_get") return current;
+      throw errors;
+    });
+    expect(await api.observeSettingsUpdate((settings) => settings)).toEqual({ ok: false, errors });
+  });
+});
+
 describe("decodeRowBatch", () => {
   /** Two rows of three bins, as laid out by `observe_live_rows`. */
   function sample(): ArrayBuffer {

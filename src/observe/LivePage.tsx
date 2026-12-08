@@ -18,10 +18,25 @@ import { HI_REST_HZ, type SyntheticParams } from "../lib/observation";
 import { valuesInBand, type FrequencyAxis } from "../lib/plot";
 import { useNav } from "../nav";
 import { packsList, type InstalledPack } from "../packs/api";
-import { observeSettingsGet, observeSyntheticDefaults, type Outcome } from "./api";
+import { computeDish } from "../tools/dish/DishPage";
+import { observeSettingsGet, observeSettingsUpdate, observeSyntheticDefaults, type Outcome, type Settings } from "./api";
 import { LiveInspector, type Cursor } from "./LiveInspector";
 import { LiveToolbar } from "./LiveToolbar";
-import { belowHorizonWarning, buildRequest, chosenPack, initialForm, mapServerErrors, skyNote, TOOLBAR_FIELDS, withField, withReference, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
+import {
+  belowHorizonWarning,
+  buildRequest,
+  chosenPack,
+  initialForm,
+  liveSettings,
+  mapServerErrors,
+  skyNote,
+  TOOLBAR_FIELDS,
+  withField,
+  withReference,
+  type FormErrors,
+  type FormKey,
+  type LiveForm,
+} from "./liveForm";
 import { dismissOutcome, initRecorder, startRecording, stopRecording, useRecorder } from "./recorder";
 import { binRange, burstStarts, rowTarget, useLiveRows, useRangePower } from "./useLiveRows";
 import { usePointing } from "./usePointing";
@@ -77,7 +92,11 @@ const SERIES = [
 
 export function LivePage() {
   const recorder = useRecorder();
+  const nav = useNav();
   const [form, setForm] = useState<LiveForm | null>(remembered?.form ?? null);
+  /** The saved settings, read each time the page opens: the Dish page may have changed the dish meanwhile. */
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [beamDeg, setBeamDeg] = useState<number | null>(null);
   const [synthetic, setSynthetic] = useState<SyntheticParams | null>(remembered?.synthetic ?? null);
   /** Installed data packs; `null` until listed. */
   const [installedPacks, setInstalledPacks] = useState<InstalledPack[] | null>(null);
@@ -100,6 +119,7 @@ export function LivePage() {
     }
     Promise.all([observeSettingsGet(), observeSyntheticDefaults(), initRecorder()])
       .then(([settings, defaults]) => {
+        setSettings(settings);
         setSynthetic((current) => current ?? defaults);
         setForm((current) => current ?? initialForm(settings, defaults));
       })
@@ -109,6 +129,19 @@ export function LivePage() {
   useEffect(() => {
     if (insideTauri()) packsList().then(setInstalledPacks, () => setInstalledPacks([]));
   }, []);
+
+  const hardware = settings?.hardware ?? null;
+  useEffect(() => {
+    if (!hardware) return;
+    let cancelled = false;
+    computeDish(hardware).then(
+      (output) => !cancelled && setBeamDeg(output.beamwidthDeg),
+      () => !cancelled && setBeamDeg(null),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [hardware]);
 
   // A remembered pack that is gone or changed falls back to the built-in components, silently.
   useEffect(() => {
@@ -124,7 +157,7 @@ export function LivePage() {
   const latest = shown?.latest ?? null;
   const locked = recording !== null || starting;
   const pointing = usePointing(form);
-  const reference = useReferenceSuggestion(form, packs, pointing);
+  const reference = useReferenceSuggestion(form, hardware?.dishDiameterM ?? null, packs, pointing);
   const live = useLiveRows(shown?.info.id ?? null, rowTarget(shown));
   const rows = live.rows;
 
@@ -162,12 +195,12 @@ export function LivePage() {
   };
 
   const start = async () => {
-    if (!form || !synthetic) return;
+    if (!form || !synthetic || !settings) return;
     const tracking =
       form.mode === "tracking" && pointing.target
         ? { azimuthDeg: pointing.target.current.azDeg, elevationDeg: pointing.target.current.elDeg }
         : null;
-    const built = buildRequest(form, synthetic, tracking, packs);
+    const built = buildRequest(form, settings.hardware, synthetic, tracking, packs);
     setErrors(built.errors);
     setFailure(null);
     if (!built.request) {
@@ -177,7 +210,12 @@ export function LivePage() {
 
     setStarting(true);
     try {
-      const fieldErrors = await startRecording(built.request);
+      // This page's fields go onto the settings as saved now; the recording takes the dish from what was saved.
+      const saved = await observeSettingsUpdate(liveSettings(built.request.setup));
+      if (saved.ok) setSettings(saved.value);
+      const fieldErrors = saved.ok
+        ? await startRecording({ ...built.request, setup: { ...built.request.setup, hardware: saved.value.hardware } })
+        : saved.errors;
       if (fieldErrors) {
         const { fields, other } = mapServerErrors(fieldErrors);
         setErrors(fields);
@@ -198,7 +236,7 @@ export function LivePage() {
     setStopping(false);
   };
 
-  if (!form || !synthetic) {
+  if (!form || !synthetic || !settings) {
     return (
       <div className="live-loading">
         {failure ? (
@@ -279,6 +317,9 @@ export function LivePage() {
           packs={packs}
           reference={reference}
           onTrackReference={trackReference}
+          dish={settings.hardware}
+          beamDeg={beamDeg}
+          onOpenDish={() => nav("dish")}
         />
       }
     >

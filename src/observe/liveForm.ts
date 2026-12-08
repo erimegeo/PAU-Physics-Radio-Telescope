@@ -7,11 +7,9 @@
 import type { FieldError } from "../lib/api";
 import { formatInput, parseNumber } from "../lib/format";
 import {
-  DEFAULT_APERTURE_EFFICIENCY,
-  DEFAULT_F_OVER_D,
-  DEFAULT_MAIN_BEAM_EFFICIENCY,
-  DEFAULT_SURFACE_RMS_MM,
   HI_REST_HZ,
+  type Hardware,
+  type ObservationSetup,
   type Pointing,
   type RfiInjection,
   type SyntheticParams,
@@ -41,8 +39,6 @@ export type FormKey =
   | "latitude"
   | "longitude"
   | "height"
-  | "dish"
-  | "dishDiameter"
   | "feed"
   | "lna"
   | "sdr"
@@ -104,8 +100,6 @@ const SERVER_FIELDS: Record<string, FormKey> = {
   "site.latitudeDeg": "latitude",
   "site.longitudeDeg": "longitude",
   "site.heightM": "height",
-  "hardware.dish": "dish",
-  "hardware.dishDiameterM": "dishDiameter",
   "hardware.feed": "feed",
   "hardware.lna": "lna",
   "hardware.sdr": "sdr",
@@ -125,7 +119,7 @@ export function mapServerErrors(errors: FieldError[]): { fields: FormErrors; oth
   return { fields, other };
 }
 
-/** A fresh form: band and model from the synthetic defaults, site and hardware from the saved settings. */
+/** A fresh form: band and model from the synthetic defaults, site and receiving chain from the saved settings. */
 export function initialForm(settings: Settings, defaults: SyntheticParams): LiveForm {
   return {
     source: "synthetic",
@@ -148,8 +142,6 @@ export function initialForm(settings: Settings, defaults: SyntheticParams): Live
     latitude: formatInput(settings.site.latitudeDeg),
     longitude: formatInput(settings.site.longitudeDeg),
     height: formatInput(settings.site.heightM),
-    dish: settings.hardware.dish,
-    dishDiameter: formatInput(settings.hardware.dishDiameterM),
     feed: settings.hardware.feed,
     lna: settings.hardware.lna,
     sdr: settings.hardware.sdr,
@@ -169,6 +161,12 @@ export function initialForm(settings: Settings, defaults: SyntheticParams): Live
     // "on" when the user marks it, "tracked" when set by tracking a suggested reference (see `withField`).
     reference: "off",
   };
+}
+
+/** The Live page's part of the settings: site, device name, feed, LNA, SDR and gain; the dish stays as saved. */
+export function liveSettings(setup: ObservationSetup): (current: Settings) => Settings {
+  const { feed, lna, sdr, gain } = setup.hardware;
+  return (current) => ({ site: setup.site, deviceName: setup.deviceName, hardware: { ...current.hardware, feed, lna, sdr, gain } });
 }
 
 /** Form value of the sky choice: the pack and the exact file, so a changed pack is not chosen silently. */
@@ -222,11 +220,13 @@ function randomSeed(): number {
 }
 
 /**
- * Start request from the form. `tracking` is the target's azimuth and elevation now (from the
- * pointing helper); a tracking recording stores it as its starting direction.
+ * Start request from the form. `hardware` is the saved settings' hardware: the dish comes from it (the Dish
+ * page owns it), the feed, LNA, SDR and gain from the form. `tracking` is the target's azimuth and elevation
+ * now (from the pointing helper); a tracking recording stores it as its starting direction.
  */
 export function buildRequest(
   form: LiveForm,
+  hardware: Hardware,
   synthetic: SyntheticParams,
   tracking: { azimuthDeg: number; elevationDeg: number } | null,
   packs: InstalledPack[] = [],
@@ -245,7 +245,6 @@ export function buildRequest(
   const integrationS = number("integration");
   const restMhz = number("restFrequency");
   const site = { latitudeDeg: number("latitude"), longitudeDeg: number("longitude"), heightM: number("height") };
-  const dishDiameterM = number("dishDiameter");
   const minutes = optional("durationMin");
 
   let pointing: Pointing;
@@ -297,13 +296,7 @@ export function buildRequest(
         site,
         pointing,
         hardware: {
-          dish: form.dish.trim(),
-          dishDiameterM,
-          // shortcut: the form has no dish-spec fields yet, the Dish page will supply them.
-          fOverD: DEFAULT_F_OVER_D,
-          surfaceRmsMm: DEFAULT_SURFACE_RMS_MM,
-          apertureEfficiency: DEFAULT_APERTURE_EFFICIENCY,
-          mainBeamEfficiency: DEFAULT_MAIN_BEAM_EFFICIENCY,
+          ...hardware,
           feed: form.feed.trim(),
           lna: form.lna.trim(),
           sdr: form.sdr.trim(),

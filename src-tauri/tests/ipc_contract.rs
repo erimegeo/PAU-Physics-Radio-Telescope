@@ -244,20 +244,20 @@ fn settings_round_trip() {
     assert_eq!(errors[0]["field"], "site.latitudeDeg");
 }
 
+/// The pages save their own settings fields (`observeSettingsUpdate`); a start must not write back the
+/// dish it was sent over one saved on the Dish page since.
 #[test]
-fn starting_an_observation_remembers_site_and_hardware() {
+fn starting_an_observation_leaves_the_settings_alone() {
     let harness = Harness::new();
     let finished = harness.finished_events();
+    let before = harness.ok("observe_settings_get");
     let mut body = harness.body("observe_start");
     body["request"]["setup"]["site"]["heightM"] = json!(512);
-    body["request"]["setup"]["hardware"]["sdr"] = json!("RTL-SDR Blog V4");
+    body["request"]["setup"]["hardware"]["dishDiameterM"] = json!(7.5);
     harness.call("observe_start", body).unwrap();
     finished.recv_timeout(Duration::from_secs(10)).expect("recording did not finish");
 
-    let settings = harness.ok("observe_settings_get");
-    assert_eq!(settings["site"]["heightM"], 512.0);
-    assert_eq!(settings["hardware"]["sdr"], "RTL-SDR Blog V4");
-    assert_eq!(settings["deviceName"], "lab-mac");
+    assert_eq!(harness.ok("observe_settings_get"), before);
 }
 
 #[test]

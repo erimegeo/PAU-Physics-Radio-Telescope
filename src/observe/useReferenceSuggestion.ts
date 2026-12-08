@@ -29,7 +29,7 @@ export type ReferenceState =
 export const REFRESH_MS = 60_000;
 /** Pause after the last change before a search starts. */
 export const DEBOUNCE_MS = 300;
-/** Limits of the dish diameter (as the form's) and of the rest frequency (as the receiver's band) [Hz]. */
+/** Limits of the dish diameter (as the settings') and of the rest frequency (as the receiver's band) [Hz]. */
 const DISH_M = [0.3, 100] as const;
 const REST_HZ = [24e6, 2.2e9] as const;
 
@@ -43,24 +43,19 @@ export function wantsSuggestion(form: LiveForm): boolean {
   return form.mode === "tracking" && form.reference === "off";
 }
 
-/** The request for the form's target at `unixS`, or what is wrong with the settings. */
+/** The request for the form's target at `unixS` with the saved dish, or what is wrong with the settings. */
 export function suggestRequest(
   form: LiveForm,
+  dishDiameterM: number,
   pack: InstalledPack,
   targetElevationDeg: number,
   unixS: number,
 ): { request: ReferenceSuggestRequest } | { error: string } {
-  const [latitudeDeg, longitudeDeg, heightM, dishDiameterM, restMhz] = [
-    form.latitude,
-    form.longitude,
-    form.height,
-    form.dishDiameter,
-    form.restFrequency,
-  ].map(parseNumber);
-  if ([latitudeDeg, longitudeDeg, heightM, dishDiameterM, restMhz].some((v) => v === null)) {
-    return { error: "Enter the site, dish diameter and rest frequency as numbers to get a suggestion." };
+  const [latitudeDeg, longitudeDeg, heightM, restMhz] = [form.latitude, form.longitude, form.height, form.restFrequency].map(parseNumber);
+  if ([latitudeDeg, longitudeDeg, heightM, restMhz].some((v) => v === null)) {
+    return { error: "Enter the site and rest frequency as numbers to get a suggestion." };
   }
-  if (dishDiameterM! < DISH_M[0] || dishDiameterM! > DISH_M[1]) {
+  if (dishDiameterM < DISH_M[0] || dishDiameterM > DISH_M[1]) {
     return { error: "Dish diameter must be between 0.3 and 100 meters to get a suggestion." };
   }
   const restHz = restMhz! * 1e6;
@@ -71,7 +66,7 @@ export function suggestRequest(
       site: { latitudeDeg: latitudeDeg!, longitudeDeg: longitudeDeg!, heightM: heightM! },
       unixS,
       targetElevationDeg,
-      dishDiameterM: dishDiameterM!,
+      dishDiameterM,
       restHz,
     },
   };
@@ -82,25 +77,38 @@ export function suggestRequest(
  * target's elevation arrives after the target itself, so it is part of the key; a change of key drops the
  * suggestion and the reply still in flight.
  */
-export function suggestionKey(form: LiveForm | null, pack: InstalledPack | undefined, elevationDeg: number | null, error: string | null): string {
+export function suggestionKey(
+  form: LiveForm | null,
+  dishDiameterM: number | null,
+  pack: InstalledPack | undefined,
+  elevationDeg: number | null,
+  error: string | null,
+): string {
   return JSON.stringify([
     form !== null && wantsSuggestion(form),
+    dishDiameterM,
     pack?.sha256,
     elevationDeg === null ? null : Math.round(elevationDeg),
     error,
-    form && [form.targetFrame, form.targetLon, form.targetLat, form.latitude, form.longitude, form.height, form.dishDiameter, form.restFrequency],
+    form && [form.targetFrame, form.targetLon, form.targetLat, form.latitude, form.longitude, form.height, form.restFrequency],
   ]);
 }
 
-export function useReferenceSuggestion(form: LiveForm | null, packs: InstalledPack[], pointing: PointingState): ReferenceState {
+/** `dishDiameterM` is the saved dish's; `null` until the settings are read. */
+export function useReferenceSuggestion(
+  form: LiveForm | null,
+  dishDiameterM: number | null,
+  packs: InstalledPack[],
+  pointing: PointingState,
+): ReferenceState {
   const [state, setState] = useState<ReferenceState>({ kind: "off" });
   const pack = form ? suggestionPack(form, packs) : undefined;
   const wanted = form !== null && wantsSuggestion(form);
   const elevation = pointing.target?.current.elDeg ?? null;
   // The elevation changes every second; the search reads it when it starts.
-  const latest = useRef({ form, pack, elevation });
-  latest.current = { form, pack, elevation };
-  const key = suggestionKey(form, pack, elevation, pointing.error);
+  const latest = useRef({ form, dishDiameterM, pack, elevation });
+  latest.current = { form, dishDiameterM, pack, elevation };
+  const key = suggestionKey(form, dishDiameterM, pack, elevation, pointing.error);
 
   useEffect(() => {
     if (!wanted) return setState({ kind: "off" });
@@ -113,9 +121,9 @@ export function useReferenceSuggestion(form: LiveForm | null, packs: InstalledPa
     setState({ kind: "loading" });
     let cancelled = false;
     const fetchNow = async () => {
-      const { form: f, pack: p, elevation: el } = latest.current;
-      if (cancelled || !f || !p || el === null || document.hidden) return;
-      const built = suggestRequest(f, p, el, Date.now() / 1000);
+      const { form: f, dishDiameterM: d, pack: p, elevation: el } = latest.current;
+      if (cancelled || !f || d === null || !p || el === null || document.hidden) return;
+      const built = suggestRequest(f, d, p, el, Date.now() / 1000);
       if ("error" in built) return setState({ kind: "message", text: built.error });
       try {
         const suggestion = await referenceSuggest(built.request);

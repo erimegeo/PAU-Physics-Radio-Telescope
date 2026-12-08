@@ -3,7 +3,7 @@ import { DashboardPage } from "../dashboard/DashboardPage";
 import { LivePage } from "../observe/LivePage";
 import { PacksPage } from "../packs/PacksPage";
 import { ProcessingPage } from "../processing/ProcessingPage";
-import { DishTool } from "./dish/DishTool";
+import { DishPage } from "./dish/DishPage";
 
 export type ToolEntry = {
   id: string;
@@ -60,12 +60,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
   {
     title: "Antenna design",
     tools: [
-      {
-        id: "dish",
-        title: "Dish geometry",
-        summary: "Focus, rib profile and cutting table",
-        component: DishTool,
-      },
+      { id: "dish", title: "Dish", summary: "Your dish: size, efficiencies and beam", component: DishPage },
       { id: "feed", title: "Feed (cantenna)", summary: "Probe position and length from the can diameter" },
       { id: "noise", title: "Noise budget", summary: "Contribution of the LNA, cable and SDR to the system noise" },
     ],
@@ -76,6 +71,9 @@ export const DEFAULT_TOOL_ID = "dashboard";
 
 /** Account page. Not part of the menu groups; opened from the account button at the bottom left. */
 export const ACCOUNT_ID = "account";
+
+/** Dish calculator (focus, rib profile, cutting table). Not part of the menu groups; opened from the Dish page. */
+export const DISH_CALCULATOR_ID = "dish-calculator";
 
 /** Page marked in the menu while a recording is running. */
 export const LIVE_TOOL_ID = "observe";

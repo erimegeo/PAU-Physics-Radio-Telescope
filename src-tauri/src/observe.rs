@@ -378,13 +378,8 @@ pub fn observe_start<R: Runtime>(
     let session = Session::start(&state.store, source, draft, limits, move |event| forwarder.handle(event))?;
     *lock(&state.rows) = Some(session.row_reader());
 
-    // Site, hardware and device name are kept as defaults for the next observation.
-    let remembered = Settings {
-        site: request.setup.site,
-        hardware: request.setup.hardware.clone(),
-        device_name: request.setup.device_name.clone(),
-    };
-    let _ = settings::save(&state.settings_path, &remembered);
+    // The settings are not written here: each page saves its own fields (`observeSettingsUpdate` in the UI),
+    // so a start cannot put back a dish the Dish page has changed since.
 
     let info = StartInfo {
         id: session.id().to_string(),

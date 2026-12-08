@@ -1,5 +1,6 @@
+import { isValidElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { HI_REST_HZ, type SyntheticParams } from "../lib/observation";
 import type { PointingInfo, Settings } from "./api";
 import { LiveInspector, type Cursor } from "./LiveInspector";
@@ -35,10 +36,36 @@ function info(overrides: Partial<PointingInfo> = {}): PointingInfo {
   };
 }
 
+type Props = Parameters<typeof LiveInspector>[0];
+
+function props(form: LiveForm, pointing: PointingState, cursor: Cursor | null = null): Props {
+  return {
+    form,
+    set: () => () => {},
+    errors: {},
+    locked: false,
+    reveal: 0,
+    shown: null,
+    pointing,
+    cursor,
+    packs: [],
+    reference: { kind: "off" },
+    onTrackReference: () => {},
+    dish: SETTINGS.hardware,
+    beamDeg: 3.6936,
+    onOpenDish: () => {},
+  };
+}
+
 function render(form: LiveForm, pointing: PointingState, cursor: Cursor | null = null): string {
-  return renderToStaticMarkup(
-    <LiveInspector form={form} set={() => () => {}} errors={{}} locked={false} reveal={0} shown={null} pointing={pointing} cursor={cursor} packs={[]} reference={{ kind: "off" }} onTrackReference={() => {}} />,
-  );
+  return renderToStaticMarkup(<LiveInspector {...props(form, pointing, cursor)} />);
+}
+
+/** The first element in the tree `LiveInspector` returns (before rendering) that `match` accepts. */
+function findElement(node: unknown, match: (element: ReactElement<{ children?: unknown }>) => boolean): ReactElement<{ children?: unknown }> | undefined {
+  if (Array.isArray(node)) return node.map((child) => findElement(child, match)).find(Boolean);
+  if (!isValidElement<{ children?: unknown }>(node)) return undefined;
+  return match(node) ? node : findElement(node.props.children, match);
 }
 
 describe("LiveInspector", () => {
@@ -50,6 +77,21 @@ describe("LiveInspector", () => {
     expect(html).toContain("<dt>Topocentric velocity</dt><dd>0.0 to 0.0 km/s</dd>");
     expect(html).toContain("<dt>LSR velocity</dt><dd>12.3 to 12.3 km/s</dd>");
     expect(render(FORM, { dish: null, target: null, error: null }, cursor)).toContain("<dt>LSR velocity</dt><dd>—</dd>");
+  });
+
+  it("shows the dish from the settings read-only, with a control that opens the Dish page", () => {
+    const pointing = { dish: null, target: null, error: null };
+    // More settings opens on an error inside it.
+    const html = renderToStaticMarkup(<LiveInspector {...props(FORM, pointing)} errors={{ notes: "x" }} reveal={1} />);
+    expect(html).toMatch(/aria-expanded="true"><span>More settings/);
+    expect(html).not.toContain("Dish diameter");
+    expect(html).not.toContain("live-dish");
+    expect(html).toContain("<dt>Dish</dt><dd>4 m, beam 3.7°</dd>");
+
+    const onOpenDish = vi.fn();
+    const control = findElement(LiveInspector({ ...props(FORM, pointing), onOpenDish }), (element) => element.props.children === "Change on the Dish page");
+    (control?.props as { onClick: () => void }).onClick();
+    expect(onOpenDish).toHaveBeenCalledOnce();
   });
 
   it("gives the az/el to point at only while the tracked target is above the horizon", () => {

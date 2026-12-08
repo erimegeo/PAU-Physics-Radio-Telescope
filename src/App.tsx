@@ -6,7 +6,8 @@ import { supabase } from "./lib/supabase";
 import { NavContext } from "./nav";
 import { PacksContext, usePacks } from "./packs/usePacks";
 import { initRecorder, useRecorder } from "./observe/recorder";
-import { ACCOUNT_ID, DEFAULT_TOOL_ID, LIVE_TOOL_ID, PACKS_ID, TOOL_GROUPS } from "./tools/registry";
+import { DishTool } from "./tools/dish/DishTool";
+import { ACCOUNT_ID, DEFAULT_TOOL_ID, DISH_CALCULATOR_ID, LIVE_TOOL_ID, PACKS_ID, TOOL_GROUPS } from "./tools/registry";
 import { UpdateModal } from "./update/UpdateModal";
 import { useUpdater, useUpdaterSource, type Updater } from "./update/useUpdater";
 import { sidebarView } from "./update/view";
@@ -87,7 +88,7 @@ export function App() {
   const updater = useUpdater(useUpdaterSource());
   const packs = usePacks();
   const active = TOOL_GROUPS.flatMap((group) => group.tools).find((tool) => tool.id === activeId);
-  const ActiveTool = remote && activeId === ACCOUNT_ID ? AccountPage : active?.component;
+  const ActiveTool = remote && activeId === ACCOUNT_ID ? AccountPage : activeId === DISH_CALCULATOR_ID ? DishTool : active?.component;
   const activeLayout = ActiveTool === active?.component ? active?.layout : undefined;
 
   // Recording state is tracked independently of the open page.

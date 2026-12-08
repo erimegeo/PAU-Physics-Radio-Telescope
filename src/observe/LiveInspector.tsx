@@ -4,8 +4,8 @@ import { CheckboxField, SelectField, TextAreaField, TextField } from "../compone
 import { HelpTip } from "../components/HelpTip";
 import { InspectorSection } from "../components/InspectorSection";
 import { Readout } from "../components/Readout";
-import { formatClock, formatDateTime, formatNumber, parseNumber } from "../lib/format";
-import type { Unit } from "../lib/observation";
+import { formatClock, formatDateTime, formatInput, formatNumber, parseNumber } from "../lib/format";
+import type { Hardware, Unit } from "../lib/observation";
 import type { InstalledPack } from "../packs/api";
 import type { ReferenceSuggestion } from "../processing/api";
 import { lsrVelocityKms, velocityKms } from "../lib/velocity";
@@ -39,8 +39,6 @@ const MORE_KEYS: FormKey[] = [
   "latitude",
   "longitude",
   "height",
-  "dish",
-  "dishDiameter",
   "feed",
   "lna",
   "sdr",
@@ -87,9 +85,14 @@ type Props = {
   reference: ReferenceState;
   /** Sets the target to a suggested direction and flags the recording as a reference. */
   onTrackReference: (suggestion: ReferenceSuggestion) => void;
+  /** The dish in the saved settings, shown read-only; the Dish page changes it. */
+  dish: Hardware;
+  /** Beam width of that dish at the HI line [deg]; `null` until computed. */
+  beamDeg: number | null;
+  onOpenDish: () => void;
 };
 
-export function LiveInspector({ form, set, errors, locked, reveal, shown, pointing, cursor, packs, reference, onTrackReference }: Props) {
+export function LiveInspector({ form, set, errors, locked, reveal, shown, pointing, cursor, packs, reference, onTrackReference, dish, beamDeg, onOpenDish }: Props) {
   const sdr = form.source === "sdr";
   const rfi = shown?.latest?.rfi ?? null;
   const field = (key: FormKey) => ({ value: form[key], onChange: set(key), error: errors[key], disabled: locked });
@@ -249,8 +252,17 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
         </p>
 
         <h3 className="inspector-subhead">Hardware</h3>
-        <TextField id="live-dish" label="Dish" placeholder="4 m, f/D 0.40" {...field("dish")} />
-        <TextField id="live-dish-diameter" label="Dish diameter" kind="decimal" unit="m" {...field("dishDiameter")} />
+        <Readout
+          rows={[
+            [
+              "Dish",
+              `${dish.dish ? `${dish.dish}, ` : ""}${formatInput(dish.dishDiameterM)} m, beam ${beamDeg === null ? "…" : degrees(beamDeg, 1)}`,
+            ],
+          ]}
+        />
+        <button type="button" className="link" onClick={onOpenDish}>
+          Change on the Dish page
+        </button>
         <TextField id="live-feed" label="Feed" placeholder="cantenna, 150 mm" {...field("feed")} />
         <TextField id="live-lna" label="LNA" placeholder="SAWbird+ H1" {...field("lna")} />
         <TextField id="live-sdr" label="SDR" placeholder="RTL-SDR Blog V4" {...field("sdr")} />
