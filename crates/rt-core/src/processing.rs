@@ -19,6 +19,8 @@
 
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
+
 use crate::constants::C;
 use crate::spectrum::flag_at;
 
@@ -70,7 +72,8 @@ pub enum Reference<'a> {
 }
 
 /// Values on a uniform velocity grid v_j = v0 + j·dv.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub v0_kms: f64,
     pub dv_kms: f64,
@@ -132,7 +135,26 @@ pub struct Params {
     pub integration_s: f64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+impl Default for Params {
+    /// The defaults the UI sends. `galactic_l_deg` and `integration_s` belong to the observation; the
+    /// caller sets them.
+    fn default() -> Self {
+        Self {
+            mask_k: 5.0,
+            mask_window: 61,
+            baseline_degree: 1,
+            line_window_kms: None,
+            eta: 0.7,
+            galactic_l_deg: 0.0,
+            r0_kpc: 8.5,
+            v0_kms: 220.0,
+            integration_s: 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Processed {
     /// Mean P_on of the selected ON spectra per channel (frequency order), before flagging.
     pub raw_mean: Vec<f64>,
@@ -167,9 +189,12 @@ pub struct Processed {
     pub expected_rms_k: f64,
     /// Only for 0° < l < 90°, a threshold crossing inside the line window and covered data.
     pub tangent: Option<Tangent>,
+    /// Why `tangent` is `None`, one sentence; `None` when there is a tangent.
+    pub tangent_note: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Tangent {
     /// Largest velocity where T_B exceeds the threshold, interpolated at the crossing (km/s).
     pub v_max_kms: f64,
@@ -284,6 +309,9 @@ impl Params {
         if !positive(self.mask_k) || self.mask_window == 0 {
             return fail("The flagging threshold and window must be greater than zero.");
         }
+        if self.mask_window.is_multiple_of(2) {
+            return fail("The mask window must be an odd number of spectra.");
+        }
         if self.baseline_degree > 3 {
             return fail("The baseline degree must be 0 to 3.");
         }
@@ -319,15 +347,20 @@ fn median(values: &mut [f64]) -> f64 {
     if n % 2 == 1 { *upper } else { (lower.iter().copied().fold(f64::NEG_INFINITY, f64::max) + *upper) / 2.0 }
 }
 
-/// Running median and robust scale max(1.4826·MAD, 1e-6·|median|) over i − W/2 ..= i + W/2,
-/// shortened at the ends of the series.
+/// Running median and robust scale max(1.4826·MAD, 1e-6·|median|) over the finite values in
+/// i − W/2 ..= i + W/2, shortened at the ends of the series; (0, 0) where there are none (the point
+/// itself is then not finite).
 fn running_median_scale(series: &[f64], window: usize) -> Vec<(f64, f64)> {
     let half = window / 2;
     let mut buffer = Vec::with_capacity(2 * half + 1);
     (0..series.len())
         .map(|i| {
             buffer.clear();
-            buffer.extend_from_slice(&series[i.saturating_sub(half)..(i + half + 1).min(series.len())]);
+            let around = &series[i.saturating_sub(half)..(i + half + 1).min(series.len())];
+            buffer.extend(around.iter().copied().filter(|x| x.is_finite()));
+            if buffer.is_empty() {
+                return (0.0, 0.0);
+            }
             let m = median(&mut buffer);
             buffer.iter_mut().for_each(|x| *x = (*x - m).abs());
             (m, (MAD_SCALE * median(&mut buffer)).max(SCALE_FLOOR * m.abs()))
@@ -343,6 +376,29 @@ pub fn running_mad_mask(series: &[f64], window: usize, k: f64) -> Vec<bool> {
         .zip(running_median_scale(series, window))
         .map(|(x, (m, s))| !x.is_finite() || (x - m).abs() > k * s)
         .collect()
+}
+
+/// Checks a selection of `n` spectra: at least one range, each non-empty and inside the recording,
+/// and no spectrum in two ranges.
+pub fn check_ranges(ranges: &[Range<usize>], n: usize, what: &str) -> Result<(), ProcessError> {
+    if ranges.is_empty() {
+        return fail(format!("The {what} selection is empty."));
+    }
+    if let Some(r) = ranges.iter().find(|r| r.start >= r.end) {
+        return fail(format!("The {what} selection has an empty range {}..{}.", r.start, r.end));
+    }
+    if let Some(r) = ranges.iter().find(|r| r.end > n) {
+        return fail(format!("The {what} selection {}..{} is outside the recording ({n} spectra).", r.start, r.end));
+    }
+    let mut sorted: Vec<&Range<usize>> = ranges.iter().collect();
+    sorted.sort_by_key(|r| r.start);
+    if let Some(pair) = sorted.windows(2).find(|pair| pair[1].start < pair[0].end) {
+        return fail(format!(
+            "The {what} selection ranges {}..{} and {}..{} overlap; select each spectrum once.",
+            pair[0].start, pair[0].end, pair[1].start, pair[1].end
+        ));
+    }
+    Ok(())
 }
 
 /// Selected spectra of a recording and their flags, `index.len() × channels`.
@@ -362,14 +418,9 @@ impl Selection {
 /// band power (channel sum, flagged samples replaced by their running median) is an outlier. Each
 /// range is flagged on its own, so a switch between ranges is not taken for interference.
 fn select(rec: &Recording, ranges: &[Range<usize>], params: &Params, what: &str) -> Result<Selection, ProcessError> {
-    let (n, ch) = (rec.len(), rec.channels);
-    if let Some(r) = ranges.iter().find(|r| r.start > r.end || r.end > n) {
-        return fail(format!("The {what} selection {}..{} is outside the recording ({n} spectra).", r.start, r.end));
-    }
+    let ch = rec.channels;
+    check_ranges(ranges, rec.len(), what)?;
     let index: Vec<usize> = ranges.iter().flat_map(Clone::clone).collect();
-    if index.is_empty() {
-        return fail(format!("The {what} selection is empty."));
-    }
     let mut flagged = vec![false; index.len() * ch];
     let mut first = 0;
     for range in ranges {
@@ -491,22 +542,59 @@ pub fn y_factor(p_hot: f64, p_cold: f64, t_hot_k: f64, t_cold_k: f64) -> Result<
     Ok((t_rx, t_rx + t_cold_k))
 }
 
-/// Largest velocity inside the window where T_B exceeds the threshold, linearly interpolated to the
-/// crossing with the next point. `v_kms` is ascending. `None` when no point exceeds the threshold or
-/// the profile is still above it at the upper edge of the window.
-pub fn tangent_velocity(v_kms: &[f64], t_b: &[f64], window_kms: (f64, f64), threshold_k: f64) -> Option<f64> {
-    let inside = |v: f64| (window_kms.0..=window_kms.1).contains(&v);
-    let last = (0..v_kms.len().min(t_b.len())).rev().find(|&j| inside(v_kms[j]) && t_b[j] > threshold_k)?;
-    let next = last + 1;
-    if next >= v_kms.len().min(t_b.len()) || !inside(v_kms[next]) {
-        return None;
-    }
-    let f = (t_b[last] - threshold_k) / (t_b[last] - t_b[next]);
-    Some(v_kms[last] + f * (v_kms[next] - v_kms[last]))
+/// Why [`tangent_velocity`] found no threshold crossing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoCrossing {
+    /// No point inside the window exceeds the threshold.
+    BelowThreshold,
+    /// The profile is still above the threshold at the last point inside the window.
+    WindowEdge,
+    /// The profile is still above the threshold at the last point of the data.
+    DataEdge,
 }
 
-/// Where T_B = profile/η exceeds 0.5 K, widened by 10 km/s on each side.
-fn line_window(profile: &Profile, eta: f64) -> Option<(f64, f64)> {
+impl NoCrossing {
+    fn note(self, threshold_k: f64) -> String {
+        match self {
+            Self::BelowThreshold => {
+                format!(
+                    "No tangent velocity: T_B stays below the threshold of {threshold_k:.2} K inside the line window."
+                )
+            }
+            Self::WindowEdge => format!(
+                "No tangent velocity: T_B is still above the threshold of {threshold_k:.2} K at the upper edge of the line window; widen the line window."
+            ),
+            Self::DataEdge => format!(
+                "No tangent velocity: T_B is still above the threshold of {threshold_k:.2} K at the highest velocity with data, so the recorded band ends before the line does."
+            ),
+        }
+    }
+}
+
+/// Largest velocity inside the window where T_B exceeds the threshold, linearly interpolated to the
+/// crossing with the next point. `v_kms` is ascending.
+pub fn tangent_velocity(
+    v_kms: &[f64],
+    t_b: &[f64],
+    window_kms: (f64, f64),
+    threshold_k: f64,
+) -> Result<f64, NoCrossing> {
+    let inside = |v: f64| (window_kms.0..=window_kms.1).contains(&v);
+    let n = v_kms.len().min(t_b.len());
+    let last = (0..n).rev().find(|&j| inside(v_kms[j]) && t_b[j] > threshold_k).ok_or(NoCrossing::BelowThreshold)?;
+    let next = last + 1;
+    if next >= n {
+        return Err(NoCrossing::DataEdge);
+    }
+    if !inside(v_kms[next]) {
+        return Err(NoCrossing::WindowEdge);
+    }
+    let f = (t_b[last] - threshold_k) / (t_b[last] - t_b[next]);
+    Ok(v_kms[last] + f * (v_kms[next] - v_kms[last]))
+}
+
+/// Where T_B = profile/η exceeds 0.5 K, widened by 10 km/s on each side; `None` where it never does.
+pub fn line_window(profile: &Profile, eta: f64) -> Option<(f64, f64)> {
     let (lo, hi) = (0..profile.values.len())
         .filter(|&j| profile.values[j] / eta > LINE_LEVEL_K)
         .map(|j| profile.velocity(j))
@@ -710,19 +798,18 @@ pub fn process(
 
     let l = params.galactic_l_deg;
     let threshold_k = (3.0 * rms_k).max(MIN_THRESHOLD_K);
-    let tangent = if l > 0.0 && l < 90.0 {
+    let (tangent, tangent_note) = if l > 0.0 && l < 90.0 {
         let (vs, ts): (Vec<f64>, Vec<f64>) = (0..n).filter(|&j| covered(j)).map(|j| (v[j], t_b[j])).unzip();
-        tangent_velocity(&vs, &ts, window, threshold_k).map(|v_max| {
-            let sin_l = l.to_radians().sin();
-            Tangent {
-                v_max_kms: v_max,
-                threshold_k,
-                r_kpc: params.r0_kpc * sin_l,
-                v_kms: v_max + params.v0_kms * sin_l,
+        match tangent_velocity(&vs, &ts, window, threshold_k) {
+            Ok(v_max) => {
+                let sin_l = l.to_radians().sin();
+                let r_kpc = params.r0_kpc * sin_l;
+                (Some(Tangent { v_max_kms: v_max, threshold_k, r_kpc, v_kms: v_max + params.v0_kms * sin_l }), None)
             }
-        })
+            Err(miss) => (None, Some(miss.note(threshold_k))),
+        }
     } else {
-        None
+        (None, Some(format!("No tangent velocity: it is defined only for 0° < l < 90°, and the mean l is {l:.2}°.")))
     };
 
     Ok(Processed {
@@ -742,6 +829,7 @@ pub fn process(
         rms_k,
         expected_rms_k,
         tangent,
+        tangent_note,
     })
 }
 

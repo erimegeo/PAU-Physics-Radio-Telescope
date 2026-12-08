@@ -324,9 +324,9 @@ fn tangent_velocity_interpolates_the_threshold_crossing() {
         .collect();
     let v_max = tangent_velocity(&v, &t, (-10.0, 70.0), 1.0).unwrap();
     assert!((v_max - (20.0 + 4.0 / 0.13)).abs() < 0.01, "{v_max}");
-    assert_eq!(tangent_velocity(&v, &t, (-10.0, 70.0), 6.0), None);
+    assert_eq!(tangent_velocity(&v, &t, (-10.0, 70.0), 6.0), Err(NoCrossing::BelowThreshold));
     // Still above the threshold at the window edge: no crossing inside the window.
-    assert_eq!(tangent_velocity(&v, &t, (-10.0, 30.0), 1.0), None);
+    assert_eq!(tangent_velocity(&v, &t, (-10.0, 30.0), 1.0), Err(NoCrossing::WindowEdge));
 }
 
 #[test]
@@ -508,4 +508,122 @@ fn flagged_data_never_yields_nan() {
     assert!(out.flagged_mean[1000..1010].iter().all(|v| *v == 0.0));
     let worst = worst_in_window(&out);
     assert!(worst < 1e-3, "worst T_A error {worst} K");
+}
+
+#[test]
+fn params_default_to_the_ui_values() {
+    let p = Params::default();
+    assert_eq!((p.mask_k, p.mask_window, p.baseline_degree, p.line_window_kms), (5.0, 61, 1, None));
+    assert_eq!((p.eta, p.r0_kpc, p.v0_kms), (0.7, 8.5, 220.0));
+}
+
+#[test]
+fn an_even_mask_window_is_an_error() {
+    let a = analytic(120.0);
+    let manual = Calibration::Manual { t_sys_k: 120.0 };
+    let m = a.run(&a.sky(), &manual, &Params { mask_window: 60, ..params(WINDOW) }).unwrap_err().0;
+    assert_eq!(m, "The mask window must be an odd number of spectra.");
+}
+
+#[test]
+fn the_running_median_ignores_non_finite_values() {
+    // Sorted with the NaN and infinity, the middle of five values would be 3.
+    let out = running_median_scale(&[1.0, 2.0, 3.0, f64::NAN, f64::INFINITY], 61);
+    assert!(out.iter().all(|(m, _)| *m == 2.0), "{out:?}");
+    let mask = running_mad_mask(&[10.0, 10.1, 9.9, 10.05, f64::NAN, f64::NAN, f64::NAN, f64::NAN], 61, 5.0);
+    assert_eq!(mask, [false, false, false, false, true, true, true, true]);
+    // A window with no finite value does not panic.
+    assert_eq!(running_mad_mask(&[f64::NAN, f64::NEG_INFINITY], 3, 5.0), [true, true]);
+}
+
+#[test]
+fn overlapping_repeated_and_empty_ranges_are_errors() {
+    let a = analytic(120.0);
+    let manual = Calibration::Manual { t_sys_k: 120.0 };
+    let p = params(WINDOW);
+    let on = a.band.recording(&a.on, &a.on_lsr);
+    let message = |r: Result<Processed, ProcessError>| r.unwrap_err().0;
+
+    for (ranges, word) in [
+        (vec![0..20, 10..30], "overlap"),
+        (vec![0..20, 0..20], "overlap"),
+        (vec![20..40, 0..21], "overlap"),
+        (vec![0..20, 25..25], "empty"),
+        (vec![0..20, Range { start: 30, end: 25 }], "empty"),
+        (vec![0..20, 30..41], "outside"),
+    ] {
+        let m = message(process(&on, &ranges, &a.sky(), &manual, &p));
+        assert!(m.starts_with("The ON selection") && m.contains(word), "{ranges:?}: {m}");
+    }
+    // Adjacent ranges do not overlap.
+    process(&on, &[0..20, 20..40], &a.sky(), &manual, &p).unwrap();
+
+    let repeated = Reference::Sky {
+        rec: a.band.recording(&a.reference, &a.ref_lsr),
+        ranges: vec![0..10, 5..15],
+        line_k: Some(profile(ref_line)),
+    };
+    let m = message(a.run(&repeated, &manual, &p));
+    assert!(m.starts_with("The reference selection") && m.contains("overlap"), "{m}");
+
+    let lsr = ramp(20, -11.0, -10.9);
+    let hot = a.band.spectra(&lsr, 370.0, no_line, None);
+    let cold = a.band.spectra(&lsr, 90.0, no_line, None);
+    let y = |hot_ranges: Vec<Range<usize>>| Calibration::YFactor {
+        hot: (a.band.recording(&hot, &lsr), hot_ranges),
+        cold: (a.band.recording(&cold, &lsr), vec![0..20]),
+        t_hot_k: 290.0,
+        t_cold_k: 10.0,
+    };
+    let m = message(a.run(&a.sky(), &y(vec![0..10, 9..20]), &p));
+    assert!(m.starts_with("The hot load selection") && m.contains("overlap"), "{m}");
+}
+
+/// ON line reaching past the top of the band: 30 K at +90 km/s, FWHM 40 km/s.
+fn edge_line(v: f64) -> f64 {
+    gauss(v, 30.0, 90.0, 40.0)
+}
+
+#[test]
+fn a_missing_tangent_says_why() {
+    let a = analytic(120.0);
+    let manual = Calibration::Manual { t_sys_k: 120.0 };
+    let note = |out: Processed| {
+        assert_eq!(out.tangent, None);
+        out.tangent_note.unwrap()
+    };
+
+    let found = a.run(&a.sky(), &manual, &params(WINDOW)).unwrap();
+    assert!(found.tangent.is_some() && found.tangent_note.is_none());
+
+    let m = note(a.run(&a.sky(), &manual, &Params { galactic_l_deg: 120.0, ..params(WINDOW) }).unwrap());
+    assert!(m.contains("0° < l < 90°") && m.contains("120.00°"), "{m}");
+    let m = note(a.run(&a.sky(), &manual, &Params { galactic_l_deg: 0.0, ..params(WINDOW) }).unwrap());
+    assert!(m.contains("0° < l < 90°"), "{m}");
+
+    // No line in the window (a constant baseline cannot tilt it up; the line outside raises the threshold).
+    let flat = Params { baseline_degree: 0, ..params(Some((-110.0, -60.0))) };
+    let m = note(a.run(&a.sky(), &manual, &flat).unwrap());
+    assert!(m.contains("stays below the threshold of") && m.contains("inside the line window"), "{m}");
+
+    // The window ends on the line's upper flank.
+    let m = note(a.run(&a.sky(), &manual, &params(Some((-10.0, 60.0)))).unwrap());
+    assert!(m.contains("upper edge of the line window") && m.contains("widen the line window"), "{m}");
+
+    // The line runs past the top of the band (about +93 km/s LSR).
+    let on = a.band.spectra(&a.on_lsr, 120.0, edge_line, None);
+    let out = process(&a.band.recording(&on, &a.on_lsr), &[0..40], &a.sky(), &manual, &params(Some((40.0, 300.0))));
+    let m = note(out.unwrap());
+    assert!(m.contains("highest velocity with data"), "{m}");
+}
+
+#[test]
+fn tangent_velocity_tells_why_there_is_no_crossing() {
+    let v: Vec<f64> = (0..11).map(f64::from).collect();
+    let t: Vec<f64> = v.iter().map(|v| 10.0 - v).collect();
+    assert!((tangent_velocity(&v, &t, (0.0, 10.0), 2.5).unwrap() - 7.5).abs() < 1e-12);
+    assert_eq!(tangent_velocity(&v, &t, (0.0, 10.0), 20.0), Err(NoCrossing::BelowThreshold));
+    assert_eq!(tangent_velocity(&v, &t, (0.0, 5.0), 2.5), Err(NoCrossing::WindowEdge));
+    let rising: Vec<f64> = v.clone();
+    assert_eq!(tangent_velocity(&v, &rising, (0.0, 50.0), 2.5), Err(NoCrossing::DataEdge));
 }
