@@ -28,7 +28,7 @@ use crate::fft::{sk_is_flagged, sk_null_sample, sk_thresholds, spectral_kurtosis
 use crate::observation::{MountMode, Pointing, Site, TargetFrame, spectrum_time_unix_s};
 use crate::pack::HiCube;
 use crate::processing::Profile;
-use crate::sky::{beam_fwhm_deg, beam_profile};
+use crate::sky::{PROFILE_STEP_DEG, beam_fwhm_deg, beam_profile};
 use crate::spectrum::{Integration, SourceKind, SpectrumFormat, SpectrumSource, Unit, pack_flags};
 use crate::validation::FieldError;
 
@@ -40,10 +40,6 @@ const MAX_BURSTS_PER_MINUTE: f64 = 600.0;
 
 /// Maximum number of Gaussian HI components.
 pub const MAX_COMPONENTS: usize = 8;
-
-/// A pack sky's profile is recomputed once the beam has moved more than this from where it was last
-/// computed (deg); far below the 3.7 deg beam of a 4 m dish.
-pub const PROFILE_STEP_DEG: f64 = 0.1;
 
 /// Gaussian HI emission component.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

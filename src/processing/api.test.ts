@@ -76,7 +76,7 @@ describe("processing.json", () => {
     );
     expect(sorted(response.result.velocity)).toEqual(p);
     expect(sorted(response.result.tangent)).toEqual(
-      keys<api.Tangent>({ vMaxKms: true, thresholdK: true, rKpc: true, vKms: true }),
+      keys<api.Tangent>({ vMaxKms: true, smoothingKms: true, rmsK: true, thresholdK: true, rKpc: true, vKms: true }),
     );
     expect(response.result.lineWindowKms).toHaveLength(2);
   });

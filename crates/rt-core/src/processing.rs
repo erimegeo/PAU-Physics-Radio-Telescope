@@ -9,7 +9,8 @@
 //! | Temperature | T = r·(T_sys + T_ref) − T_sys, so after the baseline projection P: T = P(r)·T_sys + P(r·T_ref) | derived; T_ref = 0 gives T = (P_on − P_ref)/P_ref·T_sys |
 //! | Y factor | Y = P̄_hot/P̄_cold, T_rx = (T_hot − Y·T_cold)/(Y − 1), T_sys = T_rx + T_cold | arXiv:0903.0562; Pozar, Microwave Engineering |
 //! | Fit | T_sys = Σ P(a)·(T_model − P(b)) / Σ P(a)² over the line window | least squares |
-//! | Tangent | R = R0·sin l, V = v_max + V0·sin l, for 0° < l < 90° | Binney and Merrifield 1998 |
+//! | Smoothing | T_B averaged over a boxcar of `tangent_smoothing_kms` (default 2.5 km/s, about two HI4PI channels) before the tangent search | the last crossing on 0.25 km/s channels is biased outward by noise on a shallow wing (task 3 review, ruling R16); fitting an error function to the wing (McClure-Griffiths and Dickey 2007, ApJ 671, 427, arXiv:0708.0870) is the alternative, not implemented |
+//! | Tangent | threshold max(3σ, 1 K), σ the rms of the smoothed T_B outside the line window; v_max the largest velocity in the window where the smoothed T_B exceeds it; R = R0·sin l, V = v_max + V0·sin l, for 0° < l < 90° | Binney and Merrifield 1998 |
 //! | Noise | σ = (T_sys + T̄)·√(1/(Δν·t_on) + 1/(Δν·t_ref)) | radiometer equation |
 //!
 //! T_ref is the expected line η·T_B in the reference direction (0 for a load). a and b are the
@@ -133,6 +134,8 @@ pub struct Params {
     pub v0_kms: f64,
     /// Integration time of one spectrum (s), the same for the ON and reference recordings.
     pub integration_s: f64,
+    /// Width of the boxcar applied to T_B before the tangent search (km/s, default 2.5); 0 for none.
+    pub tangent_smoothing_kms: f64,
 }
 
 impl Default for Params {
@@ -149,6 +152,7 @@ impl Default for Params {
             r0_kpc: 8.5,
             v0_kms: 220.0,
             integration_s: 1.0,
+            tangent_smoothing_kms: 2.5,
         }
     }
 }
@@ -196,9 +200,13 @@ pub struct Processed {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tangent {
-    /// Largest velocity where T_B exceeds the threshold, interpolated at the crossing (km/s).
+    /// Largest velocity where the smoothed T_B exceeds the threshold, interpolated at the crossing (km/s).
     pub v_max_kms: f64,
-    /// max(3·rms, 1 K) on the T_B scale.
+    /// Boxcar width applied to T_B (km/s).
+    pub smoothing_kms: f64,
+    /// Rms of the smoothed T_B outside the line window (K).
+    pub rms_k: f64,
+    /// max(3·rms_k, 1 K) on the T_B scale.
     pub threshold_k: f64,
     /// R = R0·sin l (kpc).
     pub r_kpc: f64,
@@ -315,8 +323,9 @@ impl Params {
         if self.baseline_degree > 3 {
             return fail("The baseline degree must be 0 to 3.");
         }
-        if !(positive(self.eta) && self.eta <= 1.0) {
-            return fail("The beam efficiency η must be greater than 0 and at most 1.");
+        check_eta(self.eta)?;
+        if !(self.tangent_smoothing_kms.is_finite() && self.tangent_smoothing_kms >= 0.0) {
+            return fail("The tangent smoothing width must be zero or more km/s.");
         }
         if !positive(self.integration_s) {
             return fail("The integration time must be greater than zero.");
@@ -330,6 +339,15 @@ impl Params {
             return fail("The line window must have its lower edge below its upper edge.");
         }
         Ok(())
+    }
+}
+
+/// The main-beam efficiency must lie in (0, 1].
+pub fn check_eta(eta: f64) -> Result<(), ProcessError> {
+    if eta.is_finite() && eta > 0.0 && eta <= 1.0 {
+        Ok(())
+    } else {
+        fail("The beam efficiency η must be greater than 0 and at most 1.")
     }
 }
 
@@ -542,6 +560,24 @@ pub fn y_factor(p_hot: f64, p_cold: f64, t_hot_k: f64, t_cold_k: f64) -> Result<
     Ok((t_rx, t_rx + t_cold_k))
 }
 
+/// Boxcar average on a uniform grid of step `dv_kms`: each covered point (`coverage` > 0) becomes the
+/// mean of the covered points within ±`width_kms`/2 of it; uncovered points stay gaps (0). A width
+/// below one step leaves the values as they are.
+pub fn boxcar(values: &[f64], coverage: &[f64], dv_kms: f64, width_kms: f64) -> Vec<f64> {
+    let half = (width_kms / 2.0 / dv_kms.abs() + SNAP).floor() as usize;
+    let n = values.len().min(coverage.len());
+    (0..n)
+        .map(|j| {
+            if coverage[j] <= 0.0 {
+                return 0.0;
+            }
+            let near = (j.saturating_sub(half)..(j + half + 1).min(n)).filter(|&k| coverage[k] > 0.0);
+            let (sum, count) = near.fold((0.0, 0.0), |(sum, count), k| (sum + values[k], count + 1.0));
+            sum / count
+        })
+        .collect()
+}
+
 /// Why [`tangent_velocity`] found no threshold crossing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoCrossing {
@@ -556,16 +592,14 @@ pub enum NoCrossing {
 impl NoCrossing {
     fn note(self, threshold_k: f64) -> String {
         match self {
-            Self::BelowThreshold => {
-                format!(
-                    "No tangent velocity: T_B stays below the threshold of {threshold_k:.2} K inside the line window."
-                )
-            }
+            Self::BelowThreshold => format!(
+                "No tangent velocity: the smoothed T_B stays below the threshold of {threshold_k:.2} K inside the line window."
+            ),
             Self::WindowEdge => format!(
-                "No tangent velocity: T_B is still above the threshold of {threshold_k:.2} K at the upper edge of the line window; widen the line window."
+                "No tangent velocity: the smoothed T_B is still above the threshold of {threshold_k:.2} K at the upper edge of the line window; widen the line window."
             ),
             Self::DataEdge => format!(
-                "No tangent velocity: T_B is still above the threshold of {threshold_k:.2} K at the highest velocity with data, so the recorded band ends before the line does."
+                "No tangent velocity: the smoothed T_B is still above the threshold of {threshold_k:.2} K at the highest velocity with data, so the recorded band ends before the line does."
             ),
         }
     }
@@ -796,15 +830,27 @@ pub fn process(
     let t_total = mean_out(&|j| a[j] * t_sys + b[j]);
     let expected_rms_k = t_total * (1.0 / (dnu * t_on) + 1.0 / (dnu * t_off)).sqrt() / params.eta;
 
+    // Tangent search on T_B smoothed over `tangent_smoothing_kms`, its threshold from the smoothed rms.
     let l = params.galactic_l_deg;
-    let threshold_k = (3.0 * rms_k).max(MIN_THRESHOLD_K);
+    let smoothing_kms = params.tangent_smoothing_kms;
+    let smoothed = boxcar(&t_b, &velocity.values, dv, smoothing_kms);
+    let smoothed_rms_k =
+        (outside.iter().map(|&j| smoothed[j] * smoothed[j]).sum::<f64>() / outside.len() as f64).sqrt();
+    let threshold_k = (3.0 * smoothed_rms_k).max(MIN_THRESHOLD_K);
     let (tangent, tangent_note) = if l > 0.0 && l < 90.0 {
-        let (vs, ts): (Vec<f64>, Vec<f64>) = (0..n).filter(|&j| covered(j)).map(|j| (v[j], t_b[j])).unzip();
+        let (vs, ts): (Vec<f64>, Vec<f64>) = (0..n).filter(|&j| covered(j)).map(|j| (v[j], smoothed[j])).unzip();
         match tangent_velocity(&vs, &ts, window, threshold_k) {
             Ok(v_max) => {
                 let sin_l = l.to_radians().sin();
-                let r_kpc = params.r0_kpc * sin_l;
-                (Some(Tangent { v_max_kms: v_max, threshold_k, r_kpc, v_kms: v_max + params.v0_kms * sin_l }), None)
+                let tangent = Tangent {
+                    v_max_kms: v_max,
+                    smoothing_kms,
+                    rms_k: smoothed_rms_k,
+                    threshold_k,
+                    r_kpc: params.r0_kpc * sin_l,
+                    v_kms: v_max + params.v0_kms * sin_l,
+                };
+                (Some(tangent), None)
             }
             Err(miss) => (None, Some(miss.note(threshold_k))),
         }

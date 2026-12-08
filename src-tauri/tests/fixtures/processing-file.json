@@ -43,6 +43,7 @@
       "maskK": 5.0,
       "maskWindow": 61,
       "r0Kpc": 8.5,
+      "tangentSmoothingKms": 2.5,
       "v0Kms": 220.0
     },
     "reference": {
@@ -147,7 +148,9 @@
       "tSysK": 150.0,
       "tangent": {
         "rKpc": 4.25,
-        "thresholdK": 1.5,
+        "rmsK": 0.25,
+        "smoothingKms": 2.5,
+        "thresholdK": 1.0,
         "vKms": 220.0,
         "vMaxKms": 110.0
       },

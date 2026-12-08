@@ -161,3 +161,18 @@ fn latitude_is_clamped_at_the_outermost_rows() {
     let bottom = beam_profile(&c, 30.0, -88.0, four_m_beam()).profile.values;
     assert_eq!(beam_profile(&c, 30.0, -90.0, four_m_beam()).profile.values, bottom);
 }
+
+/// The test pack (10 deg, 4 deg grid): no kernel for a beam at or below 10 deg, nor for a kernel
+/// whose σ is below the 4 deg step (a 1.2 m dish, 12.3 deg beam); a kernel for a 0.5 m dish.
+#[test]
+fn smoothing_kernel_follows_beam_profile() {
+    let c = HiCube::parse(include_bytes!("../tests/fixtures/hi4pi-test.rtpack")).unwrap();
+    for (diameter_m, kernel) in [(4.0, false), (1.2, false), (0.5, true)] {
+        let beam = beam_fwhm_deg(diameter_m, HI_REST_HZ);
+        let want = kernel.then(|| (beam * beam - 100.0).sqrt());
+        assert_eq!(smoothing_kernel_deg(&c, beam), want, "{diameter_m} m");
+        let effective = beam_profile(&c, 30.0, 0.0, beam).effective_fwhm_deg;
+        assert_eq!(effective, if kernel { beam } else { 10.0 }, "{diameter_m} m");
+    }
+    assert_eq!(smoothing_kernel_deg(&c, 10.0), None);
+}

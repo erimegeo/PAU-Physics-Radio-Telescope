@@ -11,6 +11,11 @@ use crate::pack::HiCube;
 use crate::processing::Profile;
 use crate::sphere::smooth_point;
 
+/// A beam profile is recomputed once the beam has moved more than this from where it was last
+/// computed (deg); far below the 3.7 deg beam of a 4 m dish. Used by the synthetic source and the
+/// processing's sky model alike.
+pub const PROFILE_STEP_DEG: f64 = 0.1;
+
 /// Half-power beam width θ_b = k·λ/D (deg) of a dish of `diameter_m` at `rest_hz`.
 pub fn beam_fwhm_deg(diameter_m: f64, rest_hz: f64) -> f64 {
     BEAMWIDTH_FACTOR_DEG * (C / rest_hz) / diameter_m
@@ -35,16 +40,24 @@ pub struct SkyProfile {
 ///   resolution θ_p. A coarse pack then gives a smoother sky than the dish would see.
 pub fn beam_profile(cube: &HiCube, l_deg: f64, b_deg: f64, beam_fwhm_deg: f64) -> SkyProfile {
     let header = &cube.header;
-    let (grid, pack_fwhm) = (&header.grid, header.resolution.fwhm_deg);
-    let kernel = (beam_fwhm_deg.powi(2) - pack_fwhm.powi(2)).max(0.0).sqrt();
-    let sigma = kernel / (2.0 * (2.0 * std::f64::consts::LN_2).sqrt());
-    let (values, effective_fwhm_deg) = if sigma >= grid.dl_deg.abs().max(grid.db_deg.abs()) {
-        (smooth_point(grid, |ib, il| cube.spectrum(ib, il), l_deg, b_deg, kernel), beam_fwhm_deg)
-    } else {
-        (bilinear(cube, l_deg, b_deg), pack_fwhm)
+    let (values, effective_fwhm_deg) = match smoothing_kernel_deg(cube, beam_fwhm_deg) {
+        Some(kernel) => {
+            (smooth_point(&header.grid, |ib, il| cube.spectrum(ib, il), l_deg, b_deg, kernel), beam_fwhm_deg)
+        }
+        None => (bilinear(cube, l_deg, b_deg), header.resolution.fwhm_deg),
     };
     let profile = Profile { v0_kms: header.velocity.v0_kms, dv_kms: header.velocity.dv_kms, values };
     SkyProfile { profile, effective_fwhm_deg }
+}
+
+/// FWHM of the kernel [`beam_profile`] smooths the pack with for this beam (deg), √(θ_b² − θ_p²);
+/// `None` when it interpolates at the pack's resolution instead: the pack is as coarse as the beam or
+/// coarser, or σ_k is below the grid step.
+pub fn smoothing_kernel_deg(cube: &HiCube, beam_fwhm_deg: f64) -> Option<f64> {
+    let (grid, pack_fwhm) = (&cube.header.grid, cube.header.resolution.fwhm_deg);
+    let kernel = (beam_fwhm_deg.powi(2) - pack_fwhm.powi(2)).max(0.0).sqrt();
+    let sigma = kernel / (2.0 * (2.0 * std::f64::consts::LN_2).sqrt());
+    (sigma >= grid.dl_deg.abs().max(grid.db_deg.abs())).then_some(kernel)
 }
 
 /// Bilinear interpolation of the cube's spectra in (l, b): longitude wraps around 360 deg, latitude

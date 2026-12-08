@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use rt_core::astro::{
     Galactic, Horizontal, galactic_to_equatorial, julian_date, lsr_correction_kms, next_transit, separation_deg,
-    to_equatorial,
+    to_equatorial, to_horizontal,
 };
-use rt_core::observation::{ObservationSetup, Pointing, Site, TargetCoordinate};
-use rt_core::processing::{Tangent, tangent_velocity};
+use rt_core::observation::{Hardware, ObservationSetup, Pointing, Site, TargetCoordinate};
+use rt_core::processing::{Tangent, boxcar, tangent_velocity};
 use rt_core::spectrum::{SourceKind, SpectrumSource};
 use rt_core::synthetic::{PackSky, SkyContext, SyntheticParams, SyntheticSource};
 use rt_observe::Draft;
@@ -56,13 +56,24 @@ impl Lab {
     /// Records `n` spectra from Denizli with a 4 m dish, the first integration starting at `start`
     /// (Unix s), and returns the observation ID.
     fn record(&self, params: SyntheticParams, pointing: Pointing, start: i64, n: usize) -> String {
+        self.record_with_dish(params, pointing, start, n, 4.0)
+    }
+
+    fn record_with_dish(
+        &self,
+        params: SyntheticParams,
+        pointing: Pointing,
+        start: i64,
+        n: usize,
+        dish_m: f64,
+    ) -> String {
         let site = Site::default();
         let context = SkyContext {
             cube: self.cube.clone(),
             site,
             pointing,
             start_unix_s: start as f64,
-            dish_diameter_m: 4.0,
+            dish_diameter_m: dish_m,
             rest_hz: HI_REST_HZ,
         };
         let mut source = match params.sky {
@@ -70,8 +81,9 @@ impl Lab {
             None => SyntheticSource::new(params.clone()),
         }
         .unwrap();
-        let setup = ObservationSetup { target_name: "test".into(), site, pointing, ..ObservationSetup::default() };
-        assert_eq!(setup.hardware.dish_diameter_m, 4.0);
+        let hardware = Hardware { dish_diameter_m: dish_m, ..Hardware::default() };
+        let setup =
+            ObservationSetup { target_name: "test".into(), site, pointing, hardware, ..ObservationSetup::default() };
         let draft = Draft {
             setup,
             format: source.format(),
@@ -111,7 +123,10 @@ fn transit(l_deg: f64, b_deg: f64) -> f64 {
 
 /// The UI defaults with the given line window.
 fn params(window: Value) -> Value {
-    json!({ "maskK": 5.0, "maskWindow": 61, "baselineDegree": 1, "lineWindowKms": window, "eta": ETA, "r0Kpc": 8.5, "v0Kms": 220.0 })
+    json!({
+        "maskK": 5.0, "maskWindow": 61, "baselineDegree": 1, "lineWindowKms": window, "eta": ETA, "r0Kpc": 8.5,
+        "v0Kms": 220.0, "tangentSmoothingKms": 2.5
+    })
 }
 
 /// Grid velocities and T_B of the covered points inside the line window.
@@ -122,6 +137,18 @@ fn in_window(r: &Processed) -> Vec<(f64, f64)> {
         .filter(|(v, j)| r.velocity.values[*j] > 0.0 && (lo..=hi).contains(v))
         .map(|(v, j)| (v, r.t_b[j]))
         .collect()
+}
+
+/// The tangent method on the noise-free model, as the data went through it: η·T_B sampled on the
+/// result's grid and coverage, the same boxcar, window and threshold (the spec's "same threshold").
+fn noise_free_v_max(r: &Processed, model: &Profile) -> f64 {
+    let tangent = r.tangent.unwrap();
+    let v: Vec<f64> = (0..r.t_b.len()).map(|j| r.velocity.v0_kms + j as f64 * r.velocity.dv_kms).collect();
+    let t_b: Vec<f64> = v.iter().map(|v| model.at(*v) / ETA).collect();
+    let smoothed = boxcar(&t_b, &r.velocity.values, r.velocity.dv_kms, tangent.smoothing_kms);
+    let (vs, ts): (Vec<f64>, Vec<f64>) =
+        (0..v.len()).filter(|&j| r.velocity.values[j] > 0.0).map(|j| (v[j], smoothed[j])).unzip();
+    tangent_velocity(&vs, &ts, r.line_window_kms, tangent.threshold_k).unwrap()
 }
 
 fn centroid(points: impl Iterator<Item = (f64, f64)>) -> f64 {
@@ -159,15 +186,11 @@ fn tracking_with_a_sky_reference_against_the_acceptance_criteria() {
     let rms = (window.iter().map(|(v, t)| (t - model.at(*v) / ETA).powi(2)).sum::<f64>() / window.len() as f64).sqrt();
     assert!(rms < 1.5 * r.expected_rms_k, "residual rms {rms} K, expected {} K", r.expected_rms_k);
 
-    // v_max against the same method on the noise-free model with the same window and threshold.
-    // shortcut: only the lower side of the spec's ±3 km/s holds. The largest channel above 3σ picks up
-    // noise on the test pack's shallow tail (0.14 K per km/s): +3 to +12 km/s over 12 seeds at 5 and
-    // 10 minutes (task 3 report). Assert the upper side once the method settles it.
+    // v_max against the same method (2.5 km/s boxcar, window, threshold) on the noise-free model.
     let tangent = r.tangent.unwrap();
-    let model_v: Vec<f64> = (0..model.values.len()).map(|j| model.v0_kms + j as f64 * model.dv_kms).collect();
-    let model_t_b: Vec<f64> = model.values.iter().map(|t| t / ETA).collect();
-    let noise_free = tangent_velocity(&model_v, &model_t_b, r.line_window_kms, tangent.threshold_k).unwrap();
-    assert!(tangent.v_max_kms > noise_free - 3.0, "v_max {} vs {noise_free} km/s", tangent.v_max_kms);
+    assert_eq!(tangent.smoothing_kms, 2.5);
+    let noise_free = noise_free_v_max(r, model);
+    assert!((tangent.v_max_kms - noise_free).abs() <= 3.0, "v_max {} vs {noise_free} km/s", tangent.v_max_kms);
 
     // The line lands at its LSR velocities: the profile's centroid is the model's.
     let got = centroid(window.iter().copied());
@@ -338,6 +361,12 @@ fn mismatched_recordings_and_missing_inputs_are_errors() {
     let m = lab.run(&with("target", json!({ "lDeg": 180.0, "bDeg": 0.0 }))).unwrap_err();
     assert!(m.contains("within 1.85°") && m.contains("l = 180.00°, b = 0.00°"), "{m}");
 
+    // η is checked before it scales the model that sets the line window.
+    let mut bad_eta = with("pack", json!(PACK));
+    bad_eta["params"] = params(Value::Null);
+    bad_eta["params"]["eta"] = json!(-0.5);
+    assert_eq!(lab.run(&bad_eta).unwrap_err(), "The beam efficiency η must be greater than 0 and at most 1.");
+
     let m = lab.run(&with("onRanges", json!([[0, 5], [3, 8]]))).unwrap_err();
     assert_eq!(m, "The ON selection ranges 0..5 and 3..8 overlap; select each spectrum once.");
     let missing = "3f2b8c1e-7a4d-4e0b-9c55-0a1b2c3d4e5f";
@@ -399,6 +428,7 @@ fn requests_round_trip_and_the_defaults_are_rt_core_s() {
         eta: d.eta,
         r0_kpc: d.r0_kpc,
         v0_kms: d.v0_kms,
+        tangent_smoothing_kms: d.tangent_smoothing_kms,
     };
     assert_eq!(request.params, defaults);
 
@@ -445,6 +475,7 @@ fn sample_file() -> ProcessingFile {
             eta: 0.7,
             r0_kpc: 8.5,
             v0_kms: 220.0,
+            tangent_smoothing_kms: 2.5,
         },
     };
     let result = Processed {
@@ -463,7 +494,14 @@ fn sample_file() -> ProcessingFile {
         line_window_kms: (-60.0, 140.0),
         rms_k: 0.5,
         expected_rms_k: 0.48,
-        tangent: Some(Tangent { v_max_kms: 110.0, threshold_k: 1.5, r_kpc: 4.25, v_kms: 220.0 }),
+        tangent: Some(Tangent {
+            v_max_kms: 110.0,
+            smoothing_kms: 2.5,
+            rms_k: 0.25,
+            threshold_k: 1.0,
+            r_kpc: 4.25,
+            v_kms: 220.0,
+        }),
         tangent_note: None,
     };
     let response = ProcessResponse {
@@ -496,4 +534,109 @@ fn the_file_serializes_as_the_shared_fixture() {
     let fixture: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(json, fixture);
     assert_eq!(serde_json::from_value::<ProcessingFile>(fixture).unwrap(), sample_file());
+}
+
+#[test]
+fn a_result_with_a_non_finite_value_is_not_written() {
+    let lab = Lab::new();
+    let id = lab.record(SyntheticParams::default(), Pointing::default(), 1_796_700_000, 2);
+    let ProcessingFile { mut request, response, .. } = sample_file();
+    request.id = id.clone();
+    assert_eq!(save(&lab.store, request.clone(), response.clone()), response);
+    assert_eq!(read(&lab.store, &id).unwrap().unwrap().response, response);
+
+    let breaks: [fn(&mut ProcessResponse); 4] = [
+        |r| r.result.t_b[1] = f64::NAN,
+        |r| r.result.t_rx_k = Some(f64::INFINITY),
+        |r| r.result.tangent.as_mut().unwrap().rms_k = f64::NEG_INFINITY,
+        |r| r.model_k.as_mut().unwrap().values[0] = f64::NAN,
+    ];
+    for broken in breaks {
+        let mut bad = response.clone();
+        broken(&mut bad);
+        let out = save(&lab.store, request.clone(), bad);
+        assert_eq!(out.warnings.last().map(String::as_str), Some(NON_FINITE));
+        assert_eq!(read(&lab.store, &id).unwrap().unwrap().response, response, "the last good file stays");
+    }
+}
+
+/// The model's resolution: the test pack (10°, 4° grid) is coarser than a 4 m beam (3.7°); for a
+/// 1.2 m dish (12.3°) the kernel's σ is below the grid step; for a 0.5 m dish (29.5°) it smooths.
+#[test]
+fn the_model_resolution_is_reported() {
+    let lab = Lab::new();
+    for (dish_m, kernel) in [(4.0, false), (1.2, false), (0.5, true)] {
+        let id = lab.record_with_dish(lab.sky(61), Pointing::default(), 1_796_700_000, 20, dish_m);
+        let request = json!({
+            "id": id,
+            "onRanges": [[0, 10]],
+            "target": null,
+            "reference": { "kind": "same", "ranges": [[10, 20]] },
+            "calibration": { "kind": "manual", "tSysK": T_SYS_K },
+            "pack": PACK,
+            "params": params(json!([-50.0, 50.0])),
+        });
+        let out = lab.run(&request).unwrap();
+        let beam = beam_fwhm_deg(dish_m, HI_REST_HZ);
+        let want: Vec<String> = match (dish_m, kernel) {
+            (4.0, _) => vec![COARSE_PACK_WARNING.into()],
+            (_, false) => vec![format!(
+                "The data pack's grid is too coarse to smooth it to the beam; the model has the pack's resolution (10.00°) instead of the beam's ({beam:.2}°)."
+            )],
+            (_, true) => vec![],
+        };
+        assert_eq!(out.warnings, want, "{dish_m} m");
+        assert_eq!(out.beam_fwhm_deg, beam);
+        assert_eq!(out.sky.unwrap().effective_fwhm_deg, if kernel { beam } else { 10.0 }, "{dish_m} m");
+    }
+}
+
+/// Tracking (30°, 0°) across its setting: spectra after it add no line to the model, as in the
+/// synthetic source, and are counted once in the warning.
+#[test]
+fn spectra_below_the_horizon_add_no_line_and_are_reported() {
+    let lab = Lab::new();
+    let site = Site::default();
+    let target = galactic_to_equatorial(Galactic { l_deg: 30.0, b_deg: 0.0 });
+    let elevation = |t: f64| to_horizontal(target, &site, julian_date(t)).el_deg;
+    let (mut up, mut down) = (transit(30.0, 0.0), transit(30.0, 0.0) + 43_200.0);
+    while down - up > 0.01 {
+        let mid = (up + down) / 2.0;
+        if elevation(mid) >= 0.0 { up = mid } else { down = mid }
+    }
+    // Spectra of 10 s: 0 to 4 before the setting, 5 to 19 after.
+    let (start, integration_s) = (up.round() as i64 - 50, 10.0);
+    let below: Vec<bool> = (0..20).map(|i| elevation(start as f64 + (i as f64 + 0.5) * integration_s) < 0.0).collect();
+    assert_eq!(below, (0..20).map(|i| i >= 5).collect::<Vec<_>>());
+    let id = lab.record(SyntheticParams { integration_s, ..lab.sky(71) }, tracking(30.0, 0.0), start, 20);
+    // ON 0..10 and reference 5..20 share 5..10: 5 + 10 spectra below the horizon.
+    let request = json!({
+        "id": id,
+        "onRanges": [[0, 10]],
+        "target": null,
+        "reference": { "kind": "same", "ranges": [[5, 20]] },
+        "calibration": { "kind": "manual", "tSysK": T_SYS_K },
+        "pack": PACK,
+        "params": params(json!([-50.0, 50.0])),
+    });
+    let out = lab.run(&request).unwrap();
+    assert_eq!(out.warnings, ["15 spectra were taken with the target below the horizon.", COARSE_PACK_WARNING]);
+    // Half the ON spectra see the line toward one direction.
+    let sky = beam_profile(&lab.cube, 30.0, 0.0, beam_fwhm_deg(4.0, HI_REST_HZ)).profile;
+    let model = out.model_k.unwrap();
+    assert_eq!((model.v0_kms, model.dv_kms), (sky.v0_kms, sky.dv_kms));
+    for (got, want) in model.values.iter().zip(&sky.values) {
+        assert!((got - 0.5 * ETA * want).abs() < 1e-9, "{got} vs {}", 0.5 * ETA * want);
+    }
+    assert!(out.reference_line_k.unwrap().values.iter().all(|v| *v == 0.0));
+}
+
+#[test]
+fn the_mean_longitude_is_circular() {
+    let g = |l_deg: f64| Galactic { l_deg, b_deg: 1.0 };
+    let across = mean_direction(&[g(359.5), g(0.5)]);
+    assert!(across.l_deg < 360.0 && across.l_deg.min(360.0 - across.l_deg) < 1e-9, "{across:?}");
+    assert!((across.b_deg - 1.0).abs() < 1e-12);
+    assert!((mean_direction(&[g(350.0), g(20.0)]).l_deg - 5.0).abs() < 1e-9);
+    assert!((mean_direction(&[g(10.0), g(20.0), g(30.0)]).l_deg - 20.0).abs() < 1e-9);
 }

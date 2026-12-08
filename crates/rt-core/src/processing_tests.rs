@@ -51,6 +51,7 @@ fn params(window: Option<(f64, f64)>) -> Params {
         r0_kpc: 8.5,
         v0_kms: 220.0,
         integration_s: 1.0,
+        tangent_smoothing_kms: 2.5,
     }
 }
 
@@ -351,7 +352,8 @@ fn manual_calibration_recovers_the_line() {
 fn fit_to_reference_finds_t_sys_the_window_and_the_tangent() {
     let a = analytic(120.0);
     let fit = Calibration::FitReference { model_k: profile(on_line) };
-    let out = a.run(&a.sky(), &fit, &params(None)).unwrap();
+    let exact = Params { tangent_smoothing_kms: 0.0, ..params(None) };
+    let out = a.run(&a.sky(), &fit, &exact).unwrap();
     assert!((out.t_sys_k - 120.0).abs() < 0.01, "T_sys {}", out.t_sys_k);
 
     let sigma = 20.0 / (8.0 * LN_2).sqrt();
@@ -360,11 +362,16 @@ fn fit_to_reference_finds_t_sys_the_window_and_the_tangent() {
     assert!((lo - (40.0 - half - 10.0)).abs() < 0.06 && (hi - (40.0 + half + 10.0)).abs() < 0.06, "{lo} {hi}");
 
     let tangent = out.tangent.unwrap();
-    assert_eq!(tangent.threshold_k, 1.0);
+    assert_eq!((tangent.threshold_k, tangent.smoothing_kms), (1.0, 0.0));
     let v_max = 40.0 + sigma * (2.0 * (30.0 / 0.7f64).ln()).sqrt();
     assert!((tangent.v_max_kms - v_max).abs() < 0.01, "{} vs {v_max}", tangent.v_max_kms);
     assert!((tangent.r_kpc - 4.25).abs() < 1e-12);
     assert!((tangent.v_kms - (tangent.v_max_kms + 110.0)).abs() < 1e-9);
+
+    // The default 2.5 km/s boxcar moves a noise-free crossing by f''·w²/24 / |f'|, under 0.1 km/s here.
+    let smoothed = a.run(&a.sky(), &fit, &params(None)).unwrap().tangent.unwrap();
+    assert_eq!((smoothed.threshold_k, smoothed.smoothing_kms), (1.0, 2.5));
+    assert!((smoothed.v_max_kms - v_max).abs() < 0.1, "{} vs {v_max}", smoothed.v_max_kms);
 
     let out = a.run(&a.sky(), &fit, &Params { galactic_l_deg: 120.0, ..params(None) }).unwrap();
     assert_eq!(out.tangent, None);
@@ -438,6 +445,12 @@ fn noise_matches_the_radiometer_equation() {
     };
     let manual = Calibration::Manual { t_sys_k: 120.0 };
     let out = process(&band.recording(&on, &on_lsr), &[0..600], &sky, &manual, &params(WINDOW)).unwrap();
+    // The 2.5 km/s boxcar averages 2·5 + 1 grid points of 0.247 km/s, so the threshold's rms is about
+    // rms/√11 (nearly independent points: the LSR drift is a tenth of a channel).
+    let tangent = out.tangent.unwrap();
+    let ratio = tangent.rms_k * 11f64.sqrt() / out.rms_k;
+    assert!((0.85..=1.15).contains(&ratio), "smoothed rms {} K, rms {} K", tangent.rms_k, out.rms_k);
+    assert_eq!(tangent.threshold_k, (3.0 * tangent.rms_k).max(1.0));
     let expected = 120.0 * (2.0f64 / (2.4e6 / 2048.0 * 600.0)).sqrt() / 0.7;
     assert!((out.expected_rms_k / expected - 1.0).abs() < 0.01, "{} vs {expected}", out.expected_rms_k);
     let ratio = out.rms_k / out.expected_rms_k;
@@ -514,7 +527,35 @@ fn flagged_data_never_yields_nan() {
 fn params_default_to_the_ui_values() {
     let p = Params::default();
     assert_eq!((p.mask_k, p.mask_window, p.baseline_degree, p.line_window_kms), (5.0, 61, 1, None));
-    assert_eq!((p.eta, p.r0_kpc, p.v0_kms), (0.7, 8.5, 220.0));
+    assert_eq!((p.eta, p.r0_kpc, p.v0_kms, p.tangent_smoothing_kms), (0.7, 8.5, 220.0, 2.5));
+}
+
+#[test]
+fn eta_and_the_tangent_smoothing_are_checked() {
+    let a = analytic(120.0);
+    let manual = Calibration::Manual { t_sys_k: 120.0 };
+    for width in [-0.1, f64::NAN, f64::INFINITY] {
+        let m = a.run(&a.sky(), &manual, &Params { tangent_smoothing_kms: width, ..params(WINDOW) }).unwrap_err().0;
+        assert_eq!(m, "The tangent smoothing width must be zero or more km/s.", "{width}");
+    }
+    for eta in [0.0, -0.5, 1.01, f64::NAN] {
+        assert_eq!(check_eta(eta).unwrap_err().0, "The beam efficiency η must be greater than 0 and at most 1.");
+    }
+    assert_eq!(check_eta(1.0), Ok(()));
+}
+
+#[test]
+fn boxcar_averages_the_covered_points_within_half_the_width() {
+    // Grid of 0.5 km/s; width 2 km/s takes the points within ±1 km/s, i.e. ±2 points.
+    let values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 100.0, 8.0];
+    let coverage = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 3.0];
+    let out = boxcar(&values, &coverage, 0.5, 2.0);
+    // A line keeps its values where the window is whole and covered; ends and gaps shorten it.
+    assert_eq!((out[0], out[2], out[3]), (2.0, 3.0, 4.0));
+    assert_eq!(out[5], (4.0 + 5.0 + 6.0 + 8.0) / 4.0);
+    assert_eq!(out[6], 0.0, "a gap stays a gap");
+    assert_eq!(out[7], (6.0 + 8.0) / 2.0, "the gap is left out of the mean");
+    assert_eq!(boxcar(&values, &coverage, 0.5, 0.0), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 0.0, 8.0]);
 }
 
 #[test]

@@ -39,6 +39,8 @@ export type ProcessParams = {
   eta: number;
   r0Kpc: number;
   v0Kms: number;
+  /** Boxcar width applied to T_B before the tangent search [km/s]; 0 for none. */
+  tangentSmoothingKms: number;
 };
 
 export type ProcessRequest = {
@@ -57,7 +59,15 @@ export type ProcessRequest = {
 /** Values on the velocity grid v_j = v0Kms + j·dvKms [km/s]. */
 export type Profile = { v0Kms: number; dvKms: number; values: number[] };
 
-export type Tangent = { vMaxKms: number; thresholdK: number; rKpc: number; vKms: number };
+/** v_max on T_B smoothed over `smoothingKms`; threshold max(3·rmsK, 1 K), rmsK of the smoothed T_B. */
+export type Tangent = {
+  vMaxKms: number;
+  smoothingKms: number;
+  rmsK: number;
+  thresholdK: number;
+  rKpc: number;
+  vKms: number;
+};
 
 /** `rt_core::processing::Processed`. */
 export type Processed = {
@@ -123,6 +133,7 @@ export const DEFAULT_PARAMS: ProcessParams = {
   eta: 0.7,
   r0Kpc: 8.5,
   v0Kms: 220,
+  tangentSmoothingKms: 2.5,
 };
 
 /** Y-factor load temperatures [K]: hot load (ground or absorber) and cold sky. */

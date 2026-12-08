@@ -573,7 +573,7 @@ fn process_observation_saves_the_run_and_processing_get_reads_it() {
     let d = rt_core::processing::Params::default();
     let defaults = json!({
         "maskK": d.mask_k, "maskWindow": d.mask_window, "baselineDegree": d.baseline_degree, "lineWindowKms": null,
-        "eta": d.eta, "r0Kpc": d.r0_kpc, "v0Kms": d.v0_kms
+        "eta": d.eta, "r0Kpc": d.r0_kpc, "v0Kms": d.v0_kms, "tangentSmoothingKms": d.tangent_smoothing_kms
     });
     assert_eq!(harness.body("process_observation")["request"]["params"], defaults);
 

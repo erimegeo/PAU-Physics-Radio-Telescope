@@ -9,7 +9,7 @@
 //! | Beam direction | fixed: (az, el) at t_i to J2000; tracking: the target | `rt_core::astro` |
 //! | Δv_LSR,i | `astro::lsr_correction_kms` toward the beam at t_i | `rt_core::astro` |
 //! | Target selection | separation from the target < HPBW/2, HPBW = 70·λ/D | spec, step 1 of processing |
-//! | Sky model | η × mean of `sky::beam_profile` over the spectra, recomputed after a 0.1° move | as the synthetic source |
+//! | Sky model | η × mean of `sky::beam_profile` over the spectra, recomputed after a 0.1° move; 0 below the horizon | as the synthetic source |
 //! | Mean l | circular mean of l_i over the ON spectra | |
 
 use std::ops::Range;
@@ -19,8 +19,7 @@ use rt_core::constants::HI_REST_HZ;
 use rt_core::observation::{MountMode, ObservationMeta, TargetFrame, spectrum_time_unix_s};
 use rt_core::pack::HiCube;
 use rt_core::processing::{self, Calibration, Params, ProcessError, Processed, Profile, Recording, Reference};
-use rt_core::sky::{beam_fwhm_deg, beam_profile};
-use rt_core::synthetic::PROFILE_STEP_DEG;
+use rt_core::sky::{PROFILE_STEP_DEG, beam_fwhm_deg, beam_profile, smoothing_kernel_deg};
 use rt_observe::{Store, StoreError};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -37,6 +36,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 pub const COARSE_PACK_WARNING: &str = "The data pack is coarser than the beam; the model uses the pack's resolution.";
 const FIT_NEEDS_PACK: &str = "Fitting to the reference model needs an installed data pack.";
+const NON_FINITE: &str = "The result contains non-finite values; processing.json was not written.";
 
 /// Spectrum indices [start, end).
 pub type SpectrumRange = [u64; 2];
@@ -94,6 +94,7 @@ pub struct ProcessParams {
     pub eta: f64,
     pub r0_kpc: f64,
     pub v0_kms: f64,
+    pub tangent_smoothing_kms: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -177,6 +178,21 @@ struct Loaded {
     equatorial: Vec<Equatorial>,
     galactic: Vec<Galactic>,
     lsr_kms: Vec<f64>,
+    /// Tracking spectra taken with the target below the horizon; never set in fixed mode.
+    below_horizon: Vec<bool>,
+}
+
+/// Circular mean of l and mean b.
+fn mean_direction<'a>(directions: impl IntoIterator<Item = &'a Galactic>) -> Direction {
+    let (mut sin, mut cos, mut b, mut n) = (0.0, 0.0, 0.0, 0.0);
+    for g in directions {
+        sin += g.l_deg.to_radians().sin();
+        cos += g.l_deg.to_radians().cos();
+        b += g.b_deg;
+        n += 1.0;
+    }
+    // rem_euclid of a tiny negative angle rounds to 360.
+    Direction { l_deg: sin.atan2(cos).to_degrees().rem_euclid(360.0) % 360.0, b_deg: b / n }
 }
 
 impl Loaded {
@@ -200,16 +216,17 @@ impl Loaded {
             (MountMode::Tracking, None) => return fail(format!("The {what} recording tracks no target.")),
         };
         let horizontal = Horizontal { az_deg: p.azimuth_deg, el_deg: p.elevation_deg };
-        let (mut equatorial, mut galactic, mut lsr_kms) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut equatorial, mut galactic, mut lsr_kms, mut below_horizon) = (vec![], vec![], vec![], vec![]);
         for i in 0..meta.spectrum_count {
             let jd = astro::julian_date(spectrum_time_unix_s(start_unix_s, i, meta.format.integration_s));
             let e = target.unwrap_or_else(|| astro::to_equatorial(horizontal, &meta.site, jd));
             equatorial.push(e);
             galactic.push(astro::to_galactic(e));
             lsr_kms.push(astro::lsr_correction_kms(e, &meta.site, jd));
+            below_horizon.push(target.is_some() && astro::to_horizontal(e, &meta.site, jd).el_deg < 0.0);
         }
         let rest_hz = meta.rest_frequency_hz.unwrap_or(HI_REST_HZ);
-        Ok(Self { meta, spectra, flags, rest_hz, equatorial, galactic, lsr_kms })
+        Ok(Self { meta, spectra, flags, rest_hz, equatorial, galactic, lsr_kms, below_horizon })
     }
 
     fn recording(&self) -> Recording<'_> {
@@ -237,38 +254,36 @@ impl Loaded {
 
     /// Circular mean of l and mean b over the spectra in `ranges`.
     fn mean_direction(&self, ranges: &[Range<usize>]) -> Direction {
-        let (mut sin, mut cos, mut b, mut n) = (0.0, 0.0, 0.0, 0.0);
-        for g in ranges.iter().flat_map(|r| &self.galactic[r.clone()]) {
-            sin += g.l_deg.to_radians().sin();
-            cos += g.l_deg.to_radians().cos();
-            b += g.b_deg;
-            n += 1.0;
-        }
-        // rem_euclid of a tiny negative angle rounds to 360.
-        Direction { l_deg: sin.atan2(cos).to_degrees().rem_euclid(360.0) % 360.0, b_deg: b / n }
+        mean_direction(ranges.iter().flat_map(|r| &self.galactic[r.clone()]))
     }
 
     /// η × the mean beam profile of the pack over the spectra in the checked, non-empty `ranges`
-    /// (index order), each computed profile weighted by the spectra that used it. A profile is
-    /// recomputed once the beam has moved more than `PROFILE_STEP_DEG` from where it was last
-    /// computed, as in the synthetic source. Returns the profile and its resolution.
-    fn expected_profile(&self, cube: &HiCube, ranges: &[Range<usize>], eta: f64) -> (Profile, f64) {
+    /// (index order), each computed profile weighted by the spectra that used it. As in the synthetic
+    /// source, a profile is recomputed once the beam has moved more than `PROFILE_STEP_DEG` from where
+    /// it was last computed, and a spectrum taken with the target below the horizon adds no line.
+    fn expected_profile(&self, cube: &HiCube, ranges: &[Range<usize>], eta: f64) -> Profile {
         let mut index: Vec<usize> = ranges.iter().flat_map(Clone::clone).collect();
         index.sort_unstable();
-        let profile_at = |i: usize| {
-            let g = self.galactic[i];
-            (self.equatorial[i], beam_profile(cube, g.l_deg, g.b_deg, self.beam_fwhm_deg()))
-        };
-        let (mut at, mut sky) = profile_at(index[0]);
-        let mut sum = vec![0.0; sky.profile.values.len()];
-        for &i in &index {
-            if astro::separation_deg(at, self.equatorial[i]) > PROFILE_STEP_DEG {
-                (at, sky) = profile_at(i);
+        let axis = &cube.header.velocity;
+        let mut sum = vec![0.0; axis.nv];
+        let mut cached: Option<(Equatorial, Vec<f64>)> = None;
+        for &i in index.iter().filter(|&&i| !self.below_horizon[i]) {
+            let e = self.equatorial[i];
+            if !cached.as_ref().is_some_and(|(at, _)| astro::separation_deg(*at, e) <= PROFILE_STEP_DEG) {
+                let g = self.galactic[i];
+                cached = Some((e, beam_profile(cube, g.l_deg, g.b_deg, self.beam_fwhm_deg()).profile.values));
             }
-            sum.iter_mut().zip(&sky.profile.values).for_each(|(s, v)| *s += v);
+            if let Some((_, values)) = &cached {
+                sum.iter_mut().zip(values).for_each(|(s, v)| *s += v);
+            }
         }
         let values = sum.iter().map(|s| eta * s / index.len() as f64).collect();
-        (Profile { values, ..sky.profile }, sky.effective_fwhm_deg)
+        Profile { v0_kms: axis.v0_kms, dv_kms: axis.dv_kms, values }
+    }
+
+    /// Spectra in `ranges` taken with the target below the horizon.
+    fn below_horizon(&self, ranges: &[Range<usize>]) -> usize {
+        ranges.iter().flat_map(|r| &self.below_horizon[r.clone()]).filter(|b| **b).count()
     }
 
     /// The parts of `ranges` whose beam centre lies within HPBW/2 of `target`, each range split
@@ -331,21 +346,43 @@ pub fn process(store: &Store, packs: &PacksState, request: &ProcessRequest) -> R
     let ref_rec = ref_source.as_ref().unwrap_or(&on);
     let ref_ranges = ref_rec.ranges(ref_pairs, "reference")?;
     check_integration(&on, ref_rec, "reference")?;
+    processing::check_eta(p.eta).map_err(failed)?;
 
     let mut warnings = Vec::new();
     let is_load = matches!(request.reference, ReferenceRequest::Load { .. });
+    let below = on.below_horizon(&on_ranges)
+        + match &request.reference {
+            ReferenceRequest::Sky { .. } => ref_rec.below_horizon(&ref_ranges),
+            // Spectra in both selections count once.
+            ReferenceRequest::Same { .. } => ref_ranges
+                .iter()
+                .flat_map(Clone::clone)
+                .filter(|i| on.below_horizon[*i] && !on_ranges.iter().any(|r| r.contains(i)))
+                .count(),
+            ReferenceRequest::Load { .. } => 0,
+        };
+    if below > 0 {
+        warnings.push(format!("{below} spectra were taken with the target below the horizon."));
+    }
     let (sky, model_k, reference_line_k) = match &request.pack {
         None => (None, None, None),
         Some(name) => {
             let (cube, sha256) = packs.load_hi_cube_with_sha(name)?;
-            let (model, effective_fwhm_deg) = on.expected_profile(&cube, &on_ranges, p.eta);
-            if effective_fwhm_deg > on.beam_fwhm_deg() {
+            let (beam, pack_fwhm) = (on.beam_fwhm_deg(), cube.header.resolution.fwhm_deg);
+            let kernel = smoothing_kernel_deg(&cube, beam);
+            if pack_fwhm >= beam {
                 warnings.push(COARSE_PACK_WARNING.to_string());
+            } else if kernel.is_none() {
+                warnings.push(format!(
+                    "The data pack's grid is too coarse to smooth it to the beam; the model has the pack's resolution ({pack_fwhm:.2}°) instead of the beam's ({beam:.2}°)."
+                ));
             }
+            let model = on.expected_profile(&cube, &on_ranges, p.eta);
             let line = (!is_load).then(|| ref_rec.expected_profile(&cube, &ref_ranges, p.eta));
             let header = &cube.header;
+            let effective_fwhm_deg = if kernel.is_some() { beam } else { pack_fwhm };
             let info = SkyInfo { name: header.name.clone(), version: header.version, sha256, effective_fwhm_deg };
-            (Some(info), Some(model), line.map(|(profile, _)| profile))
+            (Some(info), Some(model), line)
         }
     };
 
@@ -400,6 +437,7 @@ pub fn process(store: &Store, packs: &PacksState, request: &ProcessRequest) -> R
         r0_kpc: p.r0_kpc,
         v0_kms: p.v0_kms,
         integration_s: on.meta.format.integration_s,
+        tangent_smoothing_kms: p.tangent_smoothing_kms,
     };
     let result = processing::process(&on.recording(), &on_ranges, &reference, &calibration, &params).map_err(failed)?;
 
@@ -416,13 +454,19 @@ pub fn process(store: &Store, packs: &PacksState, request: &ProcessRequest) -> R
     })
 }
 
-/// Processes and writes `processing.json`. A failed write is a warning, so the result is not lost.
+/// Processes and writes `processing.json`.
 pub fn process_and_save(
     store: &Store,
     packs: &PacksState,
     request: ProcessRequest,
 ) -> Result<ProcessResponse, CommandError> {
     let response = process(store, packs, &request)?;
+    Ok(save(store, request, response))
+}
+
+/// Writes `processing.json` and returns the response. A file that cannot be written, or would not
+/// read back as computed, is not written and the response carries a warning, so the result is not lost.
+fn save(store: &Store, request: ProcessRequest, response: ProcessResponse) -> ProcessResponse {
     let file = ProcessingFile {
         schema_version: SCHEMA_VERSION,
         app_version: APP_VERSION.to_string(),
@@ -430,14 +474,19 @@ pub fn process_and_save(
         request,
         response,
     };
-    let saved = serde_json::to_vec_pretty(&file)
-        .map_err(|e| e.to_string())
-        .and_then(|json| store.write_processing(&file.request.id, &json).map_err(|e| e.to_string()));
+    let not_saved = |e: &dyn std::fmt::Display| format!("The result could not be saved in processing.json: {e}");
+    // JSON has no NaN or infinity (serde writes null), so a non-finite float anywhere in the file is
+    // exactly what keeps it from reading back equal to what was computed.
+    let warning = match serde_json::to_vec_pretty(&file) {
+        Ok(json) if serde_json::from_slice::<ProcessingFile>(&json).ok().as_ref() != Some(&file) => {
+            Some(NON_FINITE.to_string())
+        }
+        Ok(json) => store.write_processing(&file.request.id, &json).err().map(|e| not_saved(&e)),
+        Err(e) => Some(not_saved(&e)),
+    };
     let mut response = file.response;
-    if let Err(error) = saved {
-        response.warnings.push(format!("The result could not be saved in processing.json: {error}"));
-    }
-    Ok(response)
+    response.warnings.extend(warning);
+    response
 }
 
 /// `processing.json` of a stored observation; `None` when it has none or the file is damaged.
