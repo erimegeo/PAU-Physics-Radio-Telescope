@@ -18,7 +18,7 @@ export function Toggle({ pressed, onClick, tone, children }: { pressed: boolean;
 }
 
 /** A series' line, a vertical line (a burst, or a plot marker, `quiet` for a lighter one). */
-export function Key({ tone, children }: { tone: PlotSeries["tone"] | "burst" | "marker" | "quiet-marker"; children: ReactNode }) {
+export function Key({ tone, children }: { tone: PlotSeries["tone"] | "burst" | "marker" | "quiet-marker" | "literature"; children: ReactNode }) {
   return (
     <span className="pane-key">
       <svg className="key" viewBox="0 0 14 8" width="14" height="8" aria-hidden="true">

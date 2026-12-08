@@ -1,8 +1,8 @@
 /**
  * Rotation curve pane of the processing screen: V against R, one point per local observation whose
- * processing found a tangent velocity, the open one drawn larger, and the flat model at V0 of the
- * constants chosen under Tangent point. Pointing at or focusing a point names its observation; clicking it,
- * or Enter, opens it.
+ * processing found a tangent velocity, the open one drawn larger, the flat model at V0 of the constants the
+ * points were computed with and, with the IAU constants, the published HI rotation curve. Pointing at or
+ * focusing a point names its observation; clicking it, or Enter, opens it.
  */
 
 import { useRef, useState, type KeyboardEvent } from "react";
@@ -15,7 +15,7 @@ import { niceTicks, paddedRange, tickDecimals } from "../lib/plot";
 import type { TangentPoint } from "./api";
 import { CONSTANTS, type ConstantsPreset } from "./form";
 import { degrees, kms } from "./results";
-import { modelLabel } from "./curve";
+import { LITERATURE_LABEL, literatureCurve, modelLabel } from "./curve";
 
 export const EMPTY_CURVE = "The rotation curve appears here once observations have a tangent result.";
 
@@ -25,6 +25,7 @@ type Props = {
   /** `null` while they are read. */
   points: TangentPoint[] | null;
   error: string | null;
+  /** The constants `points` were computed with. */
   preset: ConstantsPreset;
   /** The observation open in the screen. */
   openId: string;
@@ -34,22 +35,26 @@ type Props = {
 };
 
 function describe(point: TangentPoint): string {
-  return `${displayName(point)}, ${formatDateTime(point.startedAt)}: l = ${degrees(point.lDeg)}, v_max = ${kms(point.vMaxKms)}, R = ${formatNumber(point.rKpc, 2)} kpc, V = ${kms(point.vKms)}`;
+  return `${displayName(point)}, ${formatDateTime(point.startedAt)}: l = ${degrees(point.lDeg)}, v_t = ${kms(point.vMaxKms)}, R = ${formatNumber(point.rKpc, 2)} kpc, V = ${kms(point.vKms)}`;
 }
 
 function CurvePlot({ points, preset, openId, onOpen }: Pick<Props, "preset" | "openId" | "onOpen"> & { points: TangentPoint[] }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const { width, height } = useElementSize(wrapRef);
+  const legendRef = useRef<HTMLSpanElement>(null);
+  // The plot starts below the models' keys, which take more lines in a narrow pane.
+  const top = Math.max(MARGIN.top, useElementSize(legendRef, { width: 0, height: 0 }).height + 6);
   const [shownId, setShownId] = useState<string | null>(null);
   const { r0Kpc, v0Kms } = CONSTANTS[preset];
+  const literature = literatureCurve(preset);
   const plotWidth = Math.max(width - MARGIN.left - MARGIN.right, 40);
-  const plotHeight = Math.max(height - MARGIN.top - MARGIN.bottom, 20);
-  const bottom = MARGIN.top + plotHeight;
+  const plotHeight = Math.max(height - top - MARGIN.bottom, 20);
+  const bottom = top + plotHeight;
   // Tangent points lie inside the solar circle, R = R0 sin l < R0.
   const xHigh = r0Kpc * 1.05;
-  const [yLow, yHigh] = paddedRange([[...points.map((p) => p.vKms), v0Kms]]);
+  const [yLow, yHigh] = paddedRange([[...points.map((p) => p.vKms), v0Kms, ...(literature ?? []).map(([, v]) => v)]]);
   const x = (r: number) => MARGIN.left + (r / xHigh) * plotWidth;
-  const y = (v: number) => MARGIN.top + (1 - (v - yLow) / (yHigh - yLow)) * plotHeight;
+  const y = (v: number) => top + (1 - (v - yLow) / (yHigh - yLow)) * plotHeight;
   const xTicks = niceTicks(0, xHigh, Math.max(3, Math.floor(plotWidth / 70)));
   const yTicks = niceTicks(yLow, yHigh, Math.max(2, Math.floor(plotHeight / 36)));
   const [xDigits, yDigits] = [tickDecimals(xTicks), tickDecimals(yTicks)];
@@ -95,6 +100,7 @@ function CurvePlot({ points, preset, openId, onOpen }: Pick<Props, "preset" | "o
           R (kpc)
         </text>
         <line className="series dashed" x1={x(0)} x2={x(r0Kpc)} y1={y(v0Kms)} y2={y(v0Kms)} />
+        {literature && <line className="series literature" x1={x(literature[0][0])} x2={x(literature[1][0])} y1={y(literature[0][1])} y2={y(literature[1][1])} />}
         {ordered.map((point) => (
           <circle
             key={point.id}
@@ -116,8 +122,9 @@ function CurvePlot({ points, preset, openId, onOpen }: Pick<Props, "preset" | "o
         ))}
       </svg>
       {/* In the top margin, beside the axis title: the head is too narrow for it and the plot holds the points. */}
-      <span className="curve-legend">
+      <span className="curve-legend" ref={legendRef}>
         <Key tone="dashed">{modelLabel(preset)}</Key>
+        {literature ? <Key tone="literature">{LITERATURE_LABEL}</Key> : <span>McClure-Griffiths & Dickey 2016: drawn only with the IAU constants.</span>}
       </span>
       {shown && (
         <div
@@ -125,7 +132,7 @@ function CurvePlot({ points, preset, openId, onOpen }: Pick<Props, "preset" | "o
           // Beside the point, on the side with more room.
           style={{
             ...(x(shown.rKpc) > MARGIN.left + plotWidth * 0.6 ? { right: width - x(shown.rKpc) + 12 } : { left: x(shown.rKpc) + 12 }),
-            ...(y(shown.vKms) < MARGIN.top + plotHeight / 2 ? { top: y(shown.vKms) - 8 } : { bottom: height - y(shown.vKms) - 8 }),
+            ...(y(shown.vKms) < top + plotHeight / 2 ? { top: y(shown.vKms) - 8 } : { bottom: height - y(shown.vKms) - 8 }),
           }}
         >
           <p className="tooltip-x">{displayName(shown)}</p>
@@ -136,7 +143,7 @@ function CurvePlot({ points, preset, openId, onOpen }: Pick<Props, "preset" | "o
           </p>
           <p className="tooltip-row">
             <strong>{kms(shown.vMaxKms)}</strong>
-            <span>v_max</span>
+            <span>v_t</span>
           </p>
         </div>
       )}
@@ -162,8 +169,12 @@ export function RotationCurve({ points, error, preset, openId, onOpen, onExport,
           </button>
           <HelpTip label="About the rotation curve">
             <p>
-              One point for each observation on this computer whose processing found a tangent velocity: R = R0 sin l and V = v_max + V0 sin l,
-              all with the constants chosen under Tangent point. The dashed line is a flat curve at V0; no other model is drawn.
+              One point for each observation on this computer whose processing found a tangent velocity: R = R0 sin l and V = v_t + V0 sin l,
+              all with the constants chosen under Tangent point. The grey dashed line is a flat curve at V0.
+            </p>
+            <p>
+              The blue dashed line is the HI rotation curve of McClure-Griffiths and Dickey 2016 (ApJ 831, 124, §5.1), Θ(R)/Θ0 = 0.171 (R/R0) + 0.889
+              for 3 to 8 kpc. It was derived with the IAU constants, so it is drawn only with them.
             </p>
             <p>The open observation is drawn larger. Point at a point to see its observation; click it, or press Enter on it, to open it.</p>
           </HelpTip>

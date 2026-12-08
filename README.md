@@ -259,7 +259,9 @@ lies about 20 km s⁻¹ above v<sub>t</sub> on the HI4PI sky. *R* and *V*(*R*) f
 tangent-point formula in [Scientific background](#scientific-background) with v<sub>t</sub> as
 v<sub>max</sub> and the mean *l* of the ON spectra.
 Each run is kept in the observation's `processing.json`; the rotation curve plots every observation
-with a tangent result beside a flat curve at *V*<sub>0</sub>.
+with a tangent result beside a flat curve at *V*<sub>0</sub> and, with the IAU constants, the HI
+rotation curve Θ(*R*)/Θ<sub>0</sub> = 0.171 *R*/*R*<sub>0</sub> + 0.889 for 3 to 8 kpc
+(McClure-Griffiths and Dickey 2016), which was derived with those constants.
 
 **Constants.** The IAU values *R*<sub>0</sub> = 8.5 kpc and *V*<sub>0</sub> = 220 km s⁻¹ (Kerr and
 Lynden-Bell 1986) are the default; 8.15 kpc and 236 km s⁻¹ (Reid et al. 2019) can be chosen under
@@ -604,6 +606,8 @@ this project, **U** unverified, **T** a team decision.
   hydrogen 21-cm line detection with a campus radio telescope, arXiv:2404.17893.
 - McClure-Griffiths, N. M., and Dickey, J. M. 2007, *The Astrophysical Journal* 671, 427
   (arXiv:0708.0870).
+- McClure-Griffiths, N. M., and Dickey, J. M. 2016, *The Astrophysical Journal* 831, 124
+  (arXiv:1608.03683).
 - Reid, M. J., et al. 2019, *The Astrophysical Journal* 885, 131.
 - Rogers, A. E. E., and Kimball, L. 1999, Measurement of Galactic rotation curve using 21-cm
   hydrogen emission, Haystack Observatory SRT Memo 006.

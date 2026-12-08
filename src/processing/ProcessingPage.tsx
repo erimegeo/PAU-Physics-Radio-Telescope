@@ -26,7 +26,7 @@ import {
   type TangentPoint,
 } from "./api";
 import { csvFileName, processingCsv } from "./csv";
-import { buildRequest, CONSTANTS, errorStep, formFromRequest, initialForm, targetOf, type ProcessingForm, type RequestContext } from "./form";
+import { buildRequest, CONSTANTS, errorStep, formFromRequest, initialForm, targetOf, type ConstantsPreset, type ProcessingForm, type RequestContext } from "./form";
 import { DEFAULT_OVERLAYS, type Run, type Stage } from "./plotData";
 import { ProcessingInspector, type SuggestionState } from "./ProcessingInspector";
 import { ProcessingPlots, type View } from "./ProcessingPlots";
@@ -60,7 +60,8 @@ export function ProcessingPage() {
   const [suggestion, setSuggestion] = useState<SuggestionState>({ kind: "idle" });
   const [downloading, setDownloading] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [curve, setCurve] = useState<{ points: TangentPoint[] | null; error: string | null }>({ points: null, error: null });
+  /** The points with the constants they were computed with, so the plot and the CSV never pair other constants with them. */
+  const [curve, setCurve] = useState<{ points: TangentPoint[] | null; preset: ConstantsPreset; error: string | null }>({ points: null, preset: "iau", error: null });
   const [exportingCurve, setExportingCurve] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const runner = useRef(new LatestRunner<ProcessRequest, ProcessResponse>(processObservation, DEBOUNCE_MS)).current;
@@ -236,8 +237,8 @@ export function ProcessingPage() {
     let current = true;
     const { r0Kpc, v0Kms } = CONSTANTS[preset];
     processingTangents(r0Kpc, v0Kms).then(
-      (points) => current && setCurve({ points, error: null }),
-      (error) => current && setCurve({ points: null, error: describeError(error) }),
+      (points) => current && setCurve({ points, preset, error: null }),
+      (error) => current && setCurve({ points: null, preset, error: describeError(error) }),
     );
     return () => {
       current = false;
@@ -272,7 +273,7 @@ export function ProcessingPage() {
     if (run && meta) void saveCsv(() => processingExportCsv(csvFileName(meta), processingCsv(meta, run)), setExporting);
   };
   const exportCurve = () => {
-    const points = curve.points;
+    const { points, preset } = curve;
     if (points) void saveCsv(() => processingTangentsExportCsv(curveFileName(preset), curveCsv(points, preset)), setExportingCurve);
   };
 
@@ -345,7 +346,7 @@ export function ProcessingPage() {
           <RotationCurve
             points={insideTauri() ? curve.points : []}
             error={curve.error}
-            preset={preset}
+            preset={curve.preset}
             openId={selectedId}
             onOpen={open}
             onExport={exportCurve}

@@ -57,8 +57,11 @@ its release notes and shown to users in the update dialog.
   and reference times, the flagged share, T_sys and the data pack used. The calibrated profile marks
   v_t, and the threshold crossing more lightly.
 - Rotation curve: V against R for every observation on this computer whose processing found a
-  tangent velocity, all with the chosen constants, beside a flat curve at V0. A point opens its
-  observation, and the points export as CSV with the constants and their sources.
+  tangent velocity, all with the chosen constants, beside a flat curve at V0 and, with the IAU
+  constants, the HI rotation curve Θ(R) = Θ0·(0.171·R/R0 + 0.889) for 3 to 8 kpc
+  (McClure-Griffiths and Dickey 2016, ApJ 831, 124, §5.1), which was derived with them. A point
+  opens its observation, and the points export as CSV with v_t, the threshold crossing, the
+  constants, the method and their sources.
 - Synthetic recordings can take their HI line from the HI4PI data pack instead of the built-in
   components: η·T_B of the profile smoothed to the beam, toward where the dish points at each
   spectrum's time and shifted by that spectrum's LSR correction.

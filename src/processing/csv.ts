@@ -31,8 +31,8 @@ function calibrationText(calibration: CalibrationRequest): string {
   return `Y factor; hot ${hot.id} ${spectra(hot.ranges)}, T_hot ${calibration.tHotK} K; cold ${cold.id} ${spectra(cold.ranges)}, T_cold ${calibration.tColdK} K`;
 }
 
-/** One header value on one line. */
-function line(text: string): string {
+/** One header value (or CSV cell) on one line. */
+export function oneLine(text: string): string {
   return text.replace(/\s*[\r\n]+\s*/g, " ");
 }
 
@@ -91,7 +91,7 @@ export function processingCsv(observation: CsvObservation, run: Run): string {
     const data = (values: number[]) => (covered ? cell(values[j]) : "");
     return [velocity(v), cell(grid.coverage[j]), data(result.a), data(result.b), cell(result.baseline[j]), data(result.tA), data(result.tB), cell(grid.model[j]), cell(grid.residual[j])].join(",");
   });
-  return [...header.map((text) => `# ${line(text)}`), CSV_COLUMNS.join(","), ...rows].join("\n") + "\n";
+  return [...header.map((text) => `# ${oneLine(text)}`), CSV_COLUMNS.join(","), ...rows].join("\n") + "\n";
 }
 
 /** File name offered in the save dialog. */

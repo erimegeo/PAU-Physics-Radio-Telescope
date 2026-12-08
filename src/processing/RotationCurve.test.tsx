@@ -21,13 +21,21 @@ describe("RotationCurve", () => {
     expect(html).toMatch(/<circle class="curve-point open"[^>]* r="6"/);
     expect(html.indexOf("curve-point open")).toBeGreaterThan(html.indexOf('class="curve-point"'));
     expect(html).toContain("Flat, V0 = 220 km/s (IAU)");
+    // The published curve, from 3 to 8 kpc, only with the IAU constants it was derived with.
+    expect(html).toContain("HI rotation curve, McClure-Griffiths &amp; Dickey 2016 (3–8 kpc)");
+    // The plot's line and the legend's key.
+    expect(html.match(/<line class="series literature"/g)).toHaveLength(2);
+    const reid = curve({ preset: "reid" });
+    expect(reid).not.toContain('<line class="series literature"');
+    expect(reid).toContain("McClure-Griffiths &amp; Dickey 2016: drawn only with the IAU constants.");
     expect(html).toContain("R (kpc)");
     expect(html).toContain("V (km/s)");
     expect(html).toContain('class="series dashed"');
     // Each point names its observation, date, l and v_max for a screen reader and opens it from the keyboard.
     expect(html).toContain('aria-label="l = 60°, ');
-    expect(html).toContain("l = 60.00°, v_max = 29.5 km/s, R = 7.36 kpc, V = 220.0 km/s. Open this observation.");
-    expect(html).toContain("v_max = 110.0 km/s, R = 4.25 kpc, V = 220.0 km/s. Open now.");
+    expect(html).toContain("l = 60.00°, v_t = 29.5 km/s, R = 7.36 kpc, V = 220.0 km/s. Open this observation.");
+    expect(html).toContain("v_t = 110.0 km/s, R = 4.25 kpc, V = 220.0 km/s. Open now.");
+    expect(html).not.toContain("no other model is drawn");
     expect(html.match(/role="button" tabindex="0"/g)).toHaveLength(2);
     expect(curve({ preset: "reid" })).toContain("Flat, V0 = 236 km/s (Reid et al. 2019)");
   });

@@ -1072,6 +1072,13 @@ tbody tr:hover td {
   stroke-dasharray: 4 3;
 }
 
+/* A published curve drawn for comparison (the rotation curve's literature line). */
+.series.literature {
+  stroke: var(--series-2);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 3;
+}
+
 .plot .dot.fine {
   fill: var(--ink);
 }
@@ -2388,8 +2395,10 @@ tbody tr:hover td {
   gap: 10px;
 }
 
+/* A long label wraps rather than squeeze its value to a column of single characters. */
 .readout dt {
   flex: none;
+  max-width: 65%;
   color: var(--muted);
 }
 
@@ -2499,6 +2508,11 @@ tbody tr:hover td {
   grid-area: main;
 }
 
+/* In a narrow pane the toggles move below the legend rather than hide it. */
+.processing-main .pane-head {
+  flex-wrap: wrap;
+}
+
 .processing-ranges {
   grid-area: ranges;
   border-bottom: 0;
@@ -2529,12 +2543,17 @@ tbody tr:hover td {
   stroke-width: 3;
 }
 
-/* The model's key in the plot's top margin, right-aligned; it wraps rather than cover the axis title. */
+/* The models' keys in the plot's top margin, one per line and right-aligned; the first is short enough to
+   clear the axis title on its left, the others pass below it. The plot starts below the keys. */
 .curve-legend {
   position: absolute;
   top: 0;
   right: 16px;
-  max-width: calc(100% - 140px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  max-width: calc(100% - 32px);
   text-align: right;
   font-size: 0.75rem;
   color: var(--muted);
