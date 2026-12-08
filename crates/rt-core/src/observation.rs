@@ -90,6 +90,14 @@ pub struct Hardware {
     pub dish: String,
     /// Dish diameter (m); sets the beam width shown by the live screen.
     pub dish_diameter_m: f64,
+    /// Focal length over diameter; the beam and gain model use it.
+    pub f_over_d: f64,
+    /// RMS surface error (mm).
+    pub surface_rms_mm: f64,
+    /// Aperture efficiency (0, 1].
+    pub aperture_efficiency: f64,
+    /// Main-beam efficiency (0, 1], used to convert antenna to brightness temperature.
+    pub main_beam_efficiency: f64,
     pub feed: String,
     pub lna: String,
     pub sdr: String,
@@ -98,12 +106,21 @@ pub struct Hardware {
 
 /// Diameter assumed for files and settings written before the field existed (m).
 pub const DEFAULT_DISH_DIAMETER_M: f64 = 4.0;
+/// Dish defaults for files and settings written before these fields existed.
+pub const DEFAULT_F_OVER_D: f64 = 0.40;
+pub const DEFAULT_SURFACE_RMS_MM: f64 = 8.0;
+pub const DEFAULT_APERTURE_EFFICIENCY: f64 = 0.55;
+pub const DEFAULT_MAIN_BEAM_EFFICIENCY: f64 = 0.7;
 
 impl Default for Hardware {
     fn default() -> Self {
         Self {
             dish: String::new(),
             dish_diameter_m: DEFAULT_DISH_DIAMETER_M,
+            f_over_d: DEFAULT_F_OVER_D,
+            surface_rms_mm: DEFAULT_SURFACE_RMS_MM,
+            aperture_efficiency: DEFAULT_APERTURE_EFFICIENCY,
+            main_beam_efficiency: DEFAULT_MAIN_BEAM_EFFICIENCY,
             feed: String::new(),
             lna: String::new(),
             sdr: String::new(),
@@ -166,6 +183,21 @@ impl ObservationSetup {
         }
         if !in_range(self.site.height_m, -500.0, 9000.0) {
             errors.push(FieldError::new("site.heightM", "Height must be between −500 and 9000 meters."));
+        }
+        let hw = &self.hardware;
+        if !in_range(hw.f_over_d, 0.20, 1.00) {
+            errors.push(FieldError::new("hardware.fOverD", "f/D must be between 0.20 and 1.00."));
+        }
+        if !(hw.surface_rms_mm.is_finite() && hw.surface_rms_mm >= 0.0) {
+            errors.push(FieldError::new("hardware.surfaceRmsMm", "Surface error must be zero or more millimeters."));
+        }
+        for (field, value, what) in [
+            ("hardware.apertureEfficiency", hw.aperture_efficiency, "Aperture efficiency"),
+            ("hardware.mainBeamEfficiency", hw.main_beam_efficiency, "Main-beam efficiency"),
+        ] {
+            if !(value.is_finite() && value > 0.0 && value <= 1.0) {
+                errors.push(FieldError::new(field, format!("{what} must be above 0 and at most 1.")));
+            }
         }
 
         if !is_full_circle(self.pointing.azimuth_deg) {

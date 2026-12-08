@@ -25,7 +25,7 @@ export const META: ObservationMeta = {
   spectrumCount: 600,
   source: "synthetic",
   synthetic: null,
-  hardware: { dish: "", dishDiameterM: 4, feed: "", lna: "", sdr: "", gain: "" },
+  hardware: { dish: "", dishDiameterM: 4, fOverD: 0.4, surfaceRmsMm: 8, apertureEfficiency: 0.55, mainBeamEfficiency: 0.7, feed: "", lna: "", sdr: "", gain: "" },
   deviceName: "lab",
   appVersion: "0.3.0",
   spectraFile: "spectra.f32le",

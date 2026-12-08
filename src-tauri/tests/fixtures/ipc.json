@@ -4,7 +4,7 @@
   "observe_settings_set": {
     "settings": {
       "site": { "latitudeDeg": 37.74, "longitudeDeg": 29.1, "heightM": 420.5 },
-      "hardware": { "dish": "3 m, f/D 0,40", "feed": "cantenna 150 mm", "lna": "SAWbird+ H1", "sdr": "RTL-SDR Blog V4", "gain": "40 dB", "dishDiameterM": 3.5 },
+      "hardware": { "dish": "3 m, f/D 0,40", "feed": "cantenna 150 mm", "lna": "SAWbird+ H1", "sdr": "RTL-SDR Blog V4", "gain": "40 dB", "dishDiameterM": 3.5, "fOverD": 0.4, "surfaceRmsMm": 8.0, "apertureEfficiency": 0.55, "mainBeamEfficiency": 0.7 },
       "deviceName": "lab-mac"
     }
   },
@@ -16,7 +16,7 @@
         "notes": "contract test",
         "site": { "latitudeDeg": 37.78, "longitudeDeg": 29.09, "heightM": 350 },
         "pointing": { "mode": "fixed", "azimuthDeg": 180, "elevationDeg": 45, "target": null },
-        "hardware": { "dish": "", "feed": "", "lna": "", "sdr": "", "gain": "", "dishDiameterM": 3.5 },
+        "hardware": { "dish": "", "feed": "", "lna": "", "sdr": "", "gain": "", "dishDiameterM": 3.5, "fOverD": 0.4, "surfaceRmsMm": 8.0, "apertureEfficiency": 0.55, "mainBeamEfficiency": 0.7 },
         "deviceName": "lab-mac",
         "reference": false
       },

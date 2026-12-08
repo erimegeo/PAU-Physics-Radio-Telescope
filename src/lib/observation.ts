@@ -19,7 +19,18 @@ export type SpectrumFormat = {
 export type Site = { latitudeDeg: number; longitudeDeg: number; heightM: number };
 export type TargetCoordinate = { frame: TargetFrame; lonDeg: number; latDeg: number };
 export type Pointing = { mode: MountMode; azimuthDeg: number; elevationDeg: number; target: TargetCoordinate | null };
-export type Hardware = { dish: string; dishDiameterM: number; feed: string; lna: string; sdr: string; gain: string };
+export type Hardware = {
+  dish: string;
+  dishDiameterM: number;
+  fOverD: number;
+  surfaceRmsMm: number;
+  apertureEfficiency: number;
+  mainBeamEfficiency: number;
+  feed: string;
+  lna: string;
+  sdr: string;
+  gain: string;
+};
 
 /** Interference summary of a recording (local only). */
 export type RfiSummary = { flaggedFraction: number; bursts: number; lastBurstS: number | null; steadyLinesHz: number[] };
@@ -29,6 +40,11 @@ export const HI_REST_HZ = 1_420_405_751.768;
 
 /** Dish diameter assumed when a record has none [m]; `rt-core::observation::DEFAULT_DISH_DIAMETER_M`. */
 export const DEFAULT_DISH_DIAMETER_M = 4;
+/** Dish defaults for records without them; `rt-core::observation::DEFAULT_*`. */
+export const DEFAULT_F_OVER_D = 0.4;
+export const DEFAULT_SURFACE_RMS_MM = 8;
+export const DEFAULT_APERTURE_EFFICIENCY = 0.55;
+export const DEFAULT_MAIN_BEAM_EFFICIENCY = 0.7;
 
 export type HiComponent = { amplitudeK: number; offsetHz: number; fwhmHz: number };
 /** Injected interference of the synthetic source; powers are multiples of the channel noise power. */
@@ -271,7 +287,23 @@ function cleanHardware(value: unknown): Hardware {
   const text = (key: string) => (typeof source[key] === "string" ? (source[key] as string) : "");
   const diameter = source.dishDiameterM;
   const dishDiameterM = typeof diameter === "number" && diameter >= 0.3 && diameter <= 100 ? diameter : DEFAULT_DISH_DIAMETER_M;
-  return { dish: text("dish"), dishDiameterM, feed: text("feed"), lna: text("lna"), sdr: text("sdr"), gain: text("gain") };
+  const inRange = (key: string, ok: (v: number) => boolean, fallback: number) => {
+    const v = source[key];
+    return typeof v === "number" && Number.isFinite(v) && ok(v) ? v : fallback;
+  };
+  const efficiency = (v: number) => v > 0 && v <= 1;
+  return {
+    dish: text("dish"),
+    dishDiameterM,
+    fOverD: inRange("fOverD", (v) => v >= 0.2 && v <= 1, DEFAULT_F_OVER_D),
+    surfaceRmsMm: inRange("surfaceRmsMm", (v) => v >= 0, DEFAULT_SURFACE_RMS_MM),
+    apertureEfficiency: inRange("apertureEfficiency", efficiency, DEFAULT_APERTURE_EFFICIENCY),
+    mainBeamEfficiency: inRange("mainBeamEfficiency", efficiency, DEFAULT_MAIN_BEAM_EFFICIENCY),
+    feed: text("feed"),
+    lna: text("lna"),
+    sdr: text("sdr"),
+    gain: text("gain"),
+  };
 }
 
 export function fromRow(row: ObservationRow): ObservationSummary {

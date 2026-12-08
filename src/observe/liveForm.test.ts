@@ -18,7 +18,7 @@ import {
 
 const SETTINGS: Settings = {
   site: { latitudeDeg: 37.78, longitudeDeg: 29.09, heightM: 350 },
-  hardware: { dish: "4 m", dishDiameterM: 3.5, feed: "cantenna", lna: "SAWbird+ H1", sdr: "RTL-SDR Blog V4", gain: "40" },
+  hardware: { dish: "4 m", dishDiameterM: 3.5, fOverD: 0.4, surfaceRmsMm: 8, apertureEfficiency: 0.55, mainBeamEfficiency: 0.7, feed: "cantenna", lna: "SAWbird+ H1", sdr: "RTL-SDR Blog V4", gain: "40" },
   deviceName: "lab",
 };
 

@@ -163,3 +163,42 @@ fn dish_diameter_defaults_and_is_validated() {
     setup.hardware.dish_diameter_m = 0.3;
     assert!(setup.validate().is_empty());
 }
+
+#[test]
+fn old_hardware_json_gets_dish_defaults() {
+    let old: Hardware =
+        serde_json::from_str(r#"{"dish":"","dishDiameterM":3,"feed":"","lna":"","sdr":"","gain":""}"#).unwrap();
+    assert_eq!(old.f_over_d, 0.40);
+    assert_eq!(old.surface_rms_mm, 8.0);
+    assert_eq!(old.aperture_efficiency, 0.55);
+    assert_eq!(old.main_beam_efficiency, 0.7);
+    assert_eq!(old.dish_diameter_m, 3.0);
+}
+
+#[test]
+fn validate_rejects_out_of_range_dish_specs() {
+    type Set = fn(&mut Hardware, f64);
+    let cases: [(&str, Set, [f64; 2]); 4] = [
+        ("hardware.fOverD", |h, v| h.f_over_d = v, [0.19, 1.01]),
+        ("hardware.surfaceRmsMm", |h, v| h.surface_rms_mm = v, [-1.0, f64::NAN]),
+        ("hardware.apertureEfficiency", |h, v| h.aperture_efficiency = v, [0.0, 1.01]),
+        ("hardware.mainBeamEfficiency", |h, v| h.main_beam_efficiency = v, [0.0, 1.01]),
+    ];
+    assert!(ObservationSetup::default().validate().is_empty());
+    for (field, set, bad) in cases {
+        for value in bad {
+            let mut setup = ObservationSetup::default();
+            set(&mut setup.hardware, value);
+            assert_eq!(fields(&setup.validate()), [field], "{field} = {value}");
+        }
+    }
+}
+
+#[test]
+fn dish_and_processing_defaults_share_the_constants() {
+    let dish = crate::dish::DishInput::default();
+    assert_eq!(dish.f_over_d, DEFAULT_F_OVER_D);
+    assert_eq!(dish.surface_rms_mm, DEFAULT_SURFACE_RMS_MM);
+    assert_eq!(dish.aperture_efficiency, DEFAULT_APERTURE_EFFICIENCY);
+    assert_eq!(crate::processing::Params::default().eta, DEFAULT_MAIN_BEAM_EFFICIENCY);
+}

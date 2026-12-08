@@ -167,7 +167,7 @@ impl Default for Params {
             mask_window: 61,
             baseline_degree: 1,
             line_window_kms: None,
-            eta: 0.7,
+            eta: crate::observation::DEFAULT_MAIN_BEAM_EFFICIENCY,
             galactic_l_deg: 0.0,
             r0_kpc: 8.5,
             v0_kms: 220.0,

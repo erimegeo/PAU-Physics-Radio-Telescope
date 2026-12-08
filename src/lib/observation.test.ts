@@ -1,7 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { fromRow, MAX_UPLOAD_BYTES, metaFromRow, sourceLabel, spectraBytes, spectraPath, summaryFromMeta, toRow } from "./observation";
+import {
+  DEFAULT_APERTURE_EFFICIENCY,
+  DEFAULT_F_OVER_D,
+  DEFAULT_MAIN_BEAM_EFFICIENCY,
+  DEFAULT_SURFACE_RMS_MM,
+  fromRow,
+  MAX_UPLOAD_BYTES, metaFromRow, sourceLabel,
+  spectraBytes,
+  spectraPath,
+  summaryFromMeta,
+  toRow,
+} from "./observation";
 import { sampleMeta } from "./observation.fixture";
 
+const DISH_DEFAULTS = {
+  fOverD: DEFAULT_F_OVER_D,
+  surfaceRmsMm: DEFAULT_SURFACE_RMS_MM,
+  apertureEfficiency: DEFAULT_APERTURE_EFFICIENCY,
+  mainBeamEfficiency: DEFAULT_MAIN_BEAM_EFFICIENCY,
+};
 const USER = "11111111-1111-4111-8111-111111111111";
 
 describe("toRow", () => {
@@ -76,9 +93,17 @@ describe("fromRow", () => {
     expect(fromRow(row).preview).toEqual([1, 2, 3.5]);
   });
 
+  it("keeps valid dish specs and replaces out-of-range ones with the defaults", () => {
+    const hardware = (value: object) => fromRow({ ...toRow(sampleMeta(), USER), hardware: value as never }).hardware;
+    const valid = { fOverD: 0.3, surfaceRmsMm: 0, apertureEfficiency: 1, mainBeamEfficiency: 0.8 };
+    expect(hardware(valid)).toMatchObject(valid);
+    expect(hardware({ fOverD: 5, surfaceRmsMm: -3, apertureEfficiency: 2, mainBeamEfficiency: 0 })).toMatchObject(DISH_DEFAULTS);
+    expect(hardware({ fOverD: "0.3", surfaceRmsMm: NaN, apertureEfficiency: null })).toMatchObject(DISH_DEFAULTS);
+  });
+
   it("turns missing hardware fields into empty strings", () => {
     const row = { ...toRow(sampleMeta(), USER), hardware: { dish: "3 m", extra: 5 } as unknown as never };
-    expect(fromRow(row).hardware).toEqual({ dish: "3 m", dishDiameterM: 4, feed: "", lna: "", sdr: "", gain: "" });
+    expect(fromRow(row).hardware).toEqual({ dish: "3 m", dishDiameterM: 4, ...DISH_DEFAULTS, feed: "", lna: "", sdr: "", gain: "" });
     const sized = { ...toRow(sampleMeta(), USER), hardware: { dishDiameterM: 3.5 } as unknown as never };
     expect(fromRow(sized).hardware.dishDiameterM).toBe(3.5);
     for (const bad of [0, -2, 150, NaN, "3"]) {

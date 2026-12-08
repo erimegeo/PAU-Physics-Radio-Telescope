@@ -6,7 +6,17 @@
 
 import type { FieldError } from "../lib/api";
 import { formatInput, parseNumber } from "../lib/format";
-import { HI_REST_HZ, type Pointing, type RfiInjection, type SyntheticParams, type TargetFrame } from "../lib/observation";
+import {
+  DEFAULT_APERTURE_EFFICIENCY,
+  DEFAULT_F_OVER_D,
+  DEFAULT_MAIN_BEAM_EFFICIENCY,
+  DEFAULT_SURFACE_RMS_MM,
+  HI_REST_HZ,
+  type Pointing,
+  type RfiInjection,
+  type SyntheticParams,
+  type TargetFrame,
+} from "../lib/observation";
 import type { InstalledPack } from "../packs/api";
 import type { Settings, StartRequest } from "./api";
 
@@ -289,6 +299,11 @@ export function buildRequest(
         hardware: {
           dish: form.dish.trim(),
           dishDiameterM,
+          // shortcut: the form has no dish-spec fields yet, the Dish page will supply them.
+          fOverD: DEFAULT_F_OVER_D,
+          surfaceRmsMm: DEFAULT_SURFACE_RMS_MM,
+          apertureEfficiency: DEFAULT_APERTURE_EFFICIENCY,
+          mainBeamEfficiency: DEFAULT_MAIN_BEAM_EFFICIENCY,
           feed: form.feed.trim(),
           lna: form.lna.trim(),
           sdr: form.sdr.trim(),

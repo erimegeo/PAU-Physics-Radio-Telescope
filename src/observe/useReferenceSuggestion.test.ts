@@ -6,7 +6,7 @@ import { suggestionKey, suggestionPack, suggestRequest, wantsSuggestion } from "
 const FORM = initialForm(
   {
     site: { latitudeDeg: 37.78, longitudeDeg: 29.09, heightM: 350 },
-    hardware: { dish: "", dishDiameterM: 4, feed: "", lna: "", sdr: "", gain: "" },
+    hardware: { dish: "", dishDiameterM: 4, fOverD: 0.4, surfaceRmsMm: 8, apertureEfficiency: 0.55, mainBeamEfficiency: 0.7, feed: "", lna: "", sdr: "", gain: "" },
     deviceName: "",
   },
   { centerFrequencyHz: 1_420_405_000, sampleRateHz: 2_400_000, channels: 2048, integrationS: 1, systemTemperatureK: 150, components: [], seed: 1 },

@@ -15,6 +15,9 @@
 //! | Gain | η·(πD/λ)² | C |
 //! | Surface efficiency | exp(−(4πε/λ)²) | S28 |
 
+use crate::observation::{
+    DEFAULT_APERTURE_EFFICIENCY, DEFAULT_DISH_DIAMETER_M, DEFAULT_F_OVER_D, DEFAULT_SURFACE_RMS_MM,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::constants::{BEAMWIDTH_FACTOR_DEG, C, HI_REST_MHZ};
@@ -50,14 +53,14 @@ pub struct DishInput {
 impl Default for DishInput {
     fn default() -> Self {
         Self {
-            diameter_m: 4.0,
-            f_over_d: 0.40,
+            diameter_m: DEFAULT_DISH_DIAMETER_M,
+            f_over_d: DEFAULT_F_OVER_D,
             rib_count: 24.0,
             hub_radius_m: 0.15,
             table_step_mm: 50.0,
             frequency_mhz: HI_REST_MHZ,
-            surface_rms_mm: 8.0,
-            aperture_efficiency: 0.55,
+            surface_rms_mm: DEFAULT_SURFACE_RMS_MM,
+            aperture_efficiency: DEFAULT_APERTURE_EFFICIENCY,
         }
     }
 }
