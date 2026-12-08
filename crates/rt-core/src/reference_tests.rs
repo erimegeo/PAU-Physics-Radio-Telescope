@@ -24,6 +24,9 @@ fn trapezoid_integral_and_column_density() {
     let p = Profile { v0_kms: 0.0, dv_kms: 1.0, values: vec![0.0, 2.0, 0.0] };
     assert_eq!(velocity_integral(&p), 2.0);
     assert_eq!(velocity_integral(&Profile { v0_kms: 0.0, dv_kms: 1.0, values: vec![] }), 0.0);
+    // A descending velocity axis gives the same positive W, so the weakest direction still has the smallest.
+    let p = Profile { v0_kms: 10.0, dv_kms: -2.0, values: vec![1.0, 1.0, 1.0] };
+    assert_eq!(velocity_integral(&p), 4.0);
     // 100 K km/s is 1.823e20 cm^-2 (Dickey & Lockman 1990).
     assert!((column_density_cm2(100.0) / 1.823e20 - 1.0).abs() < 1e-12);
 }

@@ -28,11 +28,12 @@ const EL_MAX_DEG: f64 = 85.0;
 const EL_AFTER_TRACK_DEG: f64 = 10.0;
 const TRACK_S: f64 = 900.0;
 
-/// W = ∫T_B dv (K km/s) of a profile, trapezoid rule over its velocity axis.
+/// W = ∫T_B dv (K km/s) of a profile, trapezoid rule over its velocity axis; the step's size only,
+/// so a descending axis gives the same W.
 pub fn velocity_integral(profile: &Profile) -> f64 {
     let v = &profile.values;
     match (v.first(), v.last()) {
-        (Some(first), Some(last)) => profile.dv_kms * (v.iter().sum::<f64>() - 0.5 * (first + last)),
+        (Some(first), Some(last)) => profile.dv_kms.abs() * (v.iter().sum::<f64>() - 0.5 * (first + last)),
         _ => 0.0,
     }
 }

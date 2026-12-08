@@ -9,7 +9,7 @@
 //! | Temperature | T = r·(T_sys + T_ref) − T_sys, so after the baseline projection P: T = P(r)·T_sys + P(r·T_ref) | derived; T_ref = 0 gives T = (P_on − P_ref)/P_ref·T_sys |
 //! | Y factor | Y = P̄_hot/P̄_cold, T_rx = (T_hot − Y·T_cold)/(Y − 1), T_sys = T_rx + T_cold | arXiv:0903.0562; Pozar, Microwave Engineering |
 //! | Fit | T_sys = Σ P(a)·(T_model − P(b)) / Σ P(a)² over the line window | least squares |
-//! | Smoothing | T_B averaged over a boxcar of `tangent_smoothing_kms` (default 2.5 km/s, about two HI4PI channels); it feeds only the threshold crossing that anchors the edge fit's window | the last crossing on 0.25 km/s channels is biased outward by noise on a shallow wing (task 3 review, ruling R16) |
+//! | Smoothing | T_B averaged over a boxcar of `tangent_smoothing_kms` (default 2.5 km/s, about two HI4PI channels); it feeds only the threshold crossing that anchors the edge fit's window | the last crossing on 0.25 km/s channels is biased outward by noise on a shallow wing |
 //! | Tangent | threshold crossing v_thr: the largest velocity in the line window where the smoothed T_B exceeds max(3σ, 1 K), σ its rms outside the line window (kept for comparison); terminal velocity v_t: least-squares fit of T(v) = Σ a_i·erfc((v − v_t)/Δv_i), a_i ≥ 0, Δv_i = 6.3, 12.3, 25.9 km/s fixed, to the unsmoothed T_B in [v_thr − 40, v_thr + 30] km/s, v_t searched in 0.05 km/s steps; R = R0·sin l, V = v_t + V0·sin l, for 0° < l < 90° | McClure-Griffiths and Dickey 2007, ApJ 671, 427 (arXiv:0708.0870): Eq. 4 (written for the fourth quadrant, mirrored here), the widths of their abstract, and their Conclusions (threshold methods over-estimate the terminal velocity); the window is our choice; Binney and Merrifield 1998 |
 //! | Noise | σ = (T_sys + T̄)·√(1/(Δν·t_on) + 1/(Δν·t_ref)) | radiometer equation |
 //!
@@ -37,8 +37,8 @@ const LINE_LEVEL_K: f64 = 0.5;
 const LINE_MARGIN_KMS: f64 = 10.0;
 /// Lower limit of the tangent threshold (K).
 const MIN_THRESHOLD_K: f64 = 1.0;
-/// The widths McClure-Griffiths and Dickey 2007 fitted (abstract: cold, warm and fast components;
-/// Δv = √2·σ_v), fixed here so the fit is linear in the amplitudes (km/s).
+/// The widths McClure-Griffiths and Dickey 2007 fitted (cold, warm and fast components, in their
+/// abstract; Δv = √2·σ_v, their §3.3), fixed here so the fit is linear in the amplitudes (km/s).
 const EDGE_WIDTHS_KMS: [f64; 3] = [6.3, 12.3, 25.9];
 /// The edge fit's window reaches this far below and above the threshold crossing (km/s): our choice,
 /// the paper states no velocity window.
@@ -118,7 +118,9 @@ impl Profile {
 /// How the scale T_sys is found.
 #[derive(Debug, Clone)]
 pub enum Calibration<'a> {
-    /// System temperature at the ON position (K).
+    /// System temperature (K). With a sky or same-recording reference it is the one at the reference
+    /// position, T_A = T_sys·(P_on − P_ref)/P_ref (NRAO GBT calibration notes); with a load, the one at
+    /// the ON position, scaled to the load unless `t_sys_load_k` is given (see [`Reference::Load`]).
     Manual { t_sys_k: f64 },
     /// Hot load and cold sky recordings with their selections; T_sys = T_rx + T_cold.
     YFactor {
@@ -829,7 +831,7 @@ pub fn terminal_velocity(
 
 /// The expected T_B = `model_k`/η at the grid points of `out` that hold data and lie on the model's
 /// grid (`None` at gaps and past the pack's velocity range), and the rms of T_B − model/η over those
-/// inside the line window (`None` if there are none): the comparison with the pack (spec step 8, R18).
+/// inside the line window (`None` if there are none): how far the profile departs from the pack's.
 pub fn model_residual(out: &Processed, model_k: &Profile, eta: f64) -> (Vec<Option<f64>>, Option<f64>) {
     let (lo, hi) = out.line_window_kms;
     let velocity = &out.velocity;
