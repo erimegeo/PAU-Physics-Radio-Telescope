@@ -42,8 +42,8 @@ const MIN_THRESHOLD_K: f64 = 1.0;
 const EDGE_WIDTHS_KMS: [f64; 3] = [6.3, 12.3, 25.9];
 /// The edge fit's window reaches this far below and above the threshold crossing (km/s): our choice,
 /// the paper states no velocity window.
-pub const EDGE_FIT_BELOW_KMS: f64 = 40.0;
-pub const EDGE_FIT_ABOVE_KMS: f64 = 30.0;
+const EDGE_FIT_BELOW_KMS: f64 = 40.0;
+const EDGE_FIT_ABOVE_KMS: f64 = 30.0;
 /// Step of the v_t search (km/s), the fewest points a fit needs, and how close to a window end a v_t
 /// counts as stuck there (km/s).
 const EDGE_STEP_KMS: f64 = 0.05;
