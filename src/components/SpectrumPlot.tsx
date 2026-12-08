@@ -4,8 +4,8 @@
  * The primary series (the average) is drawn in colour with a heavy line, the context series (the
  * latest spectrum) in grey with a thin line. The cursor snaps to the nearest channel and reads out
  * every series; the arrow keys move it from the keyboard. Scrolling or dragging across the plot, or + and −,
- * zooms to a frequency range, and the value axis then fits that range only. All values are also
- * listed in the table view.
+ * zooms to a frequency range, and the value axis then fits that range only. Shaded bands and labelled
+ * vertical markers can be laid over the series. All values are also listed in the table view.
  */
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
@@ -28,9 +28,17 @@ import { useElementSize } from "./useElementSize";
 export type PlotSeries = {
   label: string;
   values: ArrayLike<number>;
-  /** `primary` is the series under study; `context` is a reference series drawn behind it. */
-  tone: "primary" | "context" | "accent";
+  /**
+   * `primary` is the series under study; `context` is a reference series drawn behind it; `fine` is a thin
+   * light line drawn over the primary one; `dashed` a guide line.
+   */
+  tone: "primary" | "context" | "accent" | "fine" | "dashed";
 };
+
+/** A shaded frequency range [Hz]. */
+export type PlotBand = { lowHz: number; highHz: number; label: string };
+/** A labelled vertical line [Hz]. */
+export type PlotMarker = { hz: number; label: string };
 
 type Props = {
   axis: FrequencyAxis;
@@ -50,7 +58,14 @@ type Props = {
   fill?: boolean;
   /** Reports the zoom window in Hz (whatever `xAxis` is), `null` when fully zoomed out. */
   onWindowChange?: (window: [number, number] | null) => void;
+  bands?: PlotBand[];
+  markers?: PlotMarker[];
+  /** Title of the value axis; by default it follows `unit`. */
+  valueLabel?: string;
 };
+
+/** Drawing order: the primary series over the context and guide lines, the fine line on top. */
+const TONE_ORDER = ["context", "dashed", "accent", "primary", "fine"] as const;
 
 const FIXED_HEIGHT = 300;
 const MARGIN = { top: 26, right: 18, bottom: 40, left: 60 };
@@ -105,6 +120,9 @@ export function SpectrumPlot({
   lsrCorrectionKms = null,
   fill = false,
   onWindowChange,
+  bands = [],
+  markers = [],
+  valueLabel,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const size = useElementSize(wrapRef);
@@ -160,7 +178,9 @@ export function SpectrumPlot({
     linePath(entry.values, (index) => x(binFrequencyHz(axis, entry.values.length, index)), y),
   );
 
-  const unitLabel = unit === "kelvin" ? "Temperature (K)" : "Power (raw units)";
+  const unitLabel = valueLabel ?? (unit === "kelvin" ? "Temperature (K)" : "Power (raw units)");
+  const xValue = (hz: number, digits: number) =>
+    velocity ? formatNumber(velocityKms(hz, restFrequencyHz), digits) : megahertz(hz, digits);
   const showRestLine = restFrequencyHz > lowHz && restFrequencyHz < highHz;
   // HI is only the default line (typed rest frequencies differ by rounding); another one is labelled generically.
   const hi = Math.abs(restFrequencyHz - HI_REST_HZ) < 1e3;
@@ -297,7 +317,8 @@ export function SpectrumPlot({
           {view ? (
             <>
               <span>
-                Showing {megahertz(lowHz, 4)} to {megahertz(highHz, 4)} MHz
+                Showing {xValue(velocity ? highHz : lowHz, velocity ? 1 : 4)} to {xValue(velocity ? lowHz : highHz, velocity ? 1 : 4)}{" "}
+                {velocity ? "km/s" : "MHz"}
               </span>
               <button type="button" className="btn" onClick={() => setView(null)}>
                 Show full band
@@ -364,13 +385,32 @@ export function SpectrumPlot({
             </g>
           )}
 
-          {/* Context, then accent, then primary series, so that the primary is on top; points outside a zoom are clipped. */}
+          {/* Bands under the series, which are drawn in `TONE_ORDER`; points outside a zoom are clipped. */}
           <g clipPath={`url(#${clipId})`}>
-            {(["context", "accent", "primary"] as const).flatMap((tone) =>
+            {drawn.length > 0 &&
+              bands.map((band) => (
+                <rect key={band.label} className="band" x={x(band.lowHz)} y={MARGIN.top} width={Math.max(0, x(band.highHz) - x(band.lowHz))} height={plotHeight}>
+                  <title>{band.label}</title>
+                </rect>
+              ))}
+            {TONE_ORDER.flatMap((tone) =>
               drawn.map((entry, index) =>
                 entry.tone === tone ? <path key={entry.label} className={`series ${tone}`} d={paths[index]} /> : null,
               ),
             )}
+            {drawn.length > 0 &&
+              markers.map((marker) => {
+                const mx = x(marker.hz);
+                const left = mx > MARGIN.left + plotWidth - 130;
+                return (
+                  <g key={marker.label}>
+                    <line className="marker" x1={mx} x2={mx} y1={MARGIN.top} y2={bottom} />
+                    <text className="marker-label" x={mx + (left ? -6 : 6)} y={MARGIN.top + 24} textAnchor={left ? "end" : "start"}>
+                      {marker.label}
+                    </text>
+                  </g>
+                );
+              })}
           </g>
 
           {drag && (
@@ -467,7 +507,7 @@ export function SpectrumPlot({
                 <table>
                   <thead>
                     <tr>
-                      <th scope="col">Frequency (MHz)</th>
+                      <th scope="col">{velocity ? "Velocity (km/s)" : "Frequency (MHz)"}</th>
                       {drawn.map((entry) => (
                         <th scope="col" key={entry.label}>
                           {entry.label}
@@ -478,7 +518,7 @@ export function SpectrumPlot({
                   <tbody>
                     {Array.from({ length: table.rows }, (_, row) => (
                       <tr key={row}>
-                        <td>{megahertz(binFrequencyHz(axis, table.rows, row), 4)}</td>
+                        <td>{xValue(binFrequencyHz(axis, table.rows, row), velocity ? 2 : 4)}</td>
                         {table.reduced.map((values, column) => (
                           <td key={drawn[column].label}>
                             {Number.isFinite(values[row]) ? formatValue(values[row], valueDigits) : ""}

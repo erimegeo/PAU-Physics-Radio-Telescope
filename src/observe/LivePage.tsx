@@ -4,9 +4,10 @@
  * The plots show the running recording, or the last one until the next start.
  */
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { describeError } from "../auth/messages";
 import { HelpTip } from "../components/HelpTip";
+import { Key, Toggle } from "../components/PaneToggle";
 import { SpectrumPlot, type PlotSeries } from "../components/SpectrumPlot";
 import { TimeSeriesPlot } from "../components/TimeSeriesPlot";
 import { WaterfallPlot } from "../components/WaterfallPlot";
@@ -65,35 +66,6 @@ function OutcomeBanner({ outcome }: { outcome: Outcome }) {
         </button>
       </div>
     </div>
-  );
-}
-
-/** Pressed/unpressed button in a pane header; `tone` adds the series' line key. */
-function Toggle({ pressed, onClick, tone, children }: { pressed: boolean; onClick: () => void; tone?: PlotSeries["tone"]; children: ReactNode }) {
-  return (
-    <button type="button" className="pane-toggle" aria-pressed={pressed} onClick={onClick}>
-      {tone && (
-        <svg className="key" viewBox="0 0 14 8" width="14" height="8" aria-hidden="true">
-          <line className={`series ${tone}`} x1="1" y1="4" x2="13" y2="4" />
-        </svg>
-      )}
-      {children}
-    </button>
-  );
-}
-
-function Key({ tone, children }: { tone: PlotSeries["tone"] | "burst"; children: ReactNode }) {
-  return (
-    <span className="pane-key">
-      <svg className="key" viewBox="0 0 14 8" width="14" height="8" aria-hidden="true">
-        {tone === "burst" ? (
-          <line className="burst-line" x1="7" y1="0" x2="7" y2="8" />
-        ) : (
-          <line className={`series ${tone}`} x1="1" y1="4" x2="13" y2="4" />
-        )}
-      </svg>
-      {children}
-    </span>
   );
 }
 

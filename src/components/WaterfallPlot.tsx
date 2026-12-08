@@ -35,6 +35,8 @@ type Props = {
 /** Same horizontal margins as `SpectrumPlot`. */
 const LEFT = 60;
 const RIGHT = 18;
+/** Where the image sits in the element, for overlays drawn over it. */
+export const WATERFALL_MARGINS = { left: LEFT, right: RIGHT };
 const STRIP = 5;
 
 export function WaterfallPlot({ rows, rowCount, bins, axis, window, flagged, burst, lineMarkersHz, showFlags }: Props) {

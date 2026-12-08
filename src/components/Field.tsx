@@ -65,7 +65,7 @@ export function TextField({ id, label, value, onChange, hint, error, disabled, k
   );
 }
 
-type SelectFieldProps = Common & { options: { value: string; label: string }[] };
+type SelectFieldProps = Common & { options: { value: string; label: string; disabled?: boolean }[] };
 
 export function SelectField({ id, label, value, onChange, hint, error, disabled, options }: SelectFieldProps) {
   return (
@@ -81,7 +81,7 @@ export function SelectField({ id, label, value, onChange, hint, error, disabled,
           onChange={(event) => onChange(event.target.value)}
         >
           {options.map((option) => (
-            <option key={option.value} value={option.value}>
+            <option key={option.value} value={option.value} disabled={option.disabled}>
               {option.label}
             </option>
           ))}

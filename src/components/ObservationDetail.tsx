@@ -59,7 +59,7 @@ function buildFacts(summary: ObservationSummary, skyPack: InstalledPack | null):
       label: "Total integration",
       value: `${formatDuration(total)}: ${summary.spectrumCount} spectra × ${formatNumber(format.integrationS, format.integrationS < 1 ? 1 : 0)} s`,
     },
-    { label: "Centre frequency", value: `${formatNumber(format.centerFrequencyHz / 1e6, 3)} MHz` },
+    { label: "Center frequency", value: `${formatNumber(format.centerFrequencyHz / 1e6, 3)} MHz` },
     {
       label: "Bandwidth and channels",
       value: `${formatNumber(format.sampleRateHz / 1e6, 2)} MHz, ${format.channels} channels (${formatNumber(widthKhz, 3)} kHz)`,

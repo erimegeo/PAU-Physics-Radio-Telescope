@@ -22,6 +22,7 @@
   --series-1: #e3a44a;
   --series-context: #5f676f;
   --series-2: #7fb3d5;
+  --series-2-soft: rgba(127, 179, 213, 0.16);
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", sans-serif;
   --code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --radius-panel: 14px;
@@ -1057,6 +1058,45 @@ tbody tr:hover td {
 
 .plot .dot.accent {
   fill: var(--series-2);
+}
+
+/* A thin light line over the primary series (the smoothed profile), and a guide line. */
+.series.fine {
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+
+.series.dashed {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.plot .dot.fine {
+  fill: var(--ink);
+}
+
+.plot .dot.dashed {
+  fill: var(--muted);
+}
+
+/* Shaded range (the line window) and labelled vertical marker (v_max). */
+.plot .band {
+  fill: var(--raised);
+  opacity: 0.55;
+}
+
+.plot .marker {
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.plot .marker-label {
+  fill: var(--ink);
+  font-family: var(--font);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .plot .envelope {
@@ -2429,3 +2469,121 @@ tbody tr:hover td {
 .data-update + .updater {
   margin-top: 0;
 }
+
+/* Data processing: the stage's spectrum on top, the range editor and the rotation curve below. */
+.processing-plots {
+  display: grid;
+  grid-template-rows: auto minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas: "messages messages" "main main" "ranges curve";
+  height: 100%;
+  min-height: 0;
+}
+
+.processing-plots .live-messages {
+  grid-column: 1 / -1;
+}
+
+.processing-main {
+  grid-area: main;
+}
+
+.processing-ranges {
+  grid-area: ranges;
+  border-bottom: 0;
+}
+
+.processing-curve {
+  grid-area: curve;
+  border-bottom: 0;
+  border-left: 1px solid var(--grid);
+}
+
+.processing-picker select {
+  max-width: 220px;
+  text-overflow: ellipsis;
+}
+
+
+.processing-switch {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.live-toolbar .pane-sep {
+  flex: none;
+}
+
+.pane-tools .pane-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.inspector-banner {
+  margin: 10px 12px 0;
+  padding: 8px 10px;
+  font-size: 0.8125rem;
+}
+
+/* Range bands over the waterfall: ON amber, reference blue, as the series keys. */
+.range-waterfall {
+  position: absolute;
+  inset: 0;
+}
+
+.range-layer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.range-band {
+  position: absolute;
+  right: 0;
+  left: 0;
+  min-height: 2px;
+  border-top: 1px solid;
+  border-bottom: 1px solid;
+}
+
+.range-band.on {
+  border-color: var(--series-1);
+  background: var(--accent-soft);
+}
+
+.range-band.ref {
+  border-color: var(--series-2);
+  background: var(--series-2-soft);
+}
+
+.range-band.editable {
+  cursor: grab;
+  touch-action: none;
+}
+
+.range-band.selected {
+  border-width: 2px;
+}
+
+.range-band:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.range-edge {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 8px;
+  cursor: ns-resize;
+}
+
+.range-edge.start {
+  top: -4px;
+}
+
+.range-edge.end {
+  bottom: -4px;
+}
+

@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import { DashboardPage } from "../dashboard/DashboardPage";
 import { LivePage } from "../observe/LivePage";
 import { PacksPage } from "../packs/PacksPage";
+import { ProcessingPage } from "../processing/ProcessingPage";
 import { DishTool } from "./dish/DishTool";
 
 export type ToolEntry = {
@@ -40,7 +41,13 @@ export const TOOL_GROUPS: ToolGroup[] = [
   {
     title: "Analysis",
     tools: [
-      { id: "processing", title: "Data processing", summary: "Calibration and analysis of recorded observations" },
+      {
+        id: "processing",
+        title: "Data processing",
+        summary: "Calibration and analysis of recorded observations",
+        component: ProcessingPage,
+        layout: "workspace",
+      },
       { id: "continuum", title: "Continuum", summary: "Broadband source flux from drift scans" },
       { id: "rfi", title: "RFI survey", summary: "Map interference across the band and over time" },
       { id: "pulsar", title: "Pulsar", summary: "Fold and time pulsar observations" },

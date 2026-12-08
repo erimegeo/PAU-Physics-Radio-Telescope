@@ -1,9 +1,9 @@
 /** Right panel of the live screen: interference summary, visible range, target and pointing helper, receiver, rarer settings. */
 
-import type { ReactNode } from "react";
 import { CheckboxField, SelectField, TextAreaField, TextField } from "../components/Field";
 import { HelpTip } from "../components/HelpTip";
 import { InspectorSection } from "../components/InspectorSection";
+import { Readout } from "../components/Readout";
 import { formatClock, formatDateTime, formatNumber, parseNumber } from "../lib/format";
 import type { Unit } from "../lib/observation";
 import type { InstalledPack } from "../packs/api";
@@ -69,19 +69,6 @@ function signed(value: number, digits: number): string {
 function formatPower(value: number, unit: Unit): string {
   const text = Math.abs(value) >= 0.01 && Math.abs(value) < 1e5 ? formatNumber(value, 2) : value.toExponential(3);
   return unit === "kelvin" ? `${text} K` : text;
-}
-
-function Readout({ rows }: { rows: [string, ReactNode][] }) {
-  return (
-    <dl className="readout">
-      {rows.map(([label, value]) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd>{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
 }
 
 type Props = {
