@@ -40,7 +40,7 @@ export function suggestionPack(form: LiveForm, packs: InstalledPack[]): Installe
 
 /** Whether the panel suggests a reference at all: tracking, and not already flagged as one. */
 export function wantsSuggestion(form: LiveForm): boolean {
-  return form.mode === "tracking" && form.reference !== "on";
+  return form.mode === "tracking" && form.reference === "off";
 }
 
 /** The request for the form's target at `unixS`, or what is wrong with the settings. */

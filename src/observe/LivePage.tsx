@@ -21,7 +21,7 @@ import { packsList, type InstalledPack } from "../packs/api";
 import { observeSettingsGet, observeSyntheticDefaults, type Outcome } from "./api";
 import { LiveInspector, type Cursor } from "./LiveInspector";
 import { LiveToolbar } from "./LiveToolbar";
-import { belowHorizonWarning, buildRequest, chosenPack, initialForm, mapServerErrors, skyNote, TOOLBAR_FIELDS, withReference, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
+import { belowHorizonWarning, buildRequest, chosenPack, initialForm, mapServerErrors, skyNote, TOOLBAR_FIELDS, withField, withReference, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
 import { dismissOutcome, initRecorder, startRecording, stopRecording, useRecorder } from "./recorder";
 import { binRange, burstStarts, rowTarget, useLiveRows, useRangePower } from "./useLiveRows";
 import { usePointing } from "./usePointing";
@@ -157,7 +157,7 @@ export function LivePage() {
   const horizonWarning = form ? belowHorizonWarning(form, skyPack, pointing.target?.belowHorizon === true) : null;
 
   const set = (key: FormKey) => (value: string) => {
-    setForm((current) => (current ? { ...current, [key]: value } : current));
+    setForm((current) => (current ? withField(current, key, value) : current));
     setErrors((current) => ({ ...current, [key]: undefined }));
   };
 

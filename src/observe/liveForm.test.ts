@@ -12,6 +12,7 @@ import {
   megahertzText,
   NUMBER_MESSAGE,
   skyChoice,
+  withField,
   withReference,
 } from "./liveForm";
 
@@ -154,8 +155,24 @@ describe("reference recording", () => {
   it("withReference tracks the direction in galactic coordinates and flags the recording", () => {
     const form = { ...initialForm(SETTINGS, DEFAULTS), targetFrame: "equatorial", targetLon: "280", targetLat: "5" };
     const next = withReference(form, { lDeg: 145.7429, bDeg: -52.3331 });
-    expect(next).toMatchObject({ mode: "tracking", targetFrame: "galactic", targetLon: "145.74", targetLat: "-52.33", reference: "on" });
+    expect(next).toMatchObject({ mode: "tracking", targetFrame: "galactic", targetLon: "145.74", targetLat: "-52.33", reference: "tracked" });
+    expect(buildRequest(next, DEFAULTS, { azimuthDeg: 10, elevationDeg: 40 }).request?.setup.reference).toBe(true);
     expect(form.reference).toBe("off");
+  });
+
+  it("drops the flag of a tracked reference when the target changes, and keeps one the user set", () => {
+    const tracked = withReference(initialForm(SETTINGS, DEFAULTS), { lDeg: 145.74, bDeg: -52.33 });
+    for (const [key, value] of [["targetLon", "30"], ["targetLat", "0"], ["targetFrame", "equatorial"], ["mode", "fixed"], ["azimuth", "90"], ["elevation", "30"]] as const) {
+      expect(withField(tracked, key, value).reference).toBe("off");
+    }
+    // The same value, a new name or another setting keeps the direction, and so the flag.
+    for (const [key, value] of [["targetLon", "145.74"], ["targetName", "Reference"], ["notes", "clear sky"], ["integration", "2"]] as const) {
+      expect(withField(tracked, key, value).reference).toBe("tracked");
+    }
+    const ticked = withField(initialForm(SETTINGS, DEFAULTS), "reference", "on");
+    expect(withField(withField(ticked, "mode", "tracking"), "targetLon", "30").reference).toBe("on");
+    expect(withField(tracked, "reference", "off").reference).toBe("off");
+    expect(withField(tracked, "targetLon", "30")).toMatchObject({ targetLon: "30", targetLat: "-52.33" });
   });
 });
 

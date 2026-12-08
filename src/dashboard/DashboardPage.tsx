@@ -68,9 +68,9 @@ function Shortcuts({ recording, onOpen }: { recording: boolean; onOpen: (toolId:
           )}
         </span>
       </button>
-      <button type="button" className="shortcut" disabled>
+      <button type="button" className="shortcut" onClick={() => onOpen("processing")}>
         <span className="shortcut-title">Data processing</span>
-        <span className="shortcut-sub">Soon</span>
+        <span className="shortcut-sub">Calibration and analysis of recorded observations</span>
       </button>
       <button type="button" className="shortcut" onClick={() => onOpen("dish")}>
         <span className="shortcut-title">Dish geometry</span>

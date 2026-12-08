@@ -156,6 +156,7 @@ export function initialForm(settings: Settings, defaults: SyntheticParams): Live
     sky: "",
     // Assumed team value, not measured.
     eta: "0.7",
+    // "on" when the user marks it, "tracked" when set by tracking a suggested reference (see `withField`).
     reference: "off",
   };
 }
@@ -183,8 +184,20 @@ export function withReference(form: LiveForm, direction: { lDeg: number; bDeg: n
     targetFrame: "galactic",
     targetLon: formatInput(Math.round(direction.lDeg * 100) / 100),
     targetLat: formatInput(Math.round(direction.bDeg * 100) / 100),
-    reference: "on",
+    reference: "tracked",
   };
+}
+
+/** Fields that set where the dish points. */
+const DIRECTION_KEYS: FormKey[] = ["mode", "azimuth", "elevation", "targetFrame", "targetLon", "targetLat"];
+
+/**
+ * The form with `key` set to `value`. The flag set by tracking a suggested reference belongs to that direction, so
+ * a new direction drops it; a flag the user set stays.
+ */
+export function withField(form: LiveForm, key: FormKey, value: string): LiveForm {
+  const moved = form.reference === "tracked" && DIRECTION_KEYS.includes(key) && form[key] !== value;
+  return { ...form, [key]: value, ...(moved && { reference: "off" }) };
 }
 
 /** Warning for a synthetic sky that has no line because the tracked target is below the horizon; `null` when there is none. */
@@ -282,7 +295,7 @@ export function buildRequest(
           gain: form.gain.trim(),
         },
         deviceName: form.deviceName.trim(),
-        reference: form.reference === "on",
+        reference: form.reference !== "off",
       },
       source: sdr ? "sdr" : "synthetic",
       synthetic: {

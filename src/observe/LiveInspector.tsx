@@ -195,7 +195,7 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
         <CheckboxField
           id="live-reference"
           label="Reference recording (off-source, for bandpass)"
-          checked={form.reference === "on"}
+          checked={form.reference !== "off"}
           onChange={(checked) => set("reference")(checked ? "on" : "off")}
           disabled={locked}
         />
