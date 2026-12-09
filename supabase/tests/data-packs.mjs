@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -224,3 +225,51 @@ test("12. the upload script sends a pack in resumable chunks and registers it", 
   assert.equal(download.error, null);
   assert.equal(createHash("sha256").update(Buffer.from(await download.data.arrayBuffer())).digest("hex"), sha);
 });
+
+// A stand-in server that forwards everything to the local stack except the TUS endpoint, which it
+// answers badly (mode "no-offset": 204 without Upload-Offset; mode "bad-location": no Location).
+async function brokenTusServer(mode) {
+  const server = createServer(async (req, res) => {
+    if (req.url.startsWith("/storage/v1/upload/resumable")) {
+      req.resume();
+      if (req.method === "POST") {
+        res.writeHead(201, mode === "bad-location" ? {} : { Location: `/storage/v1/upload/resumable/fake` });
+      } else {
+        res.writeHead(204);
+      }
+      return res.end();
+    }
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const headers = { ...req.headers };
+    delete headers.host;
+    const upstream = await fetch(URL + req.url, { method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined });
+    res.writeHead(upstream.status, Object.fromEntries(upstream.headers));
+    res.end(Buffer.from(await upstream.arrayBuffer()));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return server;
+}
+
+for (const mode of ["no-offset", "bad-location"]) {
+  test(`13. the upload script refuses a resumable upload when the server answers badly (${mode})`, async () => {
+    const json = JSON.stringify({ name: NAME, version: 72 + (mode === "no-offset" ? 0 : 1), kind: "hi-cube", source: { license: "x", attribution: "x" } });
+    const padded = Buffer.from(json.padEnd(Math.ceil((json.length + 12) / 8) * 8 - 12, " "));
+    const head = Buffer.alloc(12);
+    head.write("RTPACK1\n");
+    head.writeUInt32LE(padded.length, 8);
+    const dir = await mkdtemp(join(tmpdir(), "rtpack-"));
+    const file = join(dir, "bad.rtpack");
+    const server = await brokenTusServer(mode);
+    try {
+      await writeFile(file, Buffer.concat([head, padded, randomBytes(1000)]));
+      const env = { ...process.env, SUPABASE_URL: `http://127.0.0.1:${server.address().port}` };
+      await assert.rejects(promisify(execFile)(process.execPath, ["supabase/scripts/upload-data-pack.mjs", file, "--resumable"], { env }), /Upload failed|Upload-Offset|location/);
+      const rows = await service.from("data_packs").select("id").eq("name", NAME).in("version", [72, 73]);
+      assert.equal(rows.data.length, 0);
+    } finally {
+      server.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}

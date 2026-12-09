@@ -99,14 +99,22 @@ async function uploadResumable() {
   if (created.status === 409) return true;
   if (created.status !== 201) fail(`Upload failed: could not start the resumable upload (${created.status} ${await created.text()}).`);
   const location = created.headers.get("location") ?? "";
-  const uploadUrl = `${base}/${location.slice(location.indexOf("/upload/resumable/") + "/upload/resumable/".length)}`;
+  const marker = "/upload/resumable/";
+  if (!location.includes(marker) || location.endsWith(marker)) fail(`Upload failed: the server sent an unusable upload location ("${location}").`);
+  const uploadUrl = `${base}/${location.slice(location.indexOf(marker) + marker.length)}`;
+  const readOffset = (response) => {
+    const value = Number(response.headers.get("upload-offset") ?? NaN);
+    if (!Number.isInteger(value) || value < 0 || value > size) fail(`Upload failed: the server sent an invalid Upload-Offset (${response.headers.get("upload-offset")}).`);
+    return value;
+  };
   const buffer = Buffer.alloc(CHUNK);
   let offset = 0;
   let chunks = 0;
   let failures = 0;
   while (offset < size) {
     const length = Math.min(CHUNK, size - offset);
-    await handle.read(buffer, 0, length, offset);
+    const { bytesRead } = await handle.read(buffer, 0, length, offset);
+    if (bytesRead !== length) fail(`Could not read ${file} at byte ${offset}: short read (${bytesRead} of ${length}).`);
     let response;
     try {
       response = await fetch(uploadUrl, {
@@ -118,16 +126,22 @@ async function uploadResumable() {
       response = { ok: false, status: error.message };
     }
     if (response.ok) {
-      offset = Number(response.headers.get("upload-offset"));
+      offset = readOffset(response);
       chunks += 1;
+      failures = 0;
       continue;
     }
-    // Resume: ask the server how far it got and continue from there.
+    // Permanent client errors fail at once. 409 (offset mismatch) and 423 (locked) are retried
+    // after a HEAD, as are 5xx and network errors.
+    if ([400, 401, 403, 404, 413].includes(response.status)) fail(`Upload failed at byte ${offset} (${response.status}).`);
     failures += 1;
     if (failures >= MAX_ATTEMPTS) fail(`Upload failed at byte ${offset} (${response.status}).`);
+    await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** (failures - 1)));
+    // Resume: ask the server how far it got and continue from there.
     const head = await fetch(uploadUrl, { method: "HEAD", headers: auth }).catch(() => null);
-    if (head?.ok) offset = Number(head.headers.get("upload-offset"));
+    if (head?.ok) offset = readOffset(head);
   }
+  if (offset !== size) fail(`Upload failed: the server holds ${offset} of ${size} bytes.`);
   console.log(`resumable upload: ${chunks} chunks of up to 6 MiB.`);
   return false;
 }
