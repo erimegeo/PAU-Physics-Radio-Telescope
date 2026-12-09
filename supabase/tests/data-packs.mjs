@@ -284,3 +284,13 @@ for (const [mode, { version, error }] of Object.entries(BROKEN)) {
     }
   });
 }
+
+test("14. a member's signed link serves a byte range, as a resumed app download asks", async () => {
+  const { row } = await seed(6, "0123456789abcdef");
+  const signed = await A.client.storage.from(BUCKET).createSignedUrl(row.storage_path, 60);
+  assert.equal(signed.error, null);
+  const response = await fetch(signed.data.signedUrl, { headers: { Range: "bytes=10-" } });
+  assert.equal(response.status, 206);
+  assert.equal(response.headers.get("content-range"), "bytes 10-15/16");
+  assert.equal(await response.text(), "abcdef");
+});
