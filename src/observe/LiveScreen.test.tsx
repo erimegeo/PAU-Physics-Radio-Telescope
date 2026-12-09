@@ -115,6 +115,18 @@ describe("sky model", () => {
     expect(chosen).not.toContain("Install the HI4PI pack");
   });
 
+  it("notes when no installed pack is fine enough for the dish", () => {
+    const pack = { ...PACK, sizeBytes: 1, header: { ...PACK.header, resolution: { fwhmDeg: 2.5 }, grid: { dlDeg: 1, dbDeg: 1 } } } as InstalledPack;
+    const view = (dishDiameterM: number) =>
+      inspector({ errors: { sky: "Check." }, packs: [pack], form: { ...FORM, sky: skyChoice(pack) }, dish: { ...SETTINGS.hardware, dishDiameterM } });
+    const NOTE = "No installed sky pack is fine enough for a 10 m dish; the sky keeps the pack&#x27;s coarser resolution. See Data packs.";
+    // hi4pi-sky serves dishes up to 4.3 m.
+    expect(view(10)).toContain(NOTE);
+    expect(view(4)).not.toContain("fine enough");
+    // Only with a pack's sky.
+    expect(inspector({ errors: { sky: "Check." }, packs: [pack], dish: { ...SETTINGS.hardware, dishDiameterM: 10 } })).not.toContain("fine enough");
+  });
+
   it("says in the source note that the line comes from the pack", () => {
     expect(toolbar({ sky: skyNote(PACK, 0.6) })).toContain(
       "HI from the hi4pi-sky v1 data pack (HI4PI Collaboration, Ben Bekhti, N., et al. 2016, A&amp;A 594, A116), η_mb = 0.6",

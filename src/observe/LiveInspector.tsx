@@ -7,6 +7,7 @@ import { Readout } from "../components/Readout";
 import { formatClock, formatDateTime, formatInput, formatNumber, parseNumber } from "../lib/format";
 import type { Hardware, Unit } from "../lib/observation";
 import type { InstalledPack } from "../packs/api";
+import { recommendPack } from "../packs/suitability";
 import type { ReferenceSuggestion } from "../processing/api";
 import { lsrVelocityKms, velocityKms } from "../lib/velocity";
 import { chosenPack, HI_REST_MHZ, skyChoice, type FormErrors, type FormKey, type LiveForm } from "./liveForm";
@@ -99,6 +100,8 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
   const opens = (keys: FormKey[], byDefault = true) => byDefault || keys.some((key) => errors[key]);
   const hiCubes = packs.filter((pack) => pack.kind === "hi-cube");
   const skyPack = chosenPack(form, packs);
+  // No installed HI cube can be smoothed to this dish's beam (`packServesDish`).
+  const coarse = skyPack !== undefined && recommendPack(packs, dish.dishDiameterM)?.serves === false;
   const skyOptions = [
     { value: "", label: "Built-in components" },
     ...hiCubes.map((pack) => ({ value: skyChoice(pack), label: `HI4PI sky (${pack.name} v${pack.version})` })),
@@ -271,6 +274,12 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
           <>
             <h3 className="inspector-subhead">Synthetic source</h3>
             <SelectField id="live-sky" label="Sky model" options={skyOptions} {...field("sky")} />
+            {coarse && (
+              <p className="field-hint">
+                No installed sky pack is fine enough for a {formatInput(dish.dishDiameterM)} m dish; the sky keeps the pack's
+                coarser resolution. See Data packs.
+              </p>
+            )}
             {skyPack ? (
               <p className="field-hint">
                 The line is T_A = η_mb · T_B, with the dish's main-beam efficiency from the Dish page. The built-in components are
