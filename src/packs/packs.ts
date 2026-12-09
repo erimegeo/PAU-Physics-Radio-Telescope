@@ -1,8 +1,8 @@
-/** Pure logic of the Data packs page: server query, merge with the installed list, notice rule, file header. */
+/** Logic of the Data packs page: server query, merge with the installed list, notice rule, download. */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isNetworkError } from "../auth/messages";
-import type { InstalledPack, PackHeader } from "./api";
+import { packsDownload, type DownloadProgress, type InstalledPack, type PackHeader } from "./api";
 
 /** An active row of `public.data_packs`. */
 export type ServerPack = {
@@ -75,26 +75,19 @@ export async function fetchServerPacks(client: SupabaseClient): Promise<ServerPa
   }));
 }
 
-const MAGIC = "RTPACK1\n";
+const BUCKET = "data-packs";
+/** Lifetime of a download link; an attempt that is resumed later asks for a new one. */
+const SIGNED_URL_S = 3600;
 
-/** Name and version of a pack file (magic, u32 LE length, JSON); rt-core does the full check on install. */
-export function parsePackFile(bytes: ArrayBuffer): { name: string; version: number } {
-  const view = new Uint8Array(bytes);
-  if (view.length < 12) throw new Error("This file is not a data pack (too short).");
-  for (let i = 0; i < MAGIC.length; i += 1) {
-    if (view[i] !== MAGIC.charCodeAt(i)) throw new Error("This file is not a data pack.");
-  }
-  const end = 12 + new DataView(bytes).getUint32(8, true);
-  if (end % 8 !== 0) throw new Error("The header of this data pack is misaligned.");
-  if (end > view.length) throw new Error("This data pack file is truncated.");
-  let header: { name?: unknown; version?: unknown };
-  try {
-    header = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(view.subarray(12, end)));
-  } catch {
-    throw new Error("The header of this data pack is damaged.");
-  }
-  const { name, version } = header ?? {};
-  if (typeof name !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) throw new Error("The pack name is invalid.");
-  if (!Number.isInteger(version) || (version as number) < 1) throw new Error("The pack version is invalid.");
-  return { name, version: version as number };
+/** "Downloading… 42 %" (rounded down), then "Installing…" while the app checks the complete file. */
+function progressText({ received, total }: DownloadProgress): string {
+  return received >= total ? "Installing…" : `Downloading… ${Math.floor((100 * received) / total)} %`;
+}
+
+/** Downloads and installs `pack` from the server; the Rust side checks size and SHA-256 against the row. */
+export async function downloadPack(client: SupabaseClient, pack: ServerPack, onText: (text: string) => void): Promise<InstalledPack> {
+  const { data, error } = await client.storage.from(BUCKET).createSignedUrl(pack.storagePath, SIGNED_URL_S);
+  if (error || !data) throw error ?? new Error("The server returned no download link.");
+  const { name, version, sha256, sizeBytes } = pack;
+  return packsDownload({ name, version, sha256, sizeBytes, url: data.signedUrl }, (progress) => onText(progressText(progress)));
 }

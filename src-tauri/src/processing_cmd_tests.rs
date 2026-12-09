@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::*;
-use crate::packs::InstallRequest;
+use crate::packs::DownloadRequest;
 
 const PACK: &str = "hi4pi-sky-test";
 const PACK_BYTES: &[u8] = include_bytes!("../../crates/rt-core/tests/fixtures/hi4pi-test.rtpack");
@@ -48,7 +48,13 @@ impl Lab {
         let packs = PacksState::open(dir.path().join("packs")).unwrap();
         let sha256: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
         let header = HiCube::parse(bytes).unwrap().header;
-        let install = InstallRequest { name: header.name.clone(), version: header.version, sha256: sha256.clone() };
+        let install = DownloadRequest {
+            name: header.name.clone(),
+            version: header.version,
+            sha256: sha256.clone(),
+            size_bytes: bytes.len() as u64,
+            url: String::new(),
+        };
         packs.install(&install, bytes, || false).unwrap();
         let (cube, _) = packs.load_hi_cube_with_sha(&header.name).unwrap();
         Self { dir, store, packs, cube, pack: header.name, sha256 }

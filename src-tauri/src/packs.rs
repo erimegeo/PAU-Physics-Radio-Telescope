@@ -1,29 +1,33 @@
 //! Data packs: versioned reference data files (the HI sky model) installed under `<app data>/packs`.
 //!
-//! Each pack is `<name>.rtpack` with an install record `<name>.json` ([`InstalledPack`]). An install
-//! writes `<name>.rtpack.partial`, verifies it, then renames it over the old pack, so a failed
-//! install never touches the previous pack. Installing and removing are refused while a recording
-//! runs, because a recording must not see its reference data change.
+//! Each pack is `<name>.rtpack` with an install record `<name>.json` ([`InstalledPack`]). A download
+//! streams into `<name>.rtpack.part`, which survives a restart so the next attempt resumes it. An
+//! install checks the file, puts it in place as `<name>.rtpack.partial` (a copy, for a file import) or
+//! the part itself (a download), then renames it over the old pack, so a failed install never touches
+//! the previous pack. Installing and removing are refused while a recording runs, because a recording
+//! must not see its reference data change.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use rt_core::pack::{HiCube, PackError, PackHeader, read_header};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::State;
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Runtime, State};
+use tauri_plugin_dialog::DialogExt;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::observe::{CommandError, ObserveState};
 
-/// Header carrying the percent-encoded JSON `{ name, version, sha256 }` of an install.
-const PACK_HEADER: &str = "x-pack";
-
 const RECORDING_MESSAGE: &str = "A recording is running. Stop it before changing data packs.";
+const CANCELLED_MESSAGE: &str = "The download was cancelled; it continues where it stopped next time.";
 
 /// Install record of a pack, stored as `<name>.json` and returned by `packs_list`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,11 +43,23 @@ pub struct InstalledPack {
     pub header: PackHeader,
 }
 
-#[derive(Debug, Deserialize)]
-pub(crate) struct InstallRequest {
-    pub(crate) name: String,
-    pub(crate) version: u32,
-    pub(crate) sha256: String,
+/// A pack to download: the server's row and a signed URL of its file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadRequest {
+    pub name: String,
+    pub version: u32,
+    pub sha256: String,
+    pub size_bytes: u64,
+    pub url: String,
+}
+
+/// Bytes of a download on disk and the pack's size.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadProgress {
+    pub received: u64,
+    pub total: u64,
 }
 
 pub struct PacksState {
@@ -52,6 +68,8 @@ pub struct PacksState {
     write: Mutex<()>,
     /// Parsed cubes by pack name, valid for the recorded SHA-256.
     cubes: Mutex<HashMap<String, (String, Arc<HiCube>)>>,
+    /// Downloads in progress by pack name; `true` once cancelled.
+    downloads: Mutex<HashMap<String, bool>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -78,6 +96,7 @@ fn check_name(name: &str) -> Result<(), CommandError> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
@@ -107,10 +126,92 @@ fn io_error(what: &str, error: std::io::Error) -> CommandError {
     CommandError::Message(format!("{what}: {error}"))
 }
 
+fn not_a_pack(error: PackError) -> CommandError {
+    CommandError::Message(format!("Not a valid data pack: {error}"))
+}
+
 /// Largest header a pack may declare; a bound so a damaged length cannot cause a huge allocation.
-const MAX_HEADER_BYTES: usize = 1 << 20;
+const MAX_HEADER_BYTES: u64 = 1 << 20;
 /// Size of the buffer the pack body is streamed through.
 const READ_CHUNK_BYTES: usize = 8 << 20;
+/// A download reports its progress at least this often.
+const PROGRESS_STEP_BYTES: u64 = 1 << 20;
+
+/// Header bytes, header and value count of a pack file.
+type PackHead = (Vec<u8>, PackHeader, usize);
+
+/// Reads the header of an open pack file and checks the file's length against it. Returns the header
+/// bytes, the header and its value count; the inner error says why the file is not a usable pack.
+fn read_head(file: &mut fs::File) -> std::io::Result<Result<PackHead, PackError>> {
+    let len = file.metadata()?.len();
+    // The 12-byte prefix (magic and header length) tells how much more header to read; on the prefix
+    // alone the parser can only reject the magic or the alignment.
+    let mut head = vec![0u8; len.min(12) as usize];
+    file.read_exact(&mut head)?;
+    if let Err(e) = read_header(&head)
+        && e != PackError::Truncated
+    {
+        return Ok(Err(e));
+    }
+    let json_len = match head.get(8..12) {
+        Some(b) => u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64,
+        None => return Ok(Err(PackError::Truncated)),
+    };
+    if json_len > MAX_HEADER_BYTES || len < 12 + json_len {
+        return Ok(Err(PackError::Truncated));
+    }
+    head.resize(12 + json_len as usize, 0);
+    file.read_exact(&mut head[12..])?;
+    Ok(read_header(&head).and_then(|(header, offset)| {
+        let count = header.count()?;
+        let body = len - offset as u64;
+        if body < 2 * count as u64 {
+            return Err(PackError::Truncated);
+        }
+        if body > 2 * count as u64 {
+            return Err(PackError::SizeMismatch { expected: count, found: (body / 2) as usize });
+        }
+        Ok((head, header, count))
+    }))
+}
+
+/// Reads and checks only the header of the pack file at `path`.
+fn peek_header(path: &Path) -> Result<PackHeader, CommandError> {
+    let read_error = |e| io_error("The data pack could not be read", e);
+    let mut file = fs::File::open(path).map_err(read_error)?;
+    read_head(&mut file).map_err(read_error)?.map(|(_, header, _)| header).map_err(not_a_pack)
+}
+
+/// Reads the pack file at `path` once: checks its header and length, hashes every byte and, with
+/// `copy_to`, copies the file there. Returns the header, the SHA-256 and the length.
+fn scan_pack(path: &Path, copy_to: Option<&Path>) -> Result<(PackHeader, String, u64), CommandError> {
+    let read_error = |e| io_error("The data pack could not be read", e);
+    let save = |e| io_error("The data pack could not be saved", e);
+    let mut file = fs::File::open(path).map_err(read_error)?;
+    let (head, header, count) = read_head(&mut file).map_err(read_error)?.map_err(not_a_pack)?;
+    let mut copy = copy_to.map(fs::File::create).transpose().map_err(save)?;
+    let mut hasher = Sha256::new();
+    let mut size = 0u64;
+    let mut buf = vec![0u8; READ_CHUNK_BYTES];
+    let mut chunk: &[u8] = &head;
+    while !chunk.is_empty() {
+        hasher.update(chunk);
+        size += chunk.len() as u64;
+        if let Some(copy) = &mut copy {
+            copy.write_all(chunk).map_err(save)?;
+        }
+        let n = file.read(&mut buf).map_err(read_error)?;
+        chunk = &buf[..n];
+    }
+    // The file changed while it was read.
+    if size != head.len() as u64 + 2 * count as u64 {
+        return Err(not_a_pack(PackError::Truncated));
+    }
+    if let Some(copy) = copy {
+        copy.sync_all().map_err(save)?;
+    }
+    Ok((header, hex(&hasher.finalize()), size))
+}
 
 /// Reads the installed pack `name` in `dir`, hashing every byte and checking it against its install
 /// record. The body is streamed straight into the value vector, so memory holds one copy of the pack.
@@ -123,30 +224,9 @@ pub fn load_hi_cube(dir: &Path, name: &str) -> Result<HiCube, CommandError> {
         if e.kind() == std::io::ErrorKind::UnexpectedEof { unusable(&PackError::Truncated) } else { read_error(e) }
     };
     let mut file = fs::File::open(dir.join(format!("{name}.rtpack"))).map_err(read_error)?;
-    let file_len = file.metadata().map_err(read_error)?.len();
+    let (head, header, count) = read_head(&mut file).map_err(read_error)?.map_err(|e| unusable(&e))?;
     let mut hasher = Sha256::new();
-
-    // The 12-byte prefix (magic and header length) tells how much more header to read.
-    let mut head = vec![0u8; 12];
-    file.read_exact(&mut head).map_err(truncated)?;
-    let json_len = u32::from_le_bytes([head[8], head[9], head[10], head[11]]) as usize;
-    if json_len > MAX_HEADER_BYTES {
-        return Err(unusable(&PackError::Truncated));
-    }
-    head.resize(12 + json_len, 0);
-    file.read_exact(&mut head[12..]).map_err(truncated)?;
-    let (header, offset) = read_header(&head).map_err(|e| unusable(&e))?;
     hasher.update(&head);
-
-    let count = header.count().map_err(|e| unusable(&e))?;
-    let expected_len = offset as u64 + 2 * count as u64;
-    if file_len < expected_len {
-        return Err(unusable(&PackError::Truncated));
-    }
-    if file_len > expected_len {
-        let found = (file_len - offset as u64) as usize / 2;
-        return Err(unusable(&PackError::SizeMismatch { expected: count, found }));
-    }
 
     let mut data = Vec::with_capacity(count);
     let mut buf = vec![0u8; READ_CHUNK_BYTES.min(2 * count)];
@@ -169,11 +249,40 @@ fn read_record(dir: &Path, name: &str) -> Result<InstalledPack, CommandError> {
         .map_err(|e| CommandError::Message(format!("The install record of \"{name}\" is damaged: {e}")))
 }
 
+/// A transfer error, without the signed URL (it carries an access token) and with its causes.
+fn download_error(error: reqwest::Error) -> CommandError {
+    let error = error.without_url();
+    let mut text = format!("The download failed: {error}");
+    let mut cause = std::error::Error::source(&error);
+    while let Some(c) = cause {
+        text += &format!(": {c}");
+        cause = c.source();
+    }
+    CommandError::Message(text)
+}
+
+fn http_client() -> Result<reqwest::Client, CommandError> {
+    // reqwest is built without a crypto provider (tauri-plugin-updater's setup); install ring as the
+    // updater does. It fails only when a provider is installed already.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        // A stalled transfer fails instead of hanging; its part stays for the next attempt.
+        .read_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(download_error)
+}
+
 impl PacksState {
     pub fn open(dir: impl Into<PathBuf>) -> std::io::Result<Self> {
         let dir = dir.into();
         fs::create_dir_all(&dir)?;
-        let state = Self { dir, write: Mutex::new(()), cubes: Mutex::new(HashMap::new()) };
+        let state = Self {
+            dir,
+            write: Mutex::new(()),
+            cubes: Mutex::new(HashMap::new()),
+            downloads: Mutex::new(HashMap::new()),
+        };
         for entry in fs::read_dir(&state.dir)?.flatten() {
             let file = entry.file_name();
             let file = file.to_str().unwrap_or_default();
@@ -200,8 +309,11 @@ impl PacksState {
     /// describes the backup, the new pack never got its record, so the backup is put back.
     fn recover(&self, name: &str) {
         let bak = self.dir.join(format!("{name}.rtpack.bak"));
-        let restore = match (read_record(&self.dir, name), fs::read(&bak)) {
-            (Ok(record), Ok(bytes)) => sha256_hex(&bytes) == record.sha256,
+        if !bak.exists() {
+            return;
+        }
+        let restore = match (read_record(&self.dir, name), scan_pack(&bak, None)) {
+            (Ok(record), Ok((_, sha256, _))) => sha256 == record.sha256,
             _ => false,
         };
         let _ = if restore { fs::rename(&bak, self.dir.join(format!("{name}.rtpack"))) } else { fs::remove_file(&bak) };
@@ -238,46 +350,150 @@ impl PacksState {
         packs
     }
 
-    /// Verifies and installs a pack. `recording` says whether a recording runs; it is asked while
-    /// the write lock is held, and recordings cannot start while that lock is held.
-    pub(crate) fn install(
+    /// Downloads `request.url` into `<name>.rtpack.part` and installs it. A part left by an earlier
+    /// attempt is resumed with a range request. A cancelled or interrupted download keeps its part; a
+    /// part that is too long or fails the final check is deleted. `recording` is asked before the
+    /// transfer and again, under the write lock, before the install.
+    pub(crate) async fn download(
         &self,
-        request: &InstallRequest,
-        bytes: &[u8],
+        request: &DownloadRequest,
+        on_progress: impl FnMut(DownloadProgress),
         recording: impl Fn() -> bool,
     ) -> Result<InstalledPack, CommandError> {
         check_name(&request.name)?;
+        if recording() {
+            return fail(RECORDING_MESSAGE);
+        }
+        match lock(&self.downloads).entry(request.name.clone()) {
+            Entry::Occupied(_) => return fail("This data pack is being downloaded already."),
+            Entry::Vacant(slot) => slot.insert(false),
+        };
+        let result =
+            self.fetch(request, on_progress).await.and_then(|part| self.install_file(&part, Some(request), recording));
+        lock(&self.downloads).remove(&request.name);
+        result
+    }
+
+    /// Asks the download of pack `name` to stop after its current chunk.
+    pub(crate) fn cancel_download(&self, name: &str) {
+        if let Some(cancelled) = lock(&self.downloads).get_mut(name) {
+            *cancelled = true;
+        }
+    }
+
+    /// The transfer of [`Self::download`]; returns the complete part file.
+    async fn fetch(
+        &self,
+        request: &DownloadRequest,
+        mut on_progress: impl FnMut(DownloadProgress),
+    ) -> Result<PathBuf, CommandError> {
+        let part = self.dir.join(format!("{}.rtpack.part", request.name));
+        let total = request.size_bytes;
+        let save = |e| io_error("The download could not be saved", e);
+        let too_long = || {
+            let _ = fs::remove_file(&part);
+            fail("The download is longer than the data pack and has been deleted; try again.")
+        };
+        let mut received = fs::metadata(&part).map_or(0, |m| m.len());
+        if received > total {
+            return too_long();
+        }
+        if received < total {
+            let mut get = http_client()?.get(&request.url);
+            if received > 0 {
+                get = get.header(reqwest::header::RANGE, format!("bytes={received}-"));
+            }
+            let response = get.send().await.map_err(download_error)?;
+            if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                // The part does not fit the file on the server, so it can never be resumed.
+                let _ = fs::remove_file(&part);
+            }
+            let mut response = response.error_for_status().map_err(download_error)?;
+            let mut file = fs::OpenOptions::new().create(true).append(true).open(&part).map_err(save)?;
+            // A server that ignores the range sends the whole file.
+            if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+                file.set_len(0).map_err(save)?;
+                received = 0;
+            }
+            let mut reported = received;
+            while let Some(chunk) = response.chunk().await.map_err(download_error)? {
+                if lock(&self.downloads).get(&request.name) == Some(&true) {
+                    return fail(CANCELLED_MESSAGE);
+                }
+                file.write_all(&chunk).map_err(save)?;
+                received += chunk.len() as u64;
+                if received > total {
+                    drop(file);
+                    return too_long();
+                }
+                if received - reported >= PROGRESS_STEP_BYTES {
+                    on_progress(DownloadProgress { received, total });
+                    reported = received;
+                }
+            }
+            file.sync_all().map_err(save)?;
+            if received < total {
+                return fail("The download stopped early; try again to continue it.");
+            }
+        }
+        on_progress(DownloadProgress { received, total });
+        Ok(part)
+    }
+
+    /// Verifies the pack file `source` and installs it. With `expected` (the server's row) `source` is
+    /// a finished download: it must match the row, is moved into place and is deleted when the install
+    /// fails. Without it `source` is a file the user chose: name and version come from its header and
+    /// it is copied, never changed. `recording` is asked while the write lock is held, and recordings
+    /// cannot start while that lock is held.
+    pub(crate) fn install_file(
+        &self,
+        source: &Path,
+        expected: Option<&DownloadRequest>,
+        recording: impl Fn() -> bool,
+    ) -> Result<InstalledPack, CommandError> {
+        let name = match expected {
+            Some(request) => request.name.clone(),
+            None => peek_header(source)?.name,
+        };
+        check_name(&name)?;
         let _guard = lock(&self.write);
         if recording() {
             return fail(RECORDING_MESSAGE);
         }
-        self.recover(&request.name);
-        let partial = self.dir.join(format!("{}.rtpack.partial", request.name));
-        let temp = self.dir.join(format!("{}.json.tmp", request.name));
-        let result = self.install_locked(request, bytes, &partial, &temp);
-        // Leftovers (also from an earlier crash) are never useful.
+        self.recover(&name);
+        let partial = self.dir.join(format!("{name}.rtpack.partial"));
+        let temp = self.dir.join(format!("{name}.json.tmp"));
+        let result = self.install_locked(source, expected, &name, &partial, &temp);
+        // Leftovers (also from an earlier crash) are never useful. A download that went in has been
+        // moved already; one that failed is fetched anew.
         let _ = fs::remove_file(&partial);
         let _ = fs::remove_file(&temp);
+        if expected.is_some() {
+            let _ = fs::remove_file(source);
+        }
         result
     }
 
     fn install_locked(
         &self,
-        request: &InstallRequest,
-        bytes: &[u8],
+        source: &Path,
+        expected: Option<&DownloadRequest>,
+        name: &str,
         partial: &Path,
         temp: &Path,
     ) -> Result<InstalledPack, CommandError> {
-        let sha256 = sha256_hex(bytes);
-        if !sha256.eq_ignore_ascii_case(&request.sha256) {
+        let staged = if expected.is_some() { source } else { partial };
+        let (header, sha256, size_bytes) = scan_pack(source, expected.is_none().then_some(partial))?;
+        if let Some(request) = expected
+            && (size_bytes != request.size_bytes || !sha256.eq_ignore_ascii_case(&request.sha256))
+        {
             return fail("The data pack is damaged or incomplete: its checksum does not match.");
         }
-        let cube = HiCube::parse(bytes).map_err(|e| CommandError::Message(format!("Not a valid data pack: {e}")))?;
-        let header = cube.header;
-        if header.name != request.name || header.version != request.version {
+        let version = expected.map_or(header.version, |request| request.version);
+        if header.name != name || header.version != version {
             return fail(format!(
-                "The file is \"{}\" version {}, not \"{}\" version {}.",
-                header.name, header.version, request.name, request.version
+                "The file is \"{}\" version {}, not \"{name}\" version {version}.",
+                header.name, header.version
             ));
         }
         let record = InstalledPack {
@@ -285,23 +501,22 @@ impl PacksState {
             version: header.version,
             kind: header.kind.clone(),
             sha256,
-            size_bytes: bytes.len() as u64,
+            size_bytes,
             installed_at: OffsetDateTime::now_utc().format(&Rfc3339).expect("RFC 3339 formatting"),
             header,
         };
         let save = |e| io_error("The data pack could not be saved", e);
-        let pack = self.dir.join(format!("{}.rtpack", record.name));
-        let bak = self.dir.join(format!("{}.rtpack.bak", record.name));
+        let pack = self.dir.join(format!("{name}.rtpack"));
+        let bak = self.dir.join(format!("{name}.rtpack.bak"));
         let json = serde_json::to_vec_pretty(&record).expect("a record serializes");
-        write_synced(partial, bytes).map_err(save)?;
         // The old pack moves aside, so any failure below can put it back with its record.
         let had_old = pack.exists();
         if had_old {
             fs::rename(&pack, &bak).map_err(save)?;
         }
-        let swapped = fs::rename(partial, &pack)
+        let swapped = fs::rename(staged, &pack)
             .and_then(|_| write_synced(temp, &json))
-            .and_then(|_| fs::rename(temp, self.dir.join(format!("{}.json", record.name))));
+            .and_then(|_| fs::rename(temp, self.dir.join(format!("{name}.json"))));
         if let Err(error) = swapped {
             let _ = fs::remove_file(&pack);
             if had_old {
@@ -312,7 +527,7 @@ impl PacksState {
         }
         let _ = fs::remove_file(&bak);
         sync_dir(&self.dir);
-        lock(&self.cubes).remove(&record.name);
+        lock(&self.cubes).remove(name);
         Ok(record)
     }
 
@@ -328,6 +543,7 @@ impl PacksState {
             format!("{name}.rtpack"),
             format!("{name}.rtpack.partial"),
             format!("{name}.rtpack.bak"),
+            format!("{name}.rtpack.part"),
         ] {
             match fs::remove_file(self.dir.join(file)) {
                 Ok(()) => {}
@@ -365,37 +581,66 @@ impl PacksState {
     }
 }
 
+/// Installs `bytes` as if they had been downloaded for `request`.
+#[cfg(test)]
+impl PacksState {
+    pub(crate) fn install(
+        &self,
+        request: &DownloadRequest,
+        bytes: &[u8],
+        recording: impl Fn() -> bool,
+    ) -> Result<InstalledPack, CommandError> {
+        let source = self.dir.with_file_name("downloaded.rtpack");
+        fs::write(&source, bytes).unwrap();
+        self.install_file(&source, Some(request), recording)
+    }
+}
+
 #[tauri::command]
 pub fn packs_list(state: State<'_, PacksState>) -> Vec<InstalledPack> {
     state.list()
 }
 
-fn install_request(request: &tauri::ipc::Request<'_>) -> Result<InstallRequest, CommandError> {
-    let value = request
-        .headers()
-        .get(PACK_HEADER)
-        .ok_or_else(|| CommandError::Message(format!("Install request is missing the {PACK_HEADER} header.")))?;
-    let decoded = percent_encoding::percent_decode(value.as_bytes())
-        .decode_utf8()
-        .map_err(|_| CommandError::Message(format!("The {PACK_HEADER} header is not valid percent-encoded UTF-8.")))?;
-    serde_json::from_str(&decoded).map_err(|error| {
-        CommandError::Message(format!("The {PACK_HEADER} header does not hold a valid install request: {error}"))
-    })
-}
-
-/// Installs a data pack. The body is the pack file as raw bytes; `{ name, version, sha256 }` is in
-/// the `x-pack` header.
-#[tauri::command(async)]
-pub fn packs_install(
+/// Downloads and installs a pack, resuming an interrupted download; see [`PacksState::download`].
+/// Progress goes to `on_progress` at least every MiB and at the end.
+#[tauri::command]
+pub async fn packs_download(
     state: State<'_, PacksState>,
     observe: State<'_, ObserveState>,
-    request: tauri::ipc::Request<'_>,
+    request: DownloadRequest,
+    on_progress: Channel<DownloadProgress>,
 ) -> Result<InstalledPack, CommandError> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return fail("Install expects the data pack as a raw request body.");
+    let report = |progress| {
+        let _ = on_progress.send(progress);
     };
-    let parsed = install_request(&request)?;
-    state.install(&parsed, bytes, || observe.is_recording())
+    state.download(&request, report, || observe.is_recording()).await
+}
+
+/// Stops the download of pack `name`; its part stays for the next attempt.
+#[tauri::command]
+pub fn packs_download_cancel(state: State<'_, PacksState>, name: String) {
+    state.cancel_download(&name);
+}
+
+/// Installs the pack file `path`, or one chosen in a file dialog when `path` is `None`. Returns
+/// `None` when the dialog is cancelled.
+#[tauri::command]
+pub async fn packs_install_file<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, PacksState>,
+    observe: State<'_, ObserveState>,
+    path: Option<String>,
+) -> Result<Option<InstalledPack>, CommandError> {
+    let path = match path {
+        Some(path) => PathBuf::from(path),
+        None => match app.dialog().file().add_filter("Data pack", &["rtpack"]).blocking_pick_file() {
+            Some(file) => {
+                file.into_path().map_err(|e| CommandError::Message(format!("This file cannot be used: {e}")))?
+            }
+            None => return Ok(None),
+        },
+    };
+    state.install_file(&path, None, || observe.is_recording()).map(Some)
 }
 
 #[tauri::command(async)]
@@ -453,9 +698,9 @@ mod tests {
         }
     }
 
-    fn pack(name: &str, version: u32) -> (Vec<u8>, InstallRequest) {
+    fn pack(name: &str, version: u32) -> (Vec<u8>, DownloadRequest) {
         let bytes = write_pack(&header(name, version), &[1.0; 24]).unwrap();
-        let request = InstallRequest { name: name.into(), version, sha256: sha256_hex(&bytes) };
+        let request = download_request(&bytes, name, version, "");
         (bytes, request)
     }
 
@@ -527,7 +772,7 @@ mod tests {
         let (_dir, state) = state();
         let (bytes, _) = pack("hi4pi-sky", 1);
         let cut = &bytes[..bytes.len() - 2];
-        let request = InstallRequest { name: "hi4pi-sky".into(), version: 1, sha256: sha256_hex(cut) };
+        let request = download_request(cut, "hi4pi-sky", 1, "");
         assert!(message(state.install(&request, cut, || false).unwrap_err()).contains("Not a valid data pack"));
         assert!(files(&state).is_empty());
     }
@@ -536,17 +781,11 @@ mod tests {
     fn header_name_and_version_must_match_the_request() {
         let (_dir, state) = state();
         let (bytes, request) = pack("hi4pi-sky", 1);
-        let wrong_version = InstallRequest { version: 2, ..request.clone_with() };
+        let wrong_version = DownloadRequest { version: 2, ..request.clone() };
         assert!(message(state.install(&wrong_version, &bytes, || false).unwrap_err()).contains("version 1"));
-        let wrong_name = InstallRequest { name: "other".into(), ..request.clone_with() };
+        let wrong_name = DownloadRequest { name: "other".into(), ..request.clone() };
         assert!(message(state.install(&wrong_name, &bytes, || false).unwrap_err()).contains("\"hi4pi-sky\""));
         assert!(files(&state).is_empty());
-    }
-
-    impl InstallRequest {
-        fn clone_with(&self) -> Self {
-            Self { name: self.name.clone(), version: self.version, sha256: self.sha256.clone() }
-        }
     }
 
     #[test]
@@ -554,7 +793,7 @@ mod tests {
         let (_dir, state) = state();
         let (bytes, request) = pack("hi4pi-sky", 1);
         for name in ["", "../evil", "a/b", "Upper", "-lead", "a.b", &"a".repeat(65)] {
-            let r = InstallRequest { name: name.into(), ..request.clone_with() };
+            let r = DownloadRequest { name: name.into(), ..request.clone() };
             assert!(message(state.install(&r, &bytes, || false).unwrap_err()).contains("invalid"), "{name}");
             assert!(state.remove(name, || false).is_err(), "{name}");
             assert!(state.load_hi_cube(name).is_err(), "{name}");
@@ -659,7 +898,7 @@ mod tests {
     fn the_committed_test_pack_installs() {
         let (_dir, state) = state();
         let bytes = include_bytes!("../../crates/rt-core/tests/fixtures/hi4pi-test.rtpack");
-        let request = InstallRequest { name: "hi4pi-sky-test".into(), version: 1, sha256: sha256_hex(bytes) };
+        let request = download_request(bytes, "hi4pi-sky-test", 1, "");
         let record = state.install(&request, bytes, || false).unwrap();
         assert_eq!(record.header.grid.nl, 90);
     }
@@ -715,8 +954,10 @@ mod tests {
         let (bytes, request) = pack("hi4pi-sky", 1);
         state.install(&request, &bytes, || false).unwrap();
         fs::write(state.dir.join("other.rtpack.partial"), b"junk").unwrap();
+        // A download's part survives a restart, so the next attempt can resume it.
+        fs::write(state.dir.join("hi4pi-sky.rtpack.part"), b"half").unwrap();
         let reopened = PacksState::open(&state.dir).unwrap();
-        assert_eq!(files(&reopened), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
+        assert_eq!(files(&reopened), ["hi4pi-sky.json", "hi4pi-sky.rtpack", "hi4pi-sky.rtpack.part"]);
         fs::write(reopened.dir.join("hi4pi-sky.rtpack.partial"), b"junk").unwrap();
         fs::write(reopened.dir.join("hi4pi-sky.rtpack.bak"), b"junk").unwrap();
         reopened.remove("hi4pi-sky", || false).unwrap();
@@ -756,6 +997,200 @@ mod tests {
             })
             .unwrap();
         assert!(held_during_install.get());
+    }
+
+    /// Serves `body` over HTTP on a local port, one connection at a time. A `Range: bytes=<n>-`
+    /// request gets the rest of the body with 206 when `ranges` is set; otherwise the whole body comes
+    /// with 200. Returns the URL and the Range header of every request.
+    fn serve(body: Vec<u8>, ranges: bool) -> (String, Arc<Mutex<Vec<Option<String>>>>) {
+        use std::io::BufRead;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/pack.rtpack", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut range = None;
+                for line in std::io::BufReader::new(stream.try_clone().unwrap()).lines() {
+                    let line = line.unwrap();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("range: ") {
+                        range = Some(value.to_string());
+                    }
+                }
+                lock(&log).push(range.clone());
+                let start = range
+                    .filter(|_| ranges)
+                    .and_then(|r| r.strip_prefix("bytes=")?.strip_suffix('-')?.parse::<usize>().ok());
+                let from = start.unwrap_or(0);
+                let status = if start.is_some() { "206 Partial Content" } else { "200 OK" };
+                let mut head =
+                    format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n", body.len() - from);
+                if start.is_some() {
+                    head += &format!("Content-Range: bytes {from}-{}/{}\r\n", body.len() - 1, body.len());
+                }
+                // The client may hang up early (a cancelled download).
+                let _ =
+                    stream.write_all(format!("{head}\r\n").as_bytes()).and_then(|()| stream.write_all(&body[from..]));
+            }
+        });
+        (url, seen)
+    }
+
+    fn download_request(bytes: &[u8], name: &str, version: u32, url: &str) -> DownloadRequest {
+        DownloadRequest {
+            name: name.into(),
+            version,
+            sha256: sha256_hex(bytes),
+            size_bytes: bytes.len() as u64,
+            url: url.into(),
+        }
+    }
+
+    /// A pack of about 2.4 MB, so that a download reports progress more than once.
+    fn big_pack() -> Vec<u8> {
+        let mut h = header("hi4pi-sky", 1);
+        h.velocity.nv = 200_000;
+        write_pack(&h, &vec![1.0; 3 * 2 * 200_000]).unwrap()
+    }
+
+    fn download(state: &PacksState, request: &DownloadRequest) -> Result<InstalledPack, CommandError> {
+        tauri::async_runtime::block_on(state.download(request, |_| {}, || false))
+    }
+
+    fn part(state: &PacksState) -> PathBuf {
+        state.dir.join("hi4pi-sky.rtpack.part")
+    }
+
+    #[test]
+    fn downloads_and_installs_a_pack() {
+        let (_dir, state) = state();
+        let bytes = big_pack();
+        let (url, seen) = serve(bytes.clone(), true);
+        let request = download_request(&bytes, "hi4pi-sky", 1, &url);
+        let mut progress = Vec::new();
+        let record = tauri::async_runtime::block_on(state.download(&request, |p| progress.push(p), || false)).unwrap();
+        assert_eq!((record.sha256.as_str(), record.size_bytes), (request.sha256.as_str(), request.size_bytes));
+        assert_eq!(files(&state), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
+        assert_eq!(fs::read(state.dir.join("hi4pi-sky.rtpack")).unwrap(), bytes);
+        assert_eq!(*lock(&seen), [None]);
+        // At least every MiB and at the end.
+        let total = bytes.len() as u64;
+        assert!(progress.len() >= 2, "{progress:?}");
+        assert!(progress.iter().all(|p| p.total == total && p.received <= total));
+        assert_eq!(progress.last(), Some(&DownloadProgress { received: total, total }));
+    }
+
+    #[test]
+    fn resumes_from_a_partial_file() {
+        let (_dir, state) = state();
+        let (bytes, _) = pack("hi4pi-sky", 1);
+        let half = bytes.len() / 2;
+        fs::write(part(&state), &bytes[..half]).unwrap();
+        let (url, seen) = serve(bytes.clone(), true);
+        download(&state, &download_request(&bytes, "hi4pi-sky", 1, &url)).unwrap();
+        assert_eq!(*lock(&seen), [Some(format!("bytes={half}-"))]);
+        assert_eq!(fs::read(state.dir.join("hi4pi-sky.rtpack")).unwrap(), bytes);
+        assert_eq!(files(&state), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
+    }
+
+    #[test]
+    fn restarts_when_the_server_ignores_range() {
+        let (_dir, state) = state();
+        let (bytes, _) = pack("hi4pi-sky", 1);
+        let half = bytes.len() / 2;
+        fs::write(part(&state), &bytes[..half]).unwrap();
+        let (url, seen) = serve(bytes.clone(), false);
+        download(&state, &download_request(&bytes, "hi4pi-sky", 1, &url)).unwrap();
+        assert_eq!(*lock(&seen), [Some(format!("bytes={half}-"))]);
+        assert_eq!(fs::read(state.dir.join("hi4pi-sky.rtpack")).unwrap(), bytes);
+    }
+
+    #[test]
+    fn deletes_the_part_on_sha_mismatch_and_keeps_the_old_pack() {
+        let (_dir, state) = state();
+        let (b1, _) = pack("hi4pi-sky", 1);
+        let (url, _) = serve(b1.clone(), true);
+        let old = download(&state, &download_request(&b1, "hi4pi-sky", 1, &url)).unwrap();
+        let (b2, _) = pack("hi4pi-sky", 2);
+        let (url, _) = serve(b2.clone(), true);
+        let mut request = download_request(&b2, "hi4pi-sky", 2, &url);
+        request.sha256 = "0".repeat(64);
+        assert!(message(download(&state, &request).unwrap_err()).contains("checksum"));
+        assert_eq!(files(&state), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
+        assert_eq!(fs::read(state.dir.join("hi4pi-sky.rtpack")).unwrap(), b1);
+        assert_eq!(state.list(), vec![old.clone()]);
+        // A part longer than the pack cannot be resumed either.
+        fs::write(part(&state), vec![0; b2.len() + 1]).unwrap();
+        assert!(
+            message(download(&state, &download_request(&b2, "hi4pi-sky", 2, &url)).unwrap_err()).contains("longer")
+        );
+        assert_eq!(state.list(), vec![old]);
+        assert_eq!(files(&state), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
+    }
+
+    #[test]
+    fn cancel_keeps_the_part() {
+        let (_dir, state) = state();
+        let bytes = big_pack();
+        let (url, seen) = serve(bytes.clone(), true);
+        let request = download_request(&bytes, "hi4pi-sky", 1, &url);
+        let cancel = |_| state.cancel_download("hi4pi-sky");
+        let error = tauri::async_runtime::block_on(state.download(&request, cancel, || false)).unwrap_err();
+        assert!(message(error).contains("cancelled"));
+        let kept = fs::metadata(part(&state)).unwrap().len();
+        assert!(kept > 0 && kept < bytes.len() as u64, "{kept}");
+        assert_eq!(files(&state), ["hi4pi-sky.rtpack.part"]);
+        // The next attempt is not cancelled and continues from the part.
+        download(&state, &request).unwrap();
+        assert_eq!(lock(&seen)[1], Some(format!("bytes={kept}-")));
+        assert_eq!(fs::read(state.dir.join("hi4pi-sky.rtpack")).unwrap(), bytes);
+    }
+
+    #[test]
+    fn refuses_while_recording() {
+        let (_dir, state) = state();
+        let (bytes, _) = pack("hi4pi-sky", 1);
+        let (url, seen) = serve(bytes.clone(), true);
+        let request = download_request(&bytes, "hi4pi-sky", 1, &url);
+        let error = tauri::async_runtime::block_on(state.download(&request, |_| {}, || true)).unwrap_err();
+        assert!(message(error).contains("recording"));
+        assert!(lock(&seen).is_empty());
+        assert!(files(&state).is_empty());
+        // A recording that starts during the download stops the install; the downloaded part stays.
+        let calls = std::cell::Cell::new(0);
+        let recording = || {
+            calls.set(calls.get() + 1);
+            calls.get() > 1
+        };
+        let error = tauri::async_runtime::block_on(state.download(&request, |_| {}, recording)).unwrap_err();
+        assert!(message(error).contains("recording"));
+        assert_eq!(fs::read(part(&state)).unwrap(), bytes);
+        let source = state.dir.with_file_name("hi4pi-sky.rtpack");
+        fs::write(&source, &bytes).unwrap();
+        assert!(message(state.install_file(&source, None, || true).unwrap_err()).contains("recording"));
+        assert_eq!(files(&state), ["hi4pi-sky.rtpack.part"]);
+    }
+
+    #[test]
+    fn installs_from_a_file_path() {
+        let (_dir, state) = state();
+        let bytes = include_bytes!("../../crates/rt-core/tests/fixtures/hi4pi-test.rtpack");
+        let source = state.dir.with_file_name("chosen.rtpack");
+        fs::write(&source, bytes).unwrap();
+        let record = state.install_file(&source, None, || false).unwrap();
+        assert_eq!((record.name.as_str(), record.version), ("hi4pi-sky-test", 1));
+        assert_eq!((record.sha256, record.size_bytes), (sha256_hex(bytes), bytes.len() as u64));
+        assert_eq!(files(&state), ["hi4pi-sky-test.json", "hi4pi-sky-test.rtpack"]);
+        assert_eq!(fs::read(&source).unwrap(), bytes, "the chosen file is copied, not moved");
+        assert_eq!(state.list().len(), 1);
+        // A file that is not a pack is refused and leaves nothing behind.
+        fs::write(&source, b"%PDF-1.7 not a pack at all").unwrap();
+        assert!(message(state.install_file(&source, None, || false).unwrap_err()).contains("not a data pack"));
+        assert!(message(state.install_file(&state.dir.join("missing"), None, || false).unwrap_err()).contains("read"));
+        assert_eq!(files(&state), ["hi4pi-sky-test.json", "hi4pi-sky-test.rtpack"]);
     }
 
     #[test]

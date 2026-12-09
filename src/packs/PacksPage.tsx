@@ -1,6 +1,6 @@
 /** Data packs: reference data such as the HI sky model, installed from the server or from a file. */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { insideTauri } from "../lib/api";
 import { formatBytes, formatInput, formatNumber } from "../lib/format";
 import { observeSettingsGet } from "../observe/api";
@@ -100,6 +100,11 @@ function PackCard({ row, packs, recommendedFor }: { row: PackRow; packs: Packs; 
           </button>
         )}
         {!canDownload && working && <span className="muted">{working}</span>}
+        {working?.startsWith("Downloading") && (
+          <button type="button" className="btn" onClick={() => void packs.cancel(row.name)}>
+            Cancel
+          </button>
+        )}
         {installed && !confirming && (
           <button type="button" className="btn" disabled={!idle} onClick={() => setConfirming(true)}>
             Remove
@@ -135,7 +140,6 @@ function PackCard({ row, packs, recommendedFor }: { row: PackRow; packs: Packs; 
 
 /** `diameterM`: the saved dish's diameter; `null` while it is read or outside the desktop app. */
 export function PacksView({ packs, diameterM }: { packs: Packs; diameterM: number | null }) {
-  const picker = useRef<HTMLInputElement>(null);
   const recommended = diameterM === null ? null : recommendRow(packs.rows, diameterM);
   const dish = `your ${formatInput(diameterM ?? 0)} m dish`;
   return (
@@ -178,18 +182,7 @@ export function PacksView({ packs, diameterM }: { packs: Packs; diameterM: numbe
       )}
 
       <div className="actions">
-        <input
-          ref={picker}
-          type="file"
-          accept=".rtpack"
-          hidden
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (file) void packs.importFile(file);
-          }}
-        />
-        <button type="button" className="btn" disabled={!packs.canInstall || packs.recording} onClick={() => picker.current?.click()}>
+        <button type="button" className="btn" disabled={!packs.canInstall || packs.recording} onClick={() => void packs.importFile()}>
           Import from file…
         </button>
       </div>

@@ -8,14 +8,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { describeError } from "../auth/messages";
 import { useAuth } from "../auth/session";
 import { insideTauri } from "../lib/api";
-import { sha256Hex } from "../lib/spectra";
 import { useRecorder } from "../observe/recorder";
 import { supabase } from "../lib/supabase";
-import { packsInstall, packsList, packsRemove, type InstalledPack } from "./api";
-import { fetchServerPacks, hasDataUpdate, mergePacks, parsePackFile, type PackRow, type ServerPack } from "./packs";
+import { packsDownloadCancel, packsInstallFile, packsList, packsRemove, type InstalledPack } from "./api";
+import { downloadPack, fetchServerPacks, hasDataUpdate, mergePacks, type PackRow, type ServerPack } from "./packs";
 
 const CHECK_INTERVAL_MS = 60_000;
-const BUCKET = "data-packs";
 
 export type Packs = {
   rows: PackRow[];
@@ -31,15 +29,18 @@ export type Packs = {
   serverError: string | null;
   /** Failure of reading the installed list. */
   localError: string | null;
-  /** Per pack name: "Downloading…" or "Installing…". */
+  /** Per pack name: "Downloading…", "Downloading… 42 %" or "Installing…". */
   busy: Record<string, string>;
   /** Per pack name: last failure of install or remove. */
   errors: Record<string, string>;
   /** Result of the last "Import from file…". */
   importNote: { kind: "ok" | "error"; text: string } | null;
   install(row: PackRow): Promise<void>;
+  /** Stops a download; what has arrived is kept and the next install continues from it. */
+  cancel(name: string): Promise<void>;
   remove(name: string): Promise<void>;
-  importFile(file: File): Promise<void>;
+  /** Asks for a pack file and installs it. */
+  importFile(): Promise<void>;
 };
 
 export const PacksContext = createContext<Packs | null>(null);
@@ -139,12 +140,7 @@ export function usePacks(): Packs {
       setImportNote(null);
       setState(row.name, "Downloading…");
       try {
-        const { data, error } = await client.storage.from(BUCKET).download(remote.storagePath);
-        if (error || !data) throw error ?? new Error("The download returned no data.");
-        const bytes = await data.arrayBuffer();
-        setState(row.name, "Installing…");
-        // The Rust side checks the SHA-256 against the server's value and keeps the old pack on failure.
-        await packsInstall({ name: remote.name, version: remote.version, sha256: remote.sha256 }, bytes);
+        await downloadPack(client, remote, (text) => setState(row.name, text));
         await refreshLocal();
       } catch (failure) {
         setError(row.name, describeError(failure));
@@ -169,23 +165,18 @@ export function usePacks(): Packs {
     [refreshLocal],
   );
 
-  const importFile = useCallback(
-    async (file: File) => {
-      if (recording) return;
-      setImportNote(null);
-      try {
-        const bytes = await file.arrayBuffer();
-        const { name, version } = parsePackFile(bytes);
-        const sha256 = await sha256Hex(bytes);
-        await packsInstall({ name, version, sha256 }, bytes);
-        await refreshLocal();
-        if (alive.current) setImportNote({ kind: "ok", text: `Installed ${name} version ${version}.` });
-      } catch (failure) {
-        if (alive.current) setImportNote({ kind: "error", text: describeError(failure) });
-      }
-    },
-    [recording, refreshLocal],
-  );
+  const importFile = useCallback(async () => {
+    if (recording) return;
+    setImportNote(null);
+    try {
+      const pack = await packsInstallFile();
+      if (!pack) return; // the dialog was cancelled
+      await refreshLocal();
+      if (alive.current) setImportNote({ kind: "ok", text: `Installed ${pack.name} version ${pack.version}.` });
+    } catch (failure) {
+      if (alive.current) setImportNote({ kind: "error", text: describeError(failure) });
+    }
+  }, [recording, refreshLocal]);
 
   const rows = useMemo(() => mergePacks(installed, server), [installed, server]);
   return {
@@ -200,6 +191,7 @@ export function usePacks(): Packs {
     errors,
     importNote,
     install,
+    cancel: packsDownloadCancel,
     remove,
     importFile,
   };

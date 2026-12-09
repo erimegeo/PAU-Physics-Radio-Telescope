@@ -46,6 +46,7 @@ function view(overrides: Partial<Packs>, diameterM: number | null = null) {
     install: async () => undefined,
     remove: async () => undefined,
     importFile: async () => undefined,
+    cancel: async () => undefined,
     ...overrides,
   };
   return renderToStaticMarkup(<PacksView packs={packs} diameterM={diameterM} />);
@@ -85,14 +86,21 @@ describe("PacksView", () => {
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Update/);
   });
   it("shows progress and the install error", () => {
-    const html = view({ busy: { "hi4pi-sky": "Downloading…" }, errors: { "hi4pi-sky": "Checksum mismatch." } });
-    expect(html).toContain("Downloading…");
+    const html = view({ busy: { "hi4pi-sky": "Downloading… 42 %" }, errors: { "hi4pi-sky": "Checksum mismatch." } });
+    expect(html).toContain("Downloading… 42 %");
     expect(html).toContain("Checksum mismatch.");
+  });
+  it("offers Cancel only while a download runs", () => {
+    const cancel = /<button[^>]*>Cancel<\/button>/;
+    expect(view({ busy: { "hi4pi-sky": "Downloading… 42 %" } })).toMatch(cancel);
+    expect(view({ busy: { "hi4pi-sky": "Installing…" } })).not.toMatch(cancel);
+    expect(view({})).not.toMatch(cancel);
   });
   it("disables actions outside the desktop app", () => {
     const html = view({ canInstall: false });
     expect(html).toContain("needs the desktop app");
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Import from file…/);
+    expect(html).not.toContain('type="file"');
   });
   it("says which dishes each HI cube serves and recommends one for the saved dish", () => {
     const html = view({}, 4);

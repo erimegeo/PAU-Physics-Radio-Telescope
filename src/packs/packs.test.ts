@@ -1,6 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invoke(...args),
+  Channel: class<T> {
+    constructor(public onmessage: (message: T) => void) {}
+  },
+}));
+
 import type { InstalledPack } from "./api";
-import { fetchServerPacks, hasDataUpdate, mergePacks, parsePackFile, type ServerPack } from "./packs";
+import { downloadPack, fetchServerPacks, hasDataUpdate, mergePacks, type ServerPack } from "./packs";
 
 const installed = (name: string, version: number, sha256 = "h") => ({ name, version, sha256 }) as InstalledPack;
 const server = (name: string, version: number, sha256 = "h") => ({ name, version, sha256 }) as ServerPack;
@@ -63,29 +72,39 @@ describe("fetchServerPacks", () => {
   });
 });
 
-function packFile(header: object, magic = "RTPACK1\n") {
-  const json = JSON.stringify(header);
-  const padded = json + " ".repeat((8 - ((12 + json.length) % 8)) % 8);
-  const body = new TextEncoder().encode(padded);
-  const out = new Uint8Array(12 + body.length + 4);
-  out.set(new TextEncoder().encode(magic));
-  new DataView(out.buffer).setUint32(8, body.length, true);
-  out.set(body, 12);
-  return out.buffer;
-}
+describe("downloadPack", () => {
+  const remote = { name: "hi4pi-sky", version: 2, sha256: "ab".repeat(32), sizeBytes: 1000, storagePath: "hi4pi-sky/v2.rtpack" } as ServerPack;
+  const signing = vi.fn();
+  const client = { storage: { from: (bucket: string) => ({ createSignedUrl: (path: string, s: number) => signing(bucket, path, s) }) } } as never;
 
-describe("parsePackFile", () => {
-  it("reads name and version", () => {
-    expect(parsePackFile(packFile({ name: "hi4pi-sky", version: 3 }))).toEqual({ name: "hi4pi-sky", version: 3 });
+  beforeEach(() => {
+    invoke.mockReset();
+    signing.mockReset();
+    signing.mockResolvedValue({ data: { signedUrl: "https://example.test/signed?token=t" }, error: null });
   });
-  it("rejects other files", () => {
-    expect(() => parsePackFile(new ArrayBuffer(4))).toThrow(/too short/);
-    expect(() => parsePackFile(packFile({ name: "a", version: 1 }, "NOTAPACK"))).toThrow(/not a data pack/);
-    expect(() => parsePackFile(packFile({ name: "A b", version: 1 }))).toThrow(/name/);
-    expect(() => parsePackFile(packFile({ name: "a", version: 0 }))).toThrow(/version/);
-    expect(() => parsePackFile(packFile({ name: "a", version: 1 }).slice(0, 14))).toThrow(/truncated/);
-    const odd = new Uint8Array(packFile({ name: "a", version: 1 }));
-    new DataView(odd.buffer).setUint32(8, new DataView(odd.buffer).getUint32(8, true) - 1, true);
-    expect(() => parsePackFile(odd.buffer)).toThrow(/misaligned/);
+
+  it("downloads through a signed URL with the server's name, version, checksum and size", async () => {
+    invoke.mockResolvedValue({ name: "hi4pi-sky" });
+    await downloadPack(client, remote, () => undefined);
+    expect(signing).toHaveBeenCalledWith("data-packs", "hi4pi-sky/v2.rtpack", 3600);
+    const [name, body] = invoke.mock.calls[0];
+    expect(name).toBe("packs_download");
+    expect(body.request).toEqual({ name: "hi4pi-sky", version: 2, sha256: "ab".repeat(32), sizeBytes: 1000, url: "https://example.test/signed?token=t" });
+  });
+
+  it("reports the progress as a percentage, then the install", async () => {
+    const texts: string[] = [];
+    invoke.mockImplementation(async (_name: string, body: { onProgress: { onmessage: (p: unknown) => void } }) => {
+      body.onProgress.onmessage({ received: 425, total: 1000 });
+      body.onProgress.onmessage({ received: 1000, total: 1000 });
+    });
+    await downloadPack(client, remote, (text) => texts.push(text));
+    expect(texts).toEqual(["Downloading… 42 %", "Installing…"]);
+  });
+
+  it("fails without a signed URL and downloads nothing", async () => {
+    signing.mockResolvedValue({ data: null, error: new Error("Object not found") });
+    await expect(downloadPack(client, remote, () => undefined)).rejects.toThrow("Object not found");
+    expect(invoke).not.toHaveBeenCalled();
   });
 });

@@ -3,7 +3,7 @@
  * bodies are checked on both sides against the contract `src-tauri/tests/fixtures/ipc.json`.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type PackSource = { name: string; url: string; doi: string; md5: string; license: string; attribution: string };
 
@@ -32,7 +32,11 @@ export type InstalledPack = {
   header: PackHeader;
 };
 
-export type PackRequest = { name: string; version: number; sha256: string };
+/** A server pack to download: its row and a signed URL of its file. */
+export type DownloadRequest = { name: string; version: number; sha256: string; sizeBytes: number; url: string };
+
+/** Bytes of the download on disk and the pack's size. */
+export type DownloadProgress = { received: number; total: number };
 
 /** Installed packs; a damaged record or a record without its file is left out. */
 export function packsList(): Promise<InstalledPack[]> {
@@ -40,14 +44,22 @@ export function packsList(): Promise<InstalledPack[]> {
 }
 
 /**
- * Verifies and installs a pack. The file travels as the raw request body; `{ name, version,
- * sha256 }` goes in the `x-pack` header, percent-encoded because header values are limited to ASCII.
- * Rejects with a message when the checksum or header does not match or a recording is running.
+ * Downloads a pack into the packs folder, resuming an interrupted download, and installs it once its
+ * size and SHA-256 match the request. Progress arrives at least every MiB and at the end. Rejects
+ * with a message when cancelled, when the file does not match or while a recording runs.
  */
-export function packsInstall(request: PackRequest, bytes: ArrayBuffer): Promise<InstalledPack> {
-  return invoke<InstalledPack>("packs_install", bytes, {
-    headers: { "x-pack": encodeURIComponent(JSON.stringify(request)) },
-  });
+export function packsDownload(request: DownloadRequest, onProgress: (progress: DownloadProgress) => void): Promise<InstalledPack> {
+  return invoke<InstalledPack>("packs_download", { request, onProgress: new Channel<DownloadProgress>(onProgress) });
+}
+
+/** Stops the download of `name`; what has arrived is kept for the next attempt. */
+export function packsDownloadCancel(name: string): Promise<void> {
+  return invoke<void>("packs_download_cancel", { name });
+}
+
+/** Installs the pack file `path`; without it the app asks for a file. `null` when that dialog is cancelled. */
+export function packsInstallFile(path?: string): Promise<InstalledPack | null> {
+  return invoke<InstalledPack | null>("packs_install_file", { path: path ?? null });
 }
 
 export function packsRemove(name: string): Promise<void> {

@@ -524,8 +524,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let packs = PacksState::open(dir.path().join("packs")).unwrap();
         let sha256 = crate::packs::sha256_hex(PACK);
-        let request =
-            crate::packs::InstallRequest { name: "hi4pi-sky-test".into(), version: 1, sha256: sha256.clone() };
+        let request = crate::packs::DownloadRequest {
+            name: "hi4pi-sky-test".into(),
+            version: 1,
+            sha256: sha256.clone(),
+            size_bytes: PACK.len() as u64,
+            url: String::new(),
+        };
         packs.install(&request, PACK, || false).unwrap();
         (dir, packs, PackSky { name: "hi4pi-sky-test".into(), version: 1, sha256, eta: 0.7 })
     }

@@ -344,32 +344,18 @@ fn observe_import_accepts_raw_body_and_rejects_json() {
     assert!(message.contains("x-import") && message.contains("valid import record: key must be a string"), "{error}");
 }
 
-fn pack_header(text: &str) -> String {
-    text.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
+/// The committed test pack, named "hi4pi-sky-test" in its header.
+const TEST_PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/rt-core/tests/fixtures/hi4pi-test.rtpack");
 
 #[test]
-fn packs_install_list_remove_round_trip() {
+fn packs_install_file_list_remove_round_trip() {
     use sha2::{Digest, Sha256};
     let harness = Harness::new();
     assert_eq!(harness.ok("packs_list"), json!([]));
 
-    let bytes = include_bytes!("../../crates/rt-core/tests/fixtures/hi4pi-test.rtpack").to_vec();
+    let bytes = std::fs::read(TEST_PACK).unwrap();
     let sha256: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-    let request = json!({ "name": "hi4pi-sky-test", "version": 1, "sha256": sha256 }).to_string();
-    let header = pack_header(&request);
-
-    let record = harness
-        .raw_body("packs_install", bytes.clone(), &[("x-pack", &header)])
-        .map(|response| response.deserialize::<Value>().unwrap())
-        .unwrap();
+    let record = harness.call("packs_install_file", json!({ "path": TEST_PACK })).unwrap();
     assert_eq!(record["name"], "hi4pi-sky-test");
     assert_eq!(record["version"], 1);
     assert_eq!(record["kind"], "hi-cube");
@@ -379,15 +365,17 @@ fn packs_install_list_remove_round_trip() {
     assert_eq!(record["header"]["grid"]["nl"], 90);
     assert_eq!(harness.ok("packs_list"), json!([record]));
 
-    // JSON body, missing header, bad checksum.
-    let error = harness.raw("packs_install", json!({})).err().unwrap();
-    assert!(error.as_str().unwrap().contains("raw"), "{error}");
-    let error = harness.raw_body("packs_install", bytes.clone(), &[]).err().unwrap();
-    assert!(error.as_str().unwrap().contains("x-pack"), "{error}");
-    let wrong = pack_header(&json!({ "name": "hi4pi-sky-test", "version": 1, "sha256": "0".repeat(64) }).to_string());
-    let error = harness.raw_body("packs_install", bytes, &[("x-pack", &wrong)]).err().unwrap();
-    assert!(error.as_str().unwrap().contains("checksum"), "{error}");
+    // The fixture names a file that does not exist; a file that is not a pack is refused.
+    let error = harness.call("packs_install_file", harness.body("packs_install_file")).unwrap_err();
+    assert!(error.as_str().unwrap().contains("could not be read"), "{error}");
+    let other = harness._dir.path().join("notes.rtpack");
+    std::fs::write(&other, "not a pack").unwrap();
+    let error = harness.call("packs_install_file", json!({ "path": other })).unwrap_err();
+    assert!(error.as_str().unwrap().contains("Not a valid data pack"), "{error}");
     assert_eq!(harness.ok("packs_list").as_array().unwrap().len(), 1);
+
+    // No download runs: cancelling is a no-op.
+    assert_eq!(harness.ok("packs_download_cancel"), Value::Null);
 
     // The fixture removes "hi4pi-sky", which is not installed: no error, the other pack stays.
     assert_eq!(harness.ok("packs_remove"), Value::Null);
@@ -409,14 +397,19 @@ fn recording_is_refused_while_a_pack_is_being_installed() {
 }
 
 #[test]
-fn packs_install_is_refused_while_recording() {
+fn packs_install_and_download_are_refused_while_recording() {
     let harness = Harness::new();
     let finished = harness.finished_events();
     let mut body = harness.body("observe_start");
     body["request"]["maxDurationS"] = Value::Null; // runs until stopped
     harness.call("observe_start", body).unwrap();
-    let header = pack_header(&json!({ "name": "hi4pi-sky-test", "version": 1, "sha256": "0" }).to_string());
-    let error = harness.raw_body("packs_install", vec![0; 8], &[("x-pack", &header)]).err().unwrap();
+    let error = harness.call("packs_install_file", json!({ "path": TEST_PACK })).unwrap_err();
+    assert!(error.as_str().unwrap().contains("recording"), "{error}");
+    // Refused before any transfer; the request deserializes as the UI sends it.
+    let request =
+        json!({ "name": "hi4pi-sky", "version": 1, "sha256": "0", "sizeBytes": 8, "url": "http://127.0.0.1:9/" });
+    let error =
+        harness.call("packs_download", json!({ "request": request, "onProgress": "__CHANNEL__:1" })).unwrap_err();
     assert!(error.as_str().unwrap().contains("recording"), "{error}");
     let error = harness.call("packs_remove", json!({ "name": "hi4pi-sky" })).unwrap_err();
     assert!(error.as_str().unwrap().contains("recording"), "{error}");
@@ -606,11 +599,7 @@ fn process_observation_saves_the_run_and_processing_get_reads_it() {
 
 /// Installs the committed test pack, named "hi4pi-sky-test" in its header.
 fn install_test_pack(harness: &Harness) {
-    use sha2::{Digest, Sha256};
-    let bytes = include_bytes!("../../crates/rt-core/tests/fixtures/hi4pi-test.rtpack").to_vec();
-    let sha256: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-    let header = pack_header(&json!({ "name": "hi4pi-sky-test", "version": 1, "sha256": sha256 }).to_string());
-    harness.raw_body("packs_install", bytes, &[("x-pack", &header)]).unwrap();
+    harness.call("packs_install_file", json!({ "path": TEST_PACK })).unwrap();
 }
 
 #[test]

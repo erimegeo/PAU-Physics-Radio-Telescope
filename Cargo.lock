@@ -2456,8 +2456,10 @@ version = "0.4.0"
 dependencies = [
  "gethostname",
  "percent-encoding",
+ "reqwest",
  "rt-core",
  "rt-observe",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",

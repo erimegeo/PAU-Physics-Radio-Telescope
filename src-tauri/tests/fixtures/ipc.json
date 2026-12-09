@@ -64,6 +64,8 @@
   },
   "packs_list": {},
   "packs_remove": { "name": "hi4pi-sky" },
+  "packs_download_cancel": { "name": "hi4pi-sky" },
+  "packs_install_file": { "path": "/nonexistent/hi4pi-sky.rtpack" },
   "process_observation": {
     "request": {
       "id": "00000000-0000-4000-8000-000000000000",
