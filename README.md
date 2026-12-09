@@ -245,8 +245,8 @@ channel count, sample rate and integration time.
   *T*<sub>A</sub> = *T*<sub>sys</sub>·(*P*<sub>on</sub> − *P*<sub>ref</sub>)/*P*<sub>ref</sub>; with
   a load, the one at the ON position, unless the system temperature on the load is entered.
 
-Then *T*<sub>B</sub> = *T*<sub>A</sub>/η with the main-beam efficiency η = 0.7, an assumed value
-until it is measured.
+Then *T*<sub>B</sub> = *T*<sub>A</sub>/η with the main-beam efficiency η stored with the recording
+(the Dish page setting, default 0.7, an assumed value until it is measured).
 
 **What the results mean.** The Calibrated stage shows *T*<sub>B</sub> against v<sub>LSR</sub> with
 the pack's profile for the same directions and the residual. The rms of the residual inside the line
