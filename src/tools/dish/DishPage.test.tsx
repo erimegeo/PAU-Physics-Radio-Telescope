@@ -113,6 +113,9 @@ describe("DishPage", () => {
     );
     expect(view()).toContain("No HI sky pack is installed or offered by the server.");
     expect(view()).toContain("Open Data packs");
+    const listing = view({ pack: undefined });
+    expect(listing).toContain("Checking the data packs…");
+    expect(listing).not.toContain("No HI sky pack");
   });
 
   it("computes the derived values of the saved dish with the calculator's rib count, hub and step", async () => {

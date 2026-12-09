@@ -49,7 +49,8 @@ export function recommendPack<T extends { kind: string; header: PackHeader; size
   packs: T[],
   diameterM: number,
 ): { pack: T; serves: boolean } | null {
-  const cubes = packs.filter((pack) => pack.kind === "hi-cube");
+  // A header without grid or resolution gives NaN; such a pack is left out.
+  const cubes = packs.filter((pack) => pack.kind === "hi-cube" && Number.isFinite(maxDishDiameterM(pack.header)));
   const serving = cubes.filter((pack) => packServesDish(pack.header, diameterM)).sort((a, b) => a.sizeBytes - b.sizeBytes);
   if (serving.length > 0) return { pack: serving[0], serves: true };
   const finest = cubes.reduce<T | null>(

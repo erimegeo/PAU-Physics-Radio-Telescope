@@ -22,6 +22,8 @@ const KIND_UNKNOWN = "This app version cannot use this kind of pack.";
 const RECORDING_NOTE = "Packs cannot change during a recording.";
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const signed = (x: number, digits: number) => formatNumber(x, digits).replace("-", "\u2212");
+/** Three significant digits without trailing zeros: 1 → "1", 0.125 → "0.125", 0.27 → "0.27". */
+const angle = (x: number) => formatInput(Number(x.toPrecision(3)));
 
 /** One line each for the sky grid and the velocity axis, from the pack header. */
 export function resolutionLines(header: PackHeader): string[] {
@@ -29,7 +31,7 @@ export function resolutionLines(header: PackHeader): string[] {
   if (![r?.fwhmDeg, g?.dlDeg, g?.dbDeg, v?.v0Kms, v?.dvKms, v?.nv].every(finite)) return [];
   const last = v.v0Kms + (v.nv - 1) * v.dvKms;
   return [
-    `${formatNumber(r.fwhmDeg, 1)}° FWHM, grid step ${formatNumber(g.dlDeg, 1)}° × ${formatNumber(g.dbDeg, 1)}°`,
+    `${angle(r.fwhmDeg)}° FWHM, grid step ${angle(g.dlDeg)}° × ${angle(g.dbDeg)}°`,
     `Velocity ${signed(v.v0Kms, 1)} to ${signed(last, 1)} km/s in steps of ${formatNumber(v.dvKms, 2)} km/s`,
   ];
 }
@@ -48,7 +50,8 @@ function PackCard({ row, packs, recommendedFor }: { row: PackRow; packs: Packs; 
   const idle = packs.canInstall && !packs.recording && working === undefined;
   const canDownload = known && server !== null && row.status !== "upToDate" && row.status !== "localOnly";
   const lines = known && shown ? resolutionLines(shown) : [];
-  if (shown && lines.length > 0) lines.push(`Suitable for dishes up to ${formatNumber(maxDishDiameterM(shown), 1)} m`);
+  // Rounded down: a dish of the rounded-up value would not be served.
+  if (shown && lines.length > 0) lines.push(`Suitable for dishes up to ${formatNumber(Math.floor(maxDishDiameterM(shown) * 10) / 10, 1)} m`);
   const size = installed?.sizeBytes ?? server?.sizeBytes;
 
   return (

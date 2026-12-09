@@ -37,5 +37,8 @@ describe("pack suitability", () => {
     expect(recommendPack([catalog, SKY], 4)?.pack).toBe(SKY);
     expect(recommendPack([catalog], 4)).toBeNull();
     expect(recommendPack([], 4)).toBeNull();
+    // An HI cube without a usable header serves no dish and is never the closest either.
+    expect(recommendPack([{ ...SKY, header: {} as PackHeader }, FINE], 50)?.pack).toBe(FINE);
+    expect(recommendPack([{ ...SKY, header: {} as PackHeader }], 4)).toBeNull();
   });
 });

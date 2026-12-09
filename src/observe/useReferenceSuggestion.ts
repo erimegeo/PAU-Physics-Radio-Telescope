@@ -10,6 +10,7 @@ import { describeError } from "../auth/messages";
 import { insideTauri } from "../lib/api";
 import { parseNumber } from "../lib/format";
 import type { InstalledPack } from "../packs/api";
+import { recommendPack } from "../packs/suitability";
 import { referenceSuggest, type ReferenceSuggestRequest, type ReferenceSuggestion } from "../processing/api";
 import { chosenPack, type LiveForm } from "./liveForm";
 import type { PointingState } from "./usePointing";
@@ -33,9 +34,9 @@ export const DEBOUNCE_MS = 300;
 const DISH_M = [0.3, 100] as const;
 const REST_HZ = [24e6, 2.2e9] as const;
 
-/** The pack the suggestion comes from: the one chosen as the sky, else the first installed HI cube. */
-export function suggestionPack(form: LiveForm, packs: InstalledPack[]): InstalledPack | undefined {
-  return chosenPack(form, packs) ?? packs.find((pack) => pack.kind === "hi-cube");
+/** The pack the suggestion comes from: the one chosen as the sky, else the installed pack recommended for the dish. */
+export function suggestionPack(form: LiveForm, packs: InstalledPack[], dishDiameterM: number): InstalledPack | undefined {
+  return chosenPack(form, packs) ?? recommendPack(packs, dishDiameterM)?.pack;
 }
 
 /** Whether the panel suggests a reference at all: tracking, and not already flagged as one. */
@@ -102,7 +103,7 @@ export function useReferenceSuggestion(
   pointing: PointingState,
 ): ReferenceState {
   const [state, setState] = useState<ReferenceState>({ kind: "off" });
-  const pack = form ? suggestionPack(form, packs) : undefined;
+  const pack = form && dishDiameterM !== null ? suggestionPack(form, packs, dishDiameterM) : undefined;
   const wanted = form !== null && wantsSuggestion(form);
   const elevation = pointing.target?.current.elDeg ?? null;
   // The elevation changes every second; the search reads it when it starts.

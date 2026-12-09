@@ -36,12 +36,12 @@ type ViewProps = {
   onChange: (key: DishKey, value: string) => void;
   onSave: () => void;
   onOpenCalculator: () => void;
-  /** The Data packs row recommended for the saved dish; `null` without an HI sky pack. */
-  pack: { row: PackRow; serves: boolean } | null;
+  /** The Data packs row recommended for the saved dish; `null` without an HI sky pack, `undefined` while the packs are listed. */
+  pack: { row: PackRow; serves: boolean } | null | undefined;
   onOpenPacks: () => void;
 };
 
-function packText(pack: ViewProps["pack"]): string {
+function packText(pack: { row: PackRow; serves: boolean } | null): string {
   if (!pack) return "No HI sky pack is installed or offered by the server.";
   const state = pack.row.installed ? "installed" : "not installed";
   return pack.serves
@@ -133,7 +133,7 @@ export function DishView({ form, errors, output, failure, saving, note, onChange
 
             <section className="panel" aria-labelledby="dish-page-pack">
               <h2 id="dish-page-pack">Sky model</h2>
-              <p>{packText(pack)}</p>
+              {pack === undefined ? <p className="muted">Checking the data packs…</p> : <p>{packText(pack)}</p>}
               <p className="field-hint">
                 For the saved dish. Live observation and processing start with the best installed pack unless you choose
                 another.
@@ -241,7 +241,7 @@ export function DishPage() {
       }}
       onSave={() => void save()}
       onOpenCalculator={() => nav(DISH_CALCULATOR_ID)}
-      pack={saved && recommendRow(packs.rows, saved.dishDiameterM)}
+      pack={packs.listed && saved ? recommendRow(packs.rows, saved.dishDiameterM) : undefined}
       onOpenPacks={() => nav("packs")}
     />
   );

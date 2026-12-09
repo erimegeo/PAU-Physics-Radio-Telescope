@@ -24,12 +24,19 @@ const fine = {
   sizeBytes: 710_000_000,
   header: { ...(header as object), name: "hi4pi-sky-fine", grid: { dlDeg: 0.25, dbDeg: 0.25 }, resolution: { fwhmDeg: 0.5 } },
 } as ServerPack;
+const full = {
+  ...server,
+  name: "hi4pi-sky-full",
+  sizeBytes: 2_850_000_000,
+  header: { ...(header as object), name: "hi4pi-sky-full", grid: { dlDeg: 0.125, dbDeg: 0.125 }, resolution: { fwhmDeg: 0.27 } },
+} as ServerPack;
 
 function view(overrides: Partial<Packs>, diameterM: number | null = null) {
   const packs: Packs = {
     rows: mergePacks([installed], [server]),
     dataUpdate: true,
     canInstall: true,
+    listed: true,
     recording: false,
     serverError: null,
     localError: null,
@@ -94,6 +101,14 @@ describe("PacksView", () => {
     expect(html).not.toContain("is not installed");
     expect(html).not.toContain("fine enough");
     expect(view({})).not.toContain("Recommended");
+  });
+  it("gives the resolution of the finer packs exactly and the dish limit rounded down", () => {
+    const html = view({ rows: mergePacks([installed], [server, fine, full]) });
+    expect(html).toContain("2.5° FWHM, grid step 1° × 1°");
+    expect(html).toContain("0.5° FWHM, grid step 0.25° × 0.25°");
+    expect(html).toContain("0.27° FWHM, grid step 0.125° × 0.125°");
+    // 36.99 m: a 37 m dish is not served.
+    expect(html).toContain("Suitable for dishes up to 36.9 m");
   });
   it("says when the pack recommended for the dish is not installed", () => {
     const html = view({ rows: mergePacks([installed], [server, fine]) }, 10);

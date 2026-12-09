@@ -21,6 +21,8 @@ export type Packs = {
   rows: PackRow[];
   /** An installed pack has a newer active version on the server. */
   dataUpdate: boolean;
+  /** Both lists have been read once (or failed); until then `rows` may lack packs. */
+  listed: boolean;
   /** Packs are installed through the desktop app only. */
   canInstall: boolean;
   /** An observation is recording; the Rust side refuses pack changes then. */
@@ -62,6 +64,7 @@ export function usePacks(): Packs {
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [importNote, setImportNote] = useState<Packs["importNote"]>(null);
+  const [listed, setListed] = useState(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -99,8 +102,8 @@ export function usePacks(): Packs {
   }, [client, online]);
 
   useEffect(() => {
-    void refreshLocal();
-    void refreshServer();
+    // Neither refresh rejects: each keeps its failure for the page.
+    void Promise.all([refreshLocal(), refreshServer()]).then(() => alive.current && setListed(true));
     if (!online) return;
     const timer = setInterval(() => void refreshServer(), CHECK_INTERVAL_MS);
     const onFocus = () => void refreshServer();
@@ -188,6 +191,7 @@ export function usePacks(): Packs {
   return {
     rows,
     dataUpdate: hasDataUpdate(rows),
+    listed,
     canInstall,
     recording,
     serverError,

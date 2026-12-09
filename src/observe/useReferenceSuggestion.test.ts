@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InstalledPack } from "../packs/api";
-import { initialForm } from "./liveForm";
+import { initialForm, skyChoice } from "./liveForm";
 import { suggestionKey, suggestionPack, suggestRequest, wantsSuggestion } from "./useReferenceSuggestion";
 
 const FORM = initialForm(
@@ -11,7 +11,10 @@ const FORM = initialForm(
   },
   { centerFrequencyHz: 1_420_405_000, sampleRateHz: 2_400_000, channels: 2048, integrationS: 1, systemTemperatureK: 150, components: [], seed: 1 },
 );
-const PACK = { name: "hi4pi-sky", version: 1, kind: "hi-cube", sha256: "ab".repeat(32) } as InstalledPack;
+const cube = (name: string, fwhmDeg: number, step: number, sizeBytes: number) =>
+  ({ name, version: 1, kind: "hi-cube", sha256: "ab".repeat(32), sizeBytes, header: { resolution: { fwhmDeg }, grid: { dlDeg: step, dbDeg: step } } }) as InstalledPack;
+const PACK = cube("hi4pi-sky", 2.5, 1, 44_700_000);
+const FINE = cube("hi4pi-sky-fine", 0.5, 0.25, 710_000_000);
 const OTHER = { ...PACK, name: "other", kind: "something-else" } as InstalledPack;
 
 describe("suggestions of a reference direction", () => {
@@ -21,9 +24,11 @@ describe("suggestions of a reference direction", () => {
     expect(wantsSuggestion({ ...FORM, mode: "tracking", reference: "on" })).toBe(false);
   });
 
-  it("use the chosen sky pack, else the first HI cube", () => {
-    expect(suggestionPack(FORM, [OTHER, PACK])).toBe(PACK);
-    expect(suggestionPack(FORM, [OTHER])).toBeUndefined();
+  it("use the chosen sky pack, else the installed pack recommended for the dish", () => {
+    expect(suggestionPack({ ...FORM, sky: skyChoice(FINE) }, [OTHER, FINE, PACK], 4)).toBe(FINE);
+    expect(suggestionPack(FORM, [OTHER, FINE, PACK], 4)).toBe(PACK);
+    expect(suggestionPack(FORM, [OTHER, PACK, FINE], 10)).toBe(FINE);
+    expect(suggestionPack(FORM, [OTHER], 4)).toBeUndefined();
   });
 
   it("build the request from the form and the saved dish diameter, with the rest frequency in Hz", () => {
