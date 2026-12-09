@@ -1,0 +1,36 @@
+# Runs the Rust and interface tests on Windows and macOS, so the data pack download and install
+# tests (real files, a local HTTP server) are checked on both before a release. Start it from the
+# Actions tab, or it runs on a pull request. It uses no secrets.
+
+name: Test
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+
+      - run: pnpm install --frozen-lockfile
+      - run: cargo test --workspace
+      - run: pnpm test
