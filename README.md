@@ -14,7 +14,7 @@
 
 The project aims to measure the rotation curve of the inner Milky Way with a 4 m dish by observing
 the 21 cm hyperfine line of neutral hydrogen (HI) at a set of Galactic longitudes and applying the
-tangent-point method. This repository holds the software: a dish design tool, a recording pipeline
+tangent-point method. This repository holds the software: a dish page and calculator, a recording pipeline
 that stores averaged spectra on disk, and an optional shared archive for a team. It was started by
 physics undergraduates at Pamukkale University (PAU), Türkiye; nothing in it is tied to that site
 or dish.
@@ -91,7 +91,8 @@ gas, so the useful range for a small telescope is roughly 20° to 60°.
 ## Instrument
 
 The reference design, used as the software's default configuration. The hardware has not been
-built yet.
+built yet. The dish itself is set on the Dish page (name, diameter, f/D, surface rms, aperture and
+main-beam efficiency); the defaults are those of the table, with a main-beam efficiency of 0.7.
 
 | Component | Reference design |
 |---|---|
@@ -101,7 +102,7 @@ built yet.
 | Receiver | RTL-SDR Blog V4, 2.4 MS/s complex sampling |
 | Mount | Motorized azimuth and elevation with tracking; drift scans across the meridian also possible |
 
-Quantities computed by the dish tool for this design:
+Quantities computed by the Dish page and the dish calculator for this design:
 
 | Quantity | Value | Expression |
 |---|---:|---|
@@ -114,9 +115,9 @@ Quantities computed by the dish tool for this design:
 | Gain (aperture efficiency 0.55) | 32.9 dBi | η (πD/λ)² |
 
 <p align="center">
-  <img src="docs/images/dish-geometry.jpg" alt="Dish geometry tool showing the inputs, the scaled cross-section and computed results" width="900">
+  <img src="docs/images/dish-geometry.jpg" alt="Dish calculator showing the inputs, the scaled cross-section and computed results" width="900">
   <br>
-  <sub>Dish geometry tool: scaled cross-section, focal length, rib length and a rib cutting table exported as CSV.</sub>
+  <sub>Dish calculator, opened from the Dish page: scaled cross-section, focal length, rib length and a rib cutting table exported as CSV. It starts from the saved dish and never changes it.</sub>
 </p>
 
 ## Sensitivity
@@ -156,7 +157,7 @@ flowchart LR
 - **Tauri shell** (Rust): exposes both crates to the interface as commands and events.
 - **Interface** (React, TypeScript): dashboard of local and team observations, the live observing
   workspace (spectrum, power over time, waterfall, interference, pointing), the data processing page
-  with the rotation curve, dish tool, update dialog.
+  with the rotation curve, the Dish page and dish calculator, data packs, update dialog.
 - **Shared archive** (optional, Supabase): observation metadata in Postgres with row-level
   security, spectrum files in object storage.
 
@@ -168,7 +169,9 @@ available and never substitutes for a measurement.
 
 | Component | State |
 |---|---|
-| Dish geometry tool and rib cutting table | Implemented |
+| Dish page: the dish in use, derived beam and gain, recommended sky pack | Implemented |
+| Dish calculator and rib cutting table | Implemented |
+| Data packs: resumable download, import from file, recommendation by dish size | Implemented; `hi4pi-sky-fine` and `hi4pi-sky-full` not built yet |
 | Synthetic spectrum source | Implemented |
 | Recording, averaging, local storage, crash recovery | Implemented |
 | Live and saved spectrum plots | Implemented |
@@ -349,10 +352,16 @@ node --env-file=supabase/scripts/admin.local.env supabase/scripts/upload-data-pa
 The script reads the header, stores the file as `<name>/v<version>-<sha256 prefix>.rtpack`,
 registers it and makes it the active version of its name (the previous version becomes inactive).
 Re-running it with the same file only activates it; a different file under the same name and
-version is refused, so raise the version. The bucket accepts files up to 250 MiB, but the storage
-service has its own global limit (`file_size_limit` in `supabase/config.toml`, 50 MiB by default;
-the 44.7 MB sky pack fits). On a self-hosted server raise `FILE_SIZE_LIMIT` of the storage
-container (and any proxy body limit) before uploading a larger pack.
+version is refused, so raise the version. Files above 50 MiB, or any file with `--resumable`, are
+sent through the storage TUS endpoint in 6 MiB chunks, with a streaming SHA-256 and bounded
+retries. The bucket accepts files up to 4 GiB (migration `20261209120000_data_packs_4gib.sql`), but
+the storage service has its own global limit (`file_size_limit` in `supabase/config.toml`, 50 MiB
+by default; the 44.7 MB sky pack fits). On a self-hosted server set `UPLOAD_FILE_SIZE_LIMIT` of the
+storage service (in Coolify) to at least 4 GiB, and raise any proxy body limit, before uploading a
+larger pack.
+
+Members install a pack from the Data packs page. The download streams to disk from a signed link,
+resumes after an interruption and can be cancelled; a pack can also be imported from a file.
 
 ## Releases and automatic updates
 
@@ -585,6 +594,24 @@ cargo run --release -p rt-core --example hi4pi_pack -- hi4pi_1.5deg.fits hi4pi-s
 ```
 
 The test pack's command is in `crates/rt-core/tests/fixtures/README.md`.
+
+#### Which pack suits a dish
+
+The app smooths a pack to the dish's beam, θ_b = 70 λ/D (3.7° for 4 m), with a Gaussian kernel of
+FWHM √(θ_b² − θ_p²), where θ_p is the pack's resolution. A pack serves a dish when this kernel is at
+least 2.3548 grid steps wide (the FWHM of a Gaussian of one step σ), so that the smoothing is
+resolved on the grid. The Data packs page shows "Suitable for dishes up to X m" (rounded down) and
+"Recommended for your D m dish"; Live and Processing use the recommended installed pack when none is
+chosen.
+
+| Pack | Resolution (FWHM) | Grid | Size | Dishes up to |
+|---|---|---|---|---|
+| `hi4pi-sky` | 2.5° | 1° | 44.7 MB | 4.3 m |
+| `hi4pi-sky-fine` | 0.5° | 0.25° | about 0.71 GB | 19.1 m |
+| `hi4pi-sky-full` | 16.2′ (HI4PI full resolution) | 0.125° | about 2.85 GB | 36.9 m |
+
+`hi4pi-sky-fine` and `hi4pi-sky-full` are built from the HI4PI HEALPix data (CDS J/A+A/594/A116)
+and are not on the server yet. Packs load in chunks of at most 8 MiB, with one copy in memory.
 
 ## How to cite
 

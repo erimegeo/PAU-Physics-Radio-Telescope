@@ -6,6 +6,55 @@ All notable changes to PAU Radio Telescope are recorded here, following
 the recording format, units, calibration or processing. The section of a release is published as
 its release notes and shown to users in the update dialog.
 
+## [0.5.0] - 2026-12-09
+
+### Added
+
+- Dish page: enter the one dish you use, with its name, diameter (0.3 to 100 m), f/D (0.20 to 1.00),
+  surface error (rms, mm), aperture efficiency and main-beam efficiency, defaults 4 m, 0.40, 8.0 mm,
+  0.55 and 0.7. The page shows the focal length, depth, beam width (θ ≈ 70 λ/D), gain, the surface
+  efficiency exp(−(4πε/λ)²) (Ruze 1966) and the recommended sky pack. The dish is saved on this
+  computer with the observation settings.
+- Data packs state which dishes they suit: "Suitable for dishes up to X m" (rounded down) and, for
+  the installed dish, "Recommended for your D m dish". A pack suits a dish when the app can smooth
+  it to the dish's beam, that is when the kernel √(θ_b² − θ_p²) is at least 2.3548 grid steps, where
+  θ_b = 70 λ/D is the dish's beam and θ_p the pack's resolution. The limits are 4.3 m for
+  `hi4pi-sky` (2.5°), 19.1 m for `hi4pi-sky-fine` (0.5°) and 36.9 m for `hi4pi-sky-full` (16.2′, the
+  full resolution of HI4PI; HI4PI Collaboration 2016, A&A 594, A116).
+- Data packs can be imported from a file with a file dialog, and a download can be cancelled.
+  Cancelling is shown as a note, not as an error.
+
+### Changed
+
+- The dish geometry tool is now the dish calculator, opened from the Dish page. It starts from the
+  saved dish, never changes it, and has a Back to Dish button; the rib cutting table and its CSV
+  export are unchanged.
+- Live starts with the saved dish. Its own fields (site, device, feed, LNA, SDR, gain) are
+  remembered only after a recording has started successfully.
+- Live and Processing use the recommended installed pack when none is chosen, and the suggested
+  reference direction is taken from it.
+- The sidebar no longer names a 4 m dish, since the dish is set on the Dish page.
+- Processing starts with η from the main-beam efficiency of the ON recording. The CSV header says
+  "(dish setting of the observation; recordings made before 0.5.0 assume 0.7)" or "(entered for
+  this run)".
+- Data pack downloads run in the background and show "Downloading… 42 %" with Cancel. The file
+  streams to disk from a signed link and resumes after an interruption instead of starting again.
+- Packs are read in pieces of at most 8 MiB, with one copy in memory and one SHA-256 check, so
+  packs of several gigabytes can be installed.
+- The data packs storage bucket accepts files up to 4 GiB, and the upload script sends packs above
+  50 MiB, or any pack with `--resumable`, in resumable 6 MiB chunks with a streaming SHA-256 and
+  bounded retries.
+
+### Recorded data
+
+- `hardware` in `meta.json` now stores the dish's f/D, surface error (rms), aperture efficiency and
+  main-beam efficiency next to the diameter. Recordings made before 0.5.0 lack them and are read as
+  the defaults (f/D 0.40, 8.0 mm, 0.55, 0.7).
+- Processing takes η from the recording, so the same recording gives the same T_B on any computer;
+  an η typed on the processing page applies to that run only and is written to the CSV.
+- Nothing else in the format changed. The `hi4pi-sky-fine` and `hi4pi-sky-full` packs are built
+  from the HI4PI HEALPix data and are not on the server yet.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added
