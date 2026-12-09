@@ -36,6 +36,10 @@ describe("initialForm", () => {
     const bare = initialForm(600, "");
     expect([bare.calibration, bare.lineWindow, bare.pack]).toEqual(["manual", "manual", ""]);
   });
+
+  it("starts eta from the efficiency recorded with the observation", () => {
+    expect(initialForm(600, "", 0.62).eta).toBe("0.62");
+  });
 });
 
 describe("buildRequest", () => {

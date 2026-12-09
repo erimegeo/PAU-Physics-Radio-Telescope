@@ -28,7 +28,7 @@ describe("processingCsv", () => {
       "# Reference: sky recording 44444444-4444-4444-8444-444444444444, spectra 0–300, 400–600",
       "# Calibration: Y factor; hot 55555555-5555-4555-8555-555555555555 spectra 0–60, T_hot 290 K; cold 66666666-6666-4666-8666-666666666666 spectra 0–60, T_cold 10 K; T_sys = 150.00 K, T_rx = 140.00 K",
       "# Flagging: k = 5, window 61 spectra; 12.50 % flagged",
-      "# Main-beam efficiency eta = 0.7 (assumed team value)",
+      "# Main-beam efficiency eta = 0.7 (dish setting recorded with the observation)",
       "# Baseline: degree 1; line window -60.000 to 140.000 km/s (manual)",
       "# Rotation constants: R0 = 8.5 kpc, V0 = 220 km/s (IAU: 8.5 kpc, 220 km/s (Kerr and Lynden-Bell 1986)); tangent smoothing 2.5 km/s",
       `# Data pack: hi4pi-sky v1, SHA-256 ${"ab".repeat(32)}, effective resolution 10.00°`,
@@ -80,8 +80,7 @@ describe("processingCsv", () => {
     };
     const { header } = split(processingCsv(META, run));
     expect(header).toContain("# Calibration: manual T_sys 150 K; System temperature on the load = 150.00 K, T_rx = 140.00 K");
-    expect(header).toContain("# Main-beam efficiency eta = 0.8\n");
-    expect(header).not.toContain("assumed team value");
+    expect(header).toContain("# Main-beam efficiency eta = 0.8 (entered for this run)\n");
     expect(header).not.toContain("attribution");
   });
 

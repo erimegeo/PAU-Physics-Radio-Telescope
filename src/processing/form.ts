@@ -102,7 +102,7 @@ export const CONSTANTS: Record<ConstantsPreset, { r0Kpc: number; v0Kms: number; 
 export const NUMBER_MESSAGE = "Enter a number (for example 45 or 0.5).";
 
 /** Defaults for a recording of `spectrumCount` spectra: the whole file as ON and no reference yet. */
-export function initialForm(spectrumCount: number, pack: string): ProcessingForm {
+export function initialForm(spectrumCount: number, pack: string, eta: number = DEFAULT_PARAMS.eta): ProcessingForm {
   return {
     targetL: "",
     targetB: "",
@@ -123,7 +123,7 @@ export function initialForm(spectrumCount: number, pack: string): ProcessingForm
     tHot: formatInput(DEFAULT_Y_FACTOR.tHotK),
     tCold: formatInput(DEFAULT_Y_FACTOR.tColdK),
     pack,
-    eta: formatInput(DEFAULT_PARAMS.eta),
+    eta: formatInput(eta),
     baselineDegree: formatInput(DEFAULT_PARAMS.baselineDegree),
     lineWindow: pack ? "auto" : "manual",
     vMin: "",

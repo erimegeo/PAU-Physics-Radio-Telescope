@@ -6,14 +6,14 @@
 
 import { formatNumber } from "../lib/format";
 import { sourceLabel, type ObservationMeta, type PackSky, type SourceKind } from "../lib/observation";
-import { DEFAULT_PARAMS, type CalibrationRequest, type ReferenceRequest, type SpectrumRange } from "./api";
+import { type CalibrationRequest, type ReferenceRequest, type SpectrumRange } from "./api";
 import { CONSTANTS } from "./form";
 import { gridOf, type Run } from "./plotData";
 
 export const CSV_COLUMNS = ["v_lsr_kms", "coverage", "a", "b", "baseline_k", "t_a_k", "t_b_k", "model_t_b_k", "residual_k"];
 
 /** The observation as the header names it. */
-export type CsvObservation = Pick<ObservationMeta, "id" | "targetName" | "startedAt" | "source" | "synthetic">;
+export type CsvObservation = Pick<ObservationMeta, "id" | "targetName" | "startedAt" | "source" | "synthetic" | "hardware">;
 
 /** A recording's source as the app names it, the sky pack with its version: "Synthetic · hi4pi-sky v1 sky". */
 export function sourceName(source: SourceKind, sky: PackSky | null | undefined): string {
@@ -85,7 +85,7 @@ export function processingCsv(observation: CsvObservation, run: Run): string {
     `Reference: ${referenceText(request.reference, request.calibration)}`,
     `Calibration: ${calibrationText(request.calibration)}; ${request.reference.kind === "load" ? "System temperature on the load" : "T_sys"} = ${formatNumber(result.tSysK, 2)} K${result.tRxK === null ? "" : `, T_rx = ${formatNumber(result.tRxK, 2)} K`}`,
     `Flagging: k = ${params.maskK}, window ${params.maskWindow} spectra; ${formatNumber(result.flaggedFraction * 100, 2)} % flagged`,
-    `Main-beam efficiency eta = ${params.eta}${params.eta === DEFAULT_PARAMS.eta ? " (assumed team value)" : ""}`,
+    `Main-beam efficiency eta = ${params.eta} (${params.eta === observation.hardware.mainBeamEfficiency ? "dish setting recorded with the observation" : "entered for this run"})`,
     `Baseline: degree ${params.baselineDegree}; line window ${velocity(lo)} to ${velocity(hi)} km/s (${params.lineWindowKms ? "manual" : "from the sky model"})`,
     `Rotation constants: R0 = ${params.r0Kpc} kpc, V0 = ${params.v0Kms} km/s${preset ? ` (${preset.label})` : ""}; tangent smoothing ${params.tangentSmoothingKms} km/s`,
     ...tangentText(run),

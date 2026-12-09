@@ -122,7 +122,7 @@ export function ProcessingPage() {
       .then(({ file, unreadable }) => {
         if (!current || !meta) return;
         const cubes = packs.filter((pack) => pack.kind === "hi-cube").map((pack) => pack.name);
-        const restored = file ? formFromRequest(file.request, context.count) : initialForm(meta.spectrumCount, cubes[0] ?? "");
+        const restored = file ? formFromRequest(file.request, context.count) : initialForm(meta.spectrumCount, cubes[0] ?? "", meta.hardware.mainBeamEfficiency);
         const notes = unreadable ? ["The saved processing could not be read; starting from defaults."] : [];
         // A pack removed since is dropped, so the select and the request agree; the run is then redone.
         const dropped = restored.pack !== "" && !cubes.includes(restored.pack);
