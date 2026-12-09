@@ -85,7 +85,7 @@ export function processingCsv(observation: CsvObservation, run: Run): string {
     `Reference: ${referenceText(request.reference, request.calibration)}`,
     `Calibration: ${calibrationText(request.calibration)}; ${request.reference.kind === "load" ? "System temperature on the load" : "T_sys"} = ${formatNumber(result.tSysK, 2)} K${result.tRxK === null ? "" : `, T_rx = ${formatNumber(result.tRxK, 2)} K`}`,
     `Flagging: k = ${params.maskK}, window ${params.maskWindow} spectra; ${formatNumber(result.flaggedFraction * 100, 2)} % flagged`,
-    `Main-beam efficiency eta = ${params.eta} (${params.eta === observation.hardware.mainBeamEfficiency ? "dish setting recorded with the observation" : "entered for this run"})`,
+    `Main-beam efficiency eta = ${params.eta} (${params.eta === observation.hardware.mainBeamEfficiency ? "dish setting of the observation; recordings made before 0.5.0 assume 0.7" : "entered for this run"})`,
     `Baseline: degree ${params.baselineDegree}; line window ${velocity(lo)} to ${velocity(hi)} km/s (${params.lineWindowKms ? "manual" : "from the sky model"})`,
     `Rotation constants: R0 = ${params.r0Kpc} kpc, V0 = ${params.v0Kms} km/s${preset ? ` (${preset.label})` : ""}; tangent smoothing ${params.tangentSmoothingKms} km/s`,
     ...tangentText(run),
