@@ -446,7 +446,7 @@ impl PacksState {
                 received = 0;
             }
             // Truncated by the open options, not `set_len`: Windows opens append handles without the
-            // write-data access `set_len` needs, and the tests run only on macOS and Linux.
+            // write-data access `set_len` needs (the Test workflow runs these tests on Windows).
             let mut file = fs::OpenOptions::new()
                 .create(true)
                 .write(true)

@@ -32,5 +32,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
 
       - run: pnpm install --frozen-lockfile
-      - run: cargo test --workspace
+      # --no-fail-fast: one failing test binary must not hide the results of the others.
+      - run: cargo test --workspace --no-fail-fast
       - run: pnpm test
+      - run: pnpm exec tsc --noEmit -p tsconfig.json
