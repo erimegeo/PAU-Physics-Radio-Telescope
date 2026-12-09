@@ -2452,7 +2452,7 @@ dependencies = [
 
 [[package]]
 name = "pau-radio-telescope"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "gethostname",
  "percent-encoding",
@@ -2905,7 +2905,7 @@ dependencies = [
 
 [[package]]
 name = "rt-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2913,7 +2913,7 @@ dependencies = [
 
 [[package]]
 name = "rt-observe"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rt-core",
  "serde",
