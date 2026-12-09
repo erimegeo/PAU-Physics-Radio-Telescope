@@ -234,7 +234,7 @@ pub fn load_hi_cube(dir: &Path, name: &str) -> Result<HiCube, CommandError> {
     let mut hasher = Sha256::new();
     hasher.update(&head);
 
-    let mut data = Vec::with_capacity(count);
+    let mut data = value_buffer(name, count)?;
     let mut buf = vec![0u8; READ_CHUNK_BYTES.min(2 * count)];
     while data.len() < count {
         let n = buf.len().min(2 * (count - data.len()));
@@ -246,6 +246,18 @@ pub fn load_hi_cube(dir: &Path, name: &str) -> Result<HiCube, CommandError> {
         return fail(format!("Data pack \"{name}\" does not match its install record; install it again."));
     }
     HiCube::from_parts(header, data).map_err(|e| unusable(&e))
+}
+
+/// Room for the `count` values of pack `name`; an allocation that fails is an error, not an abort.
+fn value_buffer(name: &str, count: usize) -> Result<Vec<u16>, CommandError> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(count).map_err(|_| {
+        let gb = 2.0 * count as f64 / 1e9;
+        CommandError::Message(format!(
+            "Not enough memory to load the data pack \"{name}\" ({gb:.1} GB); close other programs or use a smaller pack."
+        ))
+    })?;
+    Ok(data)
 }
 
 fn read_record(dir: &Path, name: &str) -> Result<InstalledPack, CommandError> {
@@ -929,6 +941,13 @@ mod tests {
         bytes.extend([0, 0]);
         fs::write(state.dir.join("hi4pi-sky.rtpack"), &bytes).unwrap();
         assert!(message(load_hi_cube(&state.dir, "hi4pi-sky").unwrap_err()).contains("size"));
+    }
+
+    #[test]
+    fn a_pack_too_large_for_memory_is_an_error_not_an_abort() {
+        let error = message(value_buffer("hi4pi-sky-full", usize::MAX).unwrap_err());
+        assert!(error.starts_with("Not enough memory to load the data pack \"hi4pi-sky-full\""), "{error}");
+        assert_eq!(value_buffer("hi4pi-sky", 3).unwrap().capacity(), 3);
     }
 
     #[test]
