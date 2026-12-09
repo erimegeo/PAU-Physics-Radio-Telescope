@@ -227,15 +227,17 @@ test("12. the upload script sends a pack in resumable chunks and registers it", 
 });
 
 // A stand-in server that forwards everything to the local stack except the TUS endpoint, which it
-// answers badly (mode "no-offset": 204 without Upload-Offset; mode "bad-location": no Location).
+// answers badly: "no-offset" 204 without Upload-Offset, "empty-offset" with an empty one, "stuck" a
+// success that never advances the offset, "bad-location" no Location.
 async function brokenTusServer(mode) {
+  const offset = { "no-offset": {}, "empty-offset": { "Upload-Offset": "" }, stuck: { "Upload-Offset": "0" } }[mode] ?? {};
   const server = createServer(async (req, res) => {
     if (req.url.startsWith("/storage/v1/upload/resumable")) {
       req.resume();
       if (req.method === "POST") {
         res.writeHead(201, mode === "bad-location" ? {} : { Location: `/storage/v1/upload/resumable/fake` });
       } else {
-        res.writeHead(204);
+        res.writeHead(req.method === "HEAD" ? 200 : 204, offset);
       }
       return res.end();
     }
@@ -251,9 +253,16 @@ async function brokenTusServer(mode) {
   return server;
 }
 
-for (const mode of ["no-offset", "bad-location"]) {
+const BROKEN = {
+  "no-offset": { version: 72, error: /invalid Upload-Offset \(null\)/ },
+  "bad-location": { version: 73, error: /unusable upload location/ },
+  "empty-offset": { version: 74, error: /invalid Upload-Offset \(\)/ },
+  // Retried with backoff (1 + 2 + 4 + 8 s) until the attempts run out.
+  stuck: { version: 75, error: /Upload failed at byte 0/ },
+};
+for (const [mode, { version, error }] of Object.entries(BROKEN)) {
   test(`13. the upload script refuses a resumable upload when the server answers badly (${mode})`, async () => {
-    const json = JSON.stringify({ name: NAME, version: 72 + (mode === "no-offset" ? 0 : 1), kind: "hi-cube", source: { license: "x", attribution: "x" } });
+    const json = JSON.stringify({ name: NAME, version, kind: "hi-cube", source: { license: "x", attribution: "x" } });
     const padded = Buffer.from(json.padEnd(Math.ceil((json.length + 12) / 8) * 8 - 12, " "));
     const head = Buffer.alloc(12);
     head.write("RTPACK1\n");
@@ -264,8 +273,10 @@ for (const mode of ["no-offset", "bad-location"]) {
     try {
       await writeFile(file, Buffer.concat([head, padded, randomBytes(1000)]));
       const env = { ...process.env, SUPABASE_URL: `http://127.0.0.1:${server.address().port}` };
-      await assert.rejects(promisify(execFile)(process.execPath, ["supabase/scripts/upload-data-pack.mjs", file, "--resumable"], { env }), /Upload failed|Upload-Offset|location/);
-      const rows = await service.from("data_packs").select("id").eq("name", NAME).in("version", [72, 73]);
+      // A script that loops instead of failing is killed and fails the test.
+      const run = promisify(execFile)(process.execPath, ["supabase/scripts/upload-data-pack.mjs", file, "--resumable"], { env, timeout: 60_000 });
+      await assert.rejects(run, error);
+      const rows = await service.from("data_packs").select("id").eq("name", NAME).eq("version", version);
       assert.equal(rows.data.length, 0);
     } finally {
       server.close();

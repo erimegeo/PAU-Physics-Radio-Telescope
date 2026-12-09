@@ -103,8 +103,10 @@ async function uploadResumable() {
   if (!location.includes(marker) || location.endsWith(marker)) fail(`Upload failed: the server sent an unusable upload location ("${location}").`);
   const uploadUrl = `${base}/${location.slice(location.indexOf(marker) + marker.length)}`;
   const readOffset = (response) => {
-    const value = Number(response.headers.get("upload-offset") ?? NaN);
-    if (!Number.isInteger(value) || value < 0 || value > size) fail(`Upload failed: the server sent an invalid Upload-Offset (${response.headers.get("upload-offset")}).`);
+    const header = response.headers.get("upload-offset");
+    // Digits only: Number("") and Number(" ") are 0.
+    const value = /^\d+$/.test(header ?? "") ? Number(header) : NaN;
+    if (!Number.isSafeInteger(value) || value > size) fail(`Upload failed: the server sent an invalid Upload-Offset (${header}).`);
     return value;
   };
   const buffer = Buffer.alloc(CHUNK);
@@ -126,10 +128,15 @@ async function uploadResumable() {
       response = { ok: false, status: error.message };
     }
     if (response.ok) {
-      offset = readOffset(response);
-      chunks += 1;
-      failures = 0;
-      continue;
+      const next = readOffset(response);
+      if (next > offset) {
+        offset = next;
+        chunks += 1;
+        failures = 0;
+        continue;
+      }
+      // A success that stores nothing would otherwise repeat forever; it counts as a failure.
+      response = { ok: false, status: `${response.status} without progress` };
     }
     // Permanent client errors fail at once. 409 (offset mismatch) and 423 (locked) are retried
     // after a HEAD, as are 5xx and network errors.
