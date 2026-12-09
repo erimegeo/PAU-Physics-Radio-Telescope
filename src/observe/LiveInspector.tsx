@@ -84,7 +84,7 @@ type Props = {
   reference: ReferenceState;
   /** Sets the target to a suggested direction and flags the recording as a reference. */
   onTrackReference: (suggestion: ReferenceSuggestion) => void;
-  /** The dish in the saved settings, shown read-only; the Dish page changes it. */
+  /** The dish shown read-only: the running recording's, else the saved one, which the Dish page changes. */
   dish: Hardware;
   /** Beam width of that dish at the HI line [deg]; `null` until computed. */
   beamDeg: number | null;

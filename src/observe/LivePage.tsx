@@ -137,7 +137,9 @@ export function LivePage() {
     if (insideTauri()) packsList().then(setInstalledPacks, () => setInstalledPacks([]));
   }, []);
 
-  const hardware = settings?.hardware ?? null;
+  const recording = recorder.recording;
+  // The dish of the running recording, else the saved one: the Dish page may change it during a recording.
+  const hardware = recording?.info.setup.hardware ?? settings?.hardware ?? null;
   useEffect(() => {
     if (!hardware) return;
     let cancelled = false;
@@ -159,7 +161,6 @@ export function LivePage() {
     if (form && synthetic && settings) remembered = { form, synthetic, settings, skyPicked };
   }, [form, synthetic, settings, skyPicked]);
 
-  const recording = recorder.recording;
   const shown = recorder.lastRecording;
   const latest = shown?.latest ?? null;
   const locked = recording !== null || starting;
@@ -244,7 +245,7 @@ export function LivePage() {
     setStopping(false);
   };
 
-  if (!form || !synthetic || !settings) {
+  if (!form || !synthetic || !settings || !hardware) {
     return (
       <div className="live-loading">
         {failure ? (
@@ -306,7 +307,7 @@ export function LivePage() {
           starting={starting}
           stopping={stopping}
           components={synthetic.components.length}
-          sky={skyPack ? skyNote(skyPack, settings.hardware.mainBeamEfficiency) : null}
+          sky={skyPack ? skyNote(skyPack, hardware.mainBeamEfficiency) : null}
           skyName={skyPack?.name ?? null}
           onStart={start}
           onStop={stop}
@@ -325,7 +326,7 @@ export function LivePage() {
           packs={packs}
           reference={reference}
           onTrackReference={trackReference}
-          dish={settings.hardware}
+          dish={hardware}
           beamDeg={beamDeg}
           onOpenDish={() => nav("dish")}
         />
