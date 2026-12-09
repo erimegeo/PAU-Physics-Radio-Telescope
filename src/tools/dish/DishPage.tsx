@@ -8,6 +8,9 @@ import { formatNumber } from "../../lib/format";
 import type { Hardware } from "../../lib/observation";
 import { useNav } from "../../nav";
 import { observeSettingsGet } from "../../observe/api";
+import type { PackRow } from "../../packs/packs";
+import { recommendRow } from "../../packs/suitability";
+import { usePacksContext } from "../../packs/usePacks";
 import { computeDish, DISH_CALCULATOR_ID, dishForm, saveDish, type DishErrors, type DishForm, type DishKey } from "./dish";
 
 const FIELDS: { key: DishKey; label: string; unit?: string; hint?: string; placeholder?: string }[] = [
@@ -33,9 +36,20 @@ type ViewProps = {
   onChange: (key: DishKey, value: string) => void;
   onSave: () => void;
   onOpenCalculator: () => void;
+  /** The Data packs row recommended for the saved dish; `null` without an HI sky pack. */
+  pack: { row: PackRow; serves: boolean } | null;
+  onOpenPacks: () => void;
 };
 
-export function DishView({ form, errors, output, failure, saving, note, onChange, onSave, onOpenCalculator }: ViewProps) {
+function packText(pack: ViewProps["pack"]): string {
+  if (!pack) return "No HI sky pack is installed or offered by the server.";
+  const state = pack.row.installed ? "installed" : "not installed";
+  return pack.serves
+    ? `Recommended sky pack: ${pack.row.name} (${state}).`
+    : `No sky pack is fine enough for this dish; ${pack.row.name} comes closest (${state}).`;
+}
+
+export function DishView({ form, errors, output, failure, saving, note, onChange, onSave, onOpenCalculator, pack, onOpenPacks }: ViewProps) {
   const derived: [string, string][] = output
     ? [
         ["Focal length", `${formatNumber(output.focalLengthM * 1000, 0)} mm`],
@@ -117,6 +131,20 @@ export function DishView({ form, errors, output, failure, saving, note, onChange
               <p className="field-hint">Of the saved dish, at the HI line (1420.406 MHz).</p>
             </section>
 
+            <section className="panel" aria-labelledby="dish-page-pack">
+              <h2 id="dish-page-pack">Sky model</h2>
+              <p>{packText(pack)}</p>
+              <p className="field-hint">
+                For the saved dish. Live observation and processing start with the best installed pack unless you choose
+                another.
+              </p>
+              <div className="actions">
+                <button type="button" className="btn" onClick={onOpenPacks}>
+                  Open Data packs
+                </button>
+              </div>
+            </section>
+
             <section className="panel" aria-labelledby="dish-page-calculator">
               <h2 id="dish-page-calculator">Design a new dish</h2>
               <p className="muted">
@@ -138,6 +166,7 @@ export function DishView({ form, errors, output, failure, saving, note, onChange
 
 export function DishPage() {
   const nav = useNav();
+  const packs = usePacksContext();
   const [form, setForm] = useState<DishForm | null>(null);
   /** The dish as saved; the derived values are computed from it. */
   const [saved, setSaved] = useState<Hardware | null>(null);
@@ -212,6 +241,8 @@ export function DishPage() {
       }}
       onSave={() => void save()}
       onOpenCalculator={() => nav(DISH_CALCULATOR_ID)}
+      pack={saved && recommendRow(packs.rows, saved.dishDiameterM)}
+      onOpenPacks={() => nav("packs")}
     />
   );
 }

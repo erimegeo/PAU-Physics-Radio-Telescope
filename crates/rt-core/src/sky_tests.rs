@@ -176,3 +176,12 @@ fn smoothing_kernel_follows_beam_profile() {
     }
     assert_eq!(smoothing_kernel_deg(&c, 10.0), None);
 }
+
+/// `src/packs/suitability.ts` tells which dishes a pack serves by the same rule: a 2.5° pack on a 1° grid
+/// serves dishes up to 4.30 m (σ_k = 1° at 4.302 m).
+#[test]
+fn pack_limit_matches_the_typescript_rule() {
+    let c = cube(1.0, 2.5, 1, |_, _, _| 0.0);
+    assert!(smoothing_kernel_deg(&c, beam_fwhm_deg(4.29, HI_REST_HZ)).is_some());
+    assert_eq!(smoothing_kernel_deg(&c, beam_fwhm_deg(4.31, HI_REST_HZ)), None);
+}

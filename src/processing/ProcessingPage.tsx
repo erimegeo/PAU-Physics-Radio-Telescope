@@ -26,7 +26,7 @@ import {
   type TangentPoint,
 } from "./api";
 import { csvFileName, processingCsv } from "./csv";
-import { buildRequest, CONSTANTS, errorStep, formFromRequest, initialForm, targetOf, type ConstantsPreset, type ProcessingForm, type RequestContext } from "./form";
+import { buildRequest, CONSTANTS, defaultPack, errorStep, formFromRequest, initialForm, targetOf, type ConstantsPreset, type ProcessingForm, type RequestContext } from "./form";
 import { DEFAULT_OVERLAYS, type Run, type Stage } from "./plotData";
 import { ProcessingInspector, type SuggestionState } from "./ProcessingInspector";
 import { ProcessingPlots, type View } from "./ProcessingPlots";
@@ -122,7 +122,9 @@ export function ProcessingPage() {
       .then(({ file, unreadable }) => {
         if (!current || !meta) return;
         const cubes = packs.filter((pack) => pack.kind === "hi-cube").map((pack) => pack.name);
-        const restored = file ? formFromRequest(file.request, context.count) : initialForm(meta.spectrumCount, cubes[0] ?? "", meta.hardware.mainBeamEfficiency);
+        const restored = file
+          ? formFromRequest(file.request, context.count)
+          : initialForm(meta.spectrumCount, defaultPack(packs, meta.hardware.dishDiameterM), meta.hardware.mainBeamEfficiency);
         const notes = unreadable ? ["The saved processing could not be read; starting from defaults."] : [];
         // A pack removed since is dropped, so the select and the request agree; the run is then redone.
         const dropped = restored.pack !== "" && !cubes.includes(restored.pack);

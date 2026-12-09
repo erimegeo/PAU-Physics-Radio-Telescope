@@ -17,6 +17,7 @@ import {
   type TargetFrame,
 } from "../lib/observation";
 import type { InstalledPack } from "../packs/api";
+import { recommendPack } from "../packs/suitability";
 import { observeSettingsGet, observeSettingsUpdate, type Settings, type StartRequest } from "./api";
 import { startRecording } from "./recorder";
 
@@ -174,6 +175,12 @@ export function liveSettings(setup: ObservationSetup): (current: Settings) => Se
 /** Form value of the sky choice: the pack and the exact file, so a changed pack is not chosen silently. */
 export function skyChoice(pack: InstalledPack): string {
   return `${pack.name}@${pack.sha256}`;
+}
+
+/** The sky until the user picks one: the installed pack recommended for the dish, else the built-in components. */
+export function defaultSky(packs: InstalledPack[], diameterM: number): string {
+  const best = recommendPack(packs, diameterM);
+  return best ? skyChoice(best.pack) : "";
 }
 
 /** The installed HI cube the form chose; `undefined` for the built-in components or a pack that is gone or changed. */

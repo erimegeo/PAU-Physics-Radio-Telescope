@@ -10,6 +10,7 @@ import {
   belowHorizonWarning,
   buildRequest,
   chosenPack,
+  defaultSky,
   HI_REST_MHZ,
   initialForm,
   liveSettings,
@@ -122,6 +123,15 @@ describe("pack sky", () => {
     expect(chosenPack(chosen, [])).toBeUndefined();
     const changed = { ...PACK, sha256: "ef".repeat(32) };
     expect(buildRequest(chosen, SETTINGS.hardware, DEFAULTS, null, [changed]).request?.synthetic).not.toHaveProperty("sky");
+  });
+
+  it("defaults to the installed pack recommended for the dish", () => {
+    const cube = (name: string, fwhmDeg: number, step: number, sizeBytes: number) =>
+      ({ ...PACK, name, sizeBytes, header: { resolution: { fwhmDeg }, grid: { dlDeg: step, dbDeg: step } } }) as InstalledPack;
+    const [sky, fine] = [cube("hi4pi-sky", 2.5, 1, 44_700_000), cube("hi4pi-sky-fine", 0.5, 0.25, 710_000_000)];
+    expect(defaultSky([fine, sky], 4)).toBe(skyChoice(sky));
+    expect(defaultSky([fine, sky], 10)).toBe(skyChoice(fine));
+    expect(defaultSky([], 4)).toBe("");
   });
 
   it("requires η above 0 and at most 1", () => {

@@ -25,6 +25,7 @@ import { LiveToolbar } from "./LiveToolbar";
 import {
   belowHorizonWarning,
   chosenPack,
+  defaultSky,
   initialForm,
   skyNote,
   startLive,
@@ -43,9 +44,9 @@ import { useReferenceSuggestion } from "./useReferenceSuggestion";
 
 /**
  * The form outlives the page, so returning to it during a recording shows the settings in use. The saved
- * settings are kept too, so the page shows at once while they are read again.
+ * settings are kept too, so the page shows at once while they are read again. `skyPicked`: the user chose the sky.
  */
-let remembered: { form: LiveForm; synthetic: SyntheticParams; settings: Settings } | null = null;
+let remembered: { form: LiveForm; synthetic: SyntheticParams; settings: Settings; skyPicked: boolean } | null = null;
 
 function OutcomeBanner({ outcome }: { outcome: Outcome }) {
   const nav = useNav();
@@ -99,6 +100,7 @@ export function LivePage() {
   const [settings, setSettings] = useState<Settings | null>(remembered?.settings ?? null);
   const [beamDeg, setBeamDeg] = useState<number | null>(null);
   const [synthetic, setSynthetic] = useState<SyntheticParams | null>(remembered?.synthetic ?? null);
+  const [skyPicked, setSkyPicked] = useState(remembered?.skyPicked ?? false);
   /** Installed data packs; `null` until listed. */
   const [installedPacks, setInstalledPacks] = useState<InstalledPack[] | null>(null);
   const packs = installedPacks ?? [];
@@ -154,13 +156,21 @@ export function LivePage() {
   }, [installedPacks, form]);
 
   useEffect(() => {
-    if (form && synthetic && settings) remembered = { form, synthetic, settings };
-  }, [form, synthetic, settings]);
+    if (form && synthetic && settings) remembered = { form, synthetic, settings, skyPicked };
+  }, [form, synthetic, settings, skyPicked]);
 
   const recording = recorder.recording;
   const shown = recorder.lastRecording;
   const latest = shown?.latest ?? null;
   const locked = recording !== null || starting;
+
+  // Until the user picks a sky, it is the installed pack recommended for the saved dish; a recording keeps its own.
+  useEffect(() => {
+    if (!form || !installedPacks || !hardware || skyPicked || locked) return;
+    const sky = defaultSky(installedPacks, hardware.dishDiameterM);
+    if (form.sky !== sky) setForm({ ...form, sky });
+  }, [form, installedPacks, hardware, skyPicked, locked]);
+
   const pointing = usePointing(form);
   const reference = useReferenceSuggestion(form, hardware?.dishDiameterM ?? null, packs, pointing);
   const live = useLiveRows(shown?.info.id ?? null, rowTarget(shown));
@@ -195,6 +205,7 @@ export function LivePage() {
   const horizonWarning = form ? belowHorizonWarning(form, skyPack, pointing.target?.belowHorizon === true) : null;
 
   const set = (key: FormKey) => (value: string) => {
+    if (key === "sky") setSkyPicked(true);
     setForm((current) => (current ? withField(current, key, value) : current));
     setErrors((current) => ({ ...current, [key]: undefined }));
   };

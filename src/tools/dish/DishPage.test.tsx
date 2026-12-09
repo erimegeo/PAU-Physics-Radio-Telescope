@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DishInput, DishOutput } from "../../lib/api";
 import type { Settings } from "../../observe/api";
+import type { PackRow } from "../../packs/packs";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args), isTauri: () => true }));
@@ -73,6 +74,8 @@ function view(overrides: Partial<Parameters<typeof DishView>[0]> = {}) {
       onChange={() => undefined}
       onSave={() => undefined}
       onOpenCalculator={() => undefined}
+      pack={null}
+      onOpenPacks={() => undefined}
       {...overrides}
     />,
   );
@@ -97,6 +100,19 @@ describe("DishPage", () => {
     }
     expect(html.match(/<input /g)).toHaveLength(6);
     expect(html).toContain("Open dish calculator");
+  });
+
+  it("names the sky pack recommended for the saved dish and whether it is installed", () => {
+    const row = (name: string, installed: boolean) => ({ name, installed: installed ? {} : null, server: {} }) as PackRow;
+    expect(view({ pack: { row: row("hi4pi-sky", true), serves: true } })).toContain("Recommended sky pack: hi4pi-sky (installed).");
+    expect(view({ pack: { row: row("hi4pi-sky-fine", false), serves: true } })).toContain(
+      "Recommended sky pack: hi4pi-sky-fine (not installed).",
+    );
+    expect(view({ pack: { row: row("hi4pi-sky-full", false), serves: false } })).toContain(
+      "No sky pack is fine enough for this dish; hi4pi-sky-full comes closest (not installed).",
+    );
+    expect(view()).toContain("No HI sky pack is installed or offered by the server.");
+    expect(view()).toContain("Open Data packs");
   });
 
   it("computes the derived values of the saved dish with the calculator's rib count, hub and step", async () => {

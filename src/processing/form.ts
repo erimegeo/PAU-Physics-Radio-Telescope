@@ -6,6 +6,8 @@
 
 import { formatInput, parseNumber } from "../lib/format";
 import type { MountMode } from "../lib/observation";
+import type { InstalledPack } from "../packs/api";
+import { recommendPack } from "../packs/suitability";
 import { DEFAULT_PARAMS, DEFAULT_Y_FACTOR, type CalibrationRequest, type ProcessRequest, type ReferenceRequest, type SpectrumRange } from "./api";
 
 export type ReferenceKind = "" | "sky" | "load" | "same";
@@ -100,6 +102,11 @@ export const CONSTANTS: Record<ConstantsPreset, { r0Kpc: number; v0Kms: number; 
 };
 
 export const NUMBER_MESSAGE = "Enter a number (for example 45 or 0.5).";
+
+/** The pack of a new form: the installed pack recommended for the recording's dish, else none. */
+export function defaultPack(packs: InstalledPack[], diameterM: number): string {
+  return recommendPack(packs, diameterM)?.pack.name ?? "";
+}
 
 /** Defaults for a recording of `spectrumCount` spectra: the whole file as ON and no reference yet. */
 export function initialForm(spectrumCount: number, pack: string, eta: number = DEFAULT_PARAMS.eta): ProcessingForm {

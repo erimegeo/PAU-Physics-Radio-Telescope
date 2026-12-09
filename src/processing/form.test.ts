@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import file from "../../src-tauri/tests/fixtures/processing-file.json";
+import type { InstalledPack } from "../packs/api";
 import type { ProcessRequest } from "./api";
 import { DEFAULT_PARAMS } from "./api";
 import {
   buildRequest,
   CONSTANTS,
+  defaultPack,
   errorStep,
   formatRanges,
   formFromRequest,
@@ -24,6 +26,17 @@ const SKY: Partial<ProcessingForm> = { referenceKind: "sky", referenceId: "sky" 
 function build(patch: Partial<ProcessingForm>, context = TRACKING, pack = "hi4pi-sky") {
   return buildRequest({ ...initialForm(600, pack), ...patch }, context);
 }
+
+describe("defaultPack", () => {
+  it("is the installed pack recommended for the recording's dish", () => {
+    const cube = (name: string, fwhmDeg: number, step: number, sizeBytes: number) =>
+      ({ name, kind: "hi-cube", sizeBytes, header: { resolution: { fwhmDeg }, grid: { dlDeg: step, dbDeg: step } } }) as InstalledPack;
+    const [sky, fine] = [cube("hi4pi-sky", 2.5, 1, 44_700_000), cube("hi4pi-sky-fine", 0.5, 0.25, 710_000_000)];
+    expect(defaultPack([fine, sky], 4)).toBe("hi4pi-sky");
+    expect(defaultPack([fine, sky], 10)).toBe("hi4pi-sky-fine");
+    expect(defaultPack([], 10)).toBe("");
+  });
+});
 
 describe("initialForm", () => {
   it("takes the whole file as ON, chooses no reference and fits to the pack when there is one", () => {

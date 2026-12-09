@@ -18,7 +18,14 @@ const header = {
 const installed = { name: "hi4pi-sky", version: 1, kind: "hi-cube", sizeBytes: 44_700_000, header } as unknown as InstalledPack;
 const server = { name: "hi4pi-sky", version: 2, kind: "hi-cube", sizeBytes: 44_700_000, header, license: "CC BY 4.0", attribution: ATTRIBUTION } as unknown as ServerPack;
 
-function view(overrides: Partial<Packs>) {
+const fine = {
+  ...server,
+  name: "hi4pi-sky-fine",
+  sizeBytes: 710_000_000,
+  header: { ...(header as object), name: "hi4pi-sky-fine", grid: { dlDeg: 0.25, dbDeg: 0.25 }, resolution: { fwhmDeg: 0.5 } },
+} as ServerPack;
+
+function view(overrides: Partial<Packs>, diameterM: number | null = null) {
   const packs: Packs = {
     rows: mergePacks([installed], [server]),
     dataUpdate: true,
@@ -34,7 +41,7 @@ function view(overrides: Partial<Packs>) {
     importFile: async () => undefined,
     ...overrides,
   };
-  return renderToStaticMarkup(<PacksView packs={packs} />);
+  return renderToStaticMarkup(<PacksView packs={packs} diameterM={diameterM} />);
 }
 
 describe("PacksView", () => {
@@ -55,6 +62,7 @@ describe("PacksView", () => {
     expect(html).toContain("cannot use this kind");
     expect(html).not.toContain(">Install<");
     expect(html).not.toContain("Resolution");
+    expect(html).not.toContain("Suitable for");
   });
   it("offers Reinstall when the server differs, and a CC BY change note", () => {
     const html = view({ rows: mergePacks([installed], [{ ...server, version: 1, sha256: "other" } as ServerPack]) });
@@ -78,6 +86,26 @@ describe("PacksView", () => {
     const html = view({ canInstall: false });
     expect(html).toContain("needs the desktop app");
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Import from file…/);
+  });
+  it("says which dishes each HI cube serves and recommends one for the saved dish", () => {
+    const html = view({}, 4);
+    expect(html).toContain("Suitable for dishes up to 4.3 m");
+    expect(html).toContain("Recommended for your 4 m dish");
+    expect(html).not.toContain("is not installed");
+    expect(html).not.toContain("fine enough");
+    expect(view({})).not.toContain("Recommended");
+  });
+  it("says when the pack recommended for the dish is not installed", () => {
+    const html = view({ rows: mergePacks([installed], [server, fine]) }, 10);
+    expect(html).toContain("Suitable for dishes up to 19.1 m");
+    expect(html).toMatch(/aria-label="hi4pi-sky-fine".*Recommended for your 10 m dish/);
+    expect(html).not.toMatch(/aria-label="hi4pi-sky".*Recommended.*aria-label="hi4pi-sky-fine"/);
+    expect(html).toContain("The pack recommended for your 10 m dish, hi4pi-sky-fine, is not installed.");
+  });
+  it("warns when no pack is fine enough for the dish", () => {
+    const html = view({}, 50);
+    expect(html).toContain("Recommended for your 50 m dish");
+    expect(html).toContain("No pack is fine enough for your 50 m dish; hi4pi-sky comes closest.");
   });
   it("shows no server text when the server side is empty", () => {
     expect(view({ rows: [], dataUpdate: false })).not.toContain("Could not read");

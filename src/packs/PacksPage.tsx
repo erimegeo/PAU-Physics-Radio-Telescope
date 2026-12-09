@@ -1,9 +1,12 @@
 /** Data packs: reference data such as the HI sky model, installed from the server or from a file. */
 
-import { useRef, useState } from "react";
-import { formatBytes, formatNumber } from "../lib/format";
+import { useEffect, useRef, useState } from "react";
+import { insideTauri } from "../lib/api";
+import { formatBytes, formatInput, formatNumber } from "../lib/format";
+import { observeSettingsGet } from "../observe/api";
 import type { PackHeader } from "./api";
 import type { PackRow, PackStatus } from "./packs";
+import { maxDishDiameterM, recommendRow } from "./suitability";
 import { usePacksContext, type Packs } from "./usePacks";
 
 const STATUS_TEXT: Record<PackStatus, string> = {
@@ -31,7 +34,8 @@ export function resolutionLines(header: PackHeader): string[] {
   ];
 }
 
-function PackCard({ row, packs }: { row: PackRow; packs: Packs }) {
+/** `recommendedFor`: the saved dish's diameter when this pack is the one recommended for it. */
+function PackCard({ row, packs, recommendedFor }: { row: PackRow; packs: Packs; recommendedFor: number | null }) {
   const [confirming, setConfirming] = useState(false);
   const { installed, server } = row;
   const shown = installed?.header ?? server?.header ?? null;
@@ -44,6 +48,7 @@ function PackCard({ row, packs }: { row: PackRow; packs: Packs }) {
   const idle = packs.canInstall && !packs.recording && working === undefined;
   const canDownload = known && server !== null && row.status !== "upToDate" && row.status !== "localOnly";
   const lines = known && shown ? resolutionLines(shown) : [];
+  if (shown && lines.length > 0) lines.push(`Suitable for dishes up to ${formatNumber(maxDishDiameterM(shown), 1)} m`);
   const size = installed?.sizeBytes ?? server?.sizeBytes;
 
   return (
@@ -51,6 +56,7 @@ function PackCard({ row, packs }: { row: PackRow; packs: Packs }) {
       <header className="pack-head">
         <h2>{row.name}</h2>
         <span className={row.status === "update" ? "update-pill" : "pack-status"}>{STATUS_TEXT[row.status]}</span>
+        {recommendedFor !== null && <span className="tag">Recommended for your {formatInput(recommendedFor)} m dish</span>}
       </header>
       <dl className="pack-facts">
         <dt>Kind</dt>
@@ -124,8 +130,11 @@ function PackCard({ row, packs }: { row: PackRow; packs: Packs }) {
   );
 }
 
-export function PacksView({ packs }: { packs: Packs }) {
+/** `diameterM`: the saved dish's diameter; `null` while it is read or outside the desktop app. */
+export function PacksView({ packs, diameterM }: { packs: Packs; diameterM: number | null }) {
   const picker = useRef<HTMLInputElement>(null);
+  const recommended = diameterM === null ? null : recommendRow(packs.rows, diameterM);
+  const dish = `your ${formatInput(diameterM ?? 0)} m dish`;
   return (
     <div className="tool packs">
       <header className="tool-head">
@@ -141,6 +150,17 @@ export function PacksView({ packs }: { packs: Packs }) {
       {packs.canInstall && packs.recording && (
         <p className="banner" role="note">
           {RECORDING_NOTE}
+        </p>
+      )}
+      {recommended && !recommended.serves && (
+        <p className="banner warn" role="note">
+          No pack is fine enough for {dish}; {recommended.row.name} comes closest. With it the sky model is smoother than the
+          sky the dish sees.
+        </p>
+      )}
+      {recommended && !recommended.row.installed && (
+        <p className="banner" role="note">
+          The pack recommended for {dish}, {recommended.row.name}, is not installed.
         </p>
       )}
       {packs.serverError && (
@@ -179,12 +199,19 @@ export function PacksView({ packs }: { packs: Packs }) {
       {packs.rows.length === 0 ? (
         <p className="muted">No data packs yet.</p>
       ) : (
-        packs.rows.map((row) => <PackCard key={row.name} row={row} packs={packs} />)
+        packs.rows.map((row) => (
+          <PackCard key={row.name} row={row} packs={packs} recommendedFor={recommended?.row === row ? diameterM : null} />
+        ))
       )}
     </div>
   );
 }
 
 export function PacksPage() {
-  return <PacksView packs={usePacksContext()} />;
+  const [diameterM, setDiameterM] = useState<number | null>(null);
+  useEffect(() => {
+    // Without the settings the page still lists the packs, only without a recommendation.
+    if (insideTauri()) observeSettingsGet().then((settings) => setDiameterM(settings.hardware.dishDiameterM), () => undefined);
+  }, []);
+  return <PacksView packs={usePacksContext()} diameterM={diameterM} />;
 }
