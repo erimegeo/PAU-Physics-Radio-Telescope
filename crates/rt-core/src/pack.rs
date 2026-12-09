@@ -74,7 +74,7 @@ pub struct PackHeader {
 
 impl PackHeader {
     /// Number of values (`nb * nl * nv`); overflow and zero dimensions are errors.
-    fn count(&self) -> Result<usize, PackError> {
+    pub fn count(&self) -> Result<usize, PackError> {
         let (nb, nl, nv) = (self.grid.nb, self.grid.nl, self.velocity.nv);
         if nb == 0 || nl == 0 || nv == 0 {
             return Err(PackError::BadDimensions(format!(
@@ -264,11 +264,19 @@ impl HiCube {
     pub fn parse(bytes: &[u8]) -> Result<HiCube, PackError> {
         let (header, off) = read_header(bytes)?;
         let body = &bytes[off..];
-        let count = header.count()?;
-        if body.len() != 2 * count {
-            return Err(PackError::SizeMismatch { expected: count, found: body.len() / 2 });
-        }
         let data = body.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect();
+        if body.len() % 2 == 1 {
+            return Err(PackError::SizeMismatch { expected: header.count()?, found: body.len() / 2 + 1 });
+        }
+        Self::from_parts(header, data)
+    }
+
+    /// Build a cube from an already read header and its values (float16 bit patterns).
+    pub fn from_parts(header: PackHeader, data: Vec<u16>) -> Result<HiCube, PackError> {
+        let count = header.count()?;
+        if data.len() != count {
+            return Err(PackError::SizeMismatch { expected: count, found: data.len() });
+        }
         Ok(HiCube { header, data })
     }
 

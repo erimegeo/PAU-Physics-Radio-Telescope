@@ -7,11 +7,11 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use rt_core::pack::{HiCube, PackHeader};
+use rt_core::pack::{HiCube, PackError, PackHeader, read_header};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::State;
@@ -79,7 +79,11 @@ fn check_name(name: &str) -> Result<(), CommandError> {
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    hex(&Sha256::digest(bytes))
+}
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Writes `bytes` to `path` and flushes them to disk.
@@ -103,16 +107,59 @@ fn io_error(what: &str, error: std::io::Error) -> CommandError {
     CommandError::Message(format!("{what}: {error}"))
 }
 
-/// Reads and parses the installed pack `name` in `dir`, checking it against its install record.
+/// Largest header a pack may declare; a bound so a damaged length cannot cause a huge allocation.
+const MAX_HEADER_BYTES: usize = 1 << 20;
+/// Size of the buffer the pack body is streamed through.
+const READ_CHUNK_BYTES: usize = 8 << 20;
+
+/// Reads the installed pack `name` in `dir`, hashing every byte and checking it against its install
+/// record. The body is streamed straight into the value vector, so memory holds one copy of the pack.
 pub fn load_hi_cube(dir: &Path, name: &str) -> Result<HiCube, CommandError> {
     check_name(name)?;
     let record = read_record(dir, name)?;
-    let bytes = fs::read(dir.join(format!("{name}.rtpack")))
-        .map_err(|e| io_error(&format!("Data pack \"{name}\" cannot be read"), e))?;
-    if sha256_hex(&bytes) != record.sha256 {
+    let unusable = |e: &dyn std::fmt::Display| CommandError::Message(format!("Data pack \"{name}\" is unusable: {e}"));
+    let read_error = |e| io_error(&format!("Data pack \"{name}\" cannot be read"), e);
+    let truncated = |e: std::io::Error| {
+        if e.kind() == std::io::ErrorKind::UnexpectedEof { unusable(&PackError::Truncated) } else { read_error(e) }
+    };
+    let mut file = fs::File::open(dir.join(format!("{name}.rtpack"))).map_err(read_error)?;
+    let file_len = file.metadata().map_err(read_error)?.len();
+    let mut hasher = Sha256::new();
+
+    // The 12-byte prefix (magic and header length) tells how much more header to read.
+    let mut head = vec![0u8; 12];
+    file.read_exact(&mut head).map_err(truncated)?;
+    let json_len = u32::from_le_bytes([head[8], head[9], head[10], head[11]]) as usize;
+    if json_len > MAX_HEADER_BYTES {
+        return Err(unusable(&PackError::Truncated));
+    }
+    head.resize(12 + json_len, 0);
+    file.read_exact(&mut head[12..]).map_err(truncated)?;
+    let (header, offset) = read_header(&head).map_err(|e| unusable(&e))?;
+    hasher.update(&head);
+
+    let count = header.count().map_err(|e| unusable(&e))?;
+    let expected_len = offset as u64 + 2 * count as u64;
+    if file_len < expected_len {
+        return Err(unusable(&PackError::Truncated));
+    }
+    if file_len > expected_len {
+        let found = (file_len - offset as u64) as usize / 2;
+        return Err(unusable(&PackError::SizeMismatch { expected: count, found }));
+    }
+
+    let mut data = Vec::with_capacity(count);
+    let mut buf = vec![0u8; READ_CHUNK_BYTES.min(2 * count)];
+    while data.len() < count {
+        let n = buf.len().min(2 * (count - data.len()));
+        file.read_exact(&mut buf[..n]).map_err(truncated)?;
+        hasher.update(&buf[..n]);
+        data.extend(buf[..n].as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)));
+    }
+    if hex(&hasher.finalize()) != record.sha256 {
         return fail(format!("Data pack \"{name}\" does not match its install record; install it again."));
     }
-    HiCube::parse(&bytes).map_err(|e| CommandError::Message(format!("Data pack \"{name}\" is unusable: {e}")))
+    HiCube::from_parts(header, data).map_err(|e| unusable(&e))
 }
 
 fn read_record(dir: &Path, name: &str) -> Result<InstalledPack, CommandError> {
@@ -572,6 +619,40 @@ mod tests {
         let (other, _) = pack("hi4pi-sky", 2);
         fs::write(state.dir.join("hi4pi-sky.rtpack"), other).unwrap();
         assert!(message(load_hi_cube(&state.dir, "hi4pi-sky").unwrap_err()).contains("install record"));
+    }
+
+    fn install_for_load(state: &PacksState) -> Vec<u8> {
+        let (bytes, request) = pack("hi4pi-sky", 1);
+        state.install(&request, &bytes, || false).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn streamed_load_equals_parse() {
+        let (_dir, state) = state();
+        let bytes = install_for_load(&state);
+        assert_eq!(load_hi_cube(&state.dir, "hi4pi-sky").unwrap(), HiCube::parse(&bytes).unwrap());
+    }
+
+    #[test]
+    fn load_refuses_a_flipped_last_byte() {
+        let (_dir, state) = state();
+        let mut bytes = install_for_load(&state);
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(state.dir.join("hi4pi-sky.rtpack"), bytes).unwrap();
+        assert!(message(load_hi_cube(&state.dir, "hi4pi-sky").unwrap_err()).contains("install record"));
+    }
+
+    #[test]
+    fn load_refuses_a_file_one_byte_short_or_long() {
+        let (_dir, state) = state();
+        let mut bytes = install_for_load(&state);
+        bytes.pop();
+        fs::write(state.dir.join("hi4pi-sky.rtpack"), &bytes).unwrap();
+        assert!(message(load_hi_cube(&state.dir, "hi4pi-sky").unwrap_err()).contains("truncated"));
+        bytes.extend([0, 0]);
+        fs::write(state.dir.join("hi4pi-sky.rtpack"), &bytes).unwrap();
+        assert!(message(load_hi_cube(&state.dir, "hi4pi-sky").unwrap_err()).contains("size"));
     }
 
     #[test]

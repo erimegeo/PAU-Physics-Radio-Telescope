@@ -352,3 +352,11 @@ fn committed_hi4pi_test_pack() {
     assert!((1.0..200.0).contains(&peak), "peak {peak} K");
     assert!((-20.0..130.0).contains(&v), "peak at {v} km/s");
 }
+
+#[test]
+fn from_parts_refuses_a_wrong_length() {
+    let h = header(4, 3, 2);
+    assert_eq!(HiCube::from_parts(h.clone(), vec![0; 23]), Err(PackError::SizeMismatch { expected: 24, found: 23 }));
+    let cube = HiCube::from_parts(h, vec![0x3C00; 24]).unwrap();
+    assert_eq!(cube.spectrum(0, 0), vec![1.0, 1.0]);
+}
