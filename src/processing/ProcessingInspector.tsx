@@ -228,7 +228,7 @@ export function ProcessingInspector({ form, update, errors, meta, locals, packs,
           />
           <TextField id="processing-eta" label="Main-beam efficiency η" kind="decimal" hint="T_B = T_A / η; 0 to 1" {...field("eta")} />
           <p className="field-hint">
-            <span className="tag">U</span> The default 0.7 is an assumed team value, not a measurement.
+            <span className="tag">U</span> Starts from the dish setting recorded with the observation (0.7 before 0.5.0), an assumed value, not a measurement.
           </p>
           <Readout
             rows={[

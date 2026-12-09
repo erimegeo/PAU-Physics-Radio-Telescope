@@ -287,7 +287,7 @@ describe("inspector", () => {
     expect(html).toContain('<option value="fit" disabled="">Fit to the sky model</option>');
     expect(html).toContain('<option value="auto" disabled="">From the sky model</option>');
     expect(html).toContain("Fitting needs a data pack chosen in Sky model.");
-    expect(html).toContain('<span class="tag">U</span> The default 0.7 is an assumed team value');
+    expect(html).toContain('<span class="tag">U</span> Starts from the dish setting recorded with the observation (0.7 before 0.5.0), an assumed value');
     expect(inspector({ pack: "" }, { packs: [] })).toContain("install one on the Data packs page");
   });
 
