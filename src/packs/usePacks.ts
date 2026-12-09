@@ -14,6 +14,15 @@ import { packsDownloadCancel, packsInstallFile, packsList, packsRemove, type Ins
 import { downloadPack, fetchServerPacks, hasDataUpdate, mergePacks, type PackRow, type ServerPack } from "./packs";
 
 const CHECK_INTERVAL_MS = 60_000;
+const CANCELLED_NOTE = "Download cancelled. The next install continues where it stopped.";
+
+/** Updater that sets entry `name` to `text`, or deletes it for `null`. */
+const entry = (name: string, text: string | null) => (current: Record<string, string>) => {
+  const next = { ...current };
+  if (text === null) delete next[name];
+  else next[name] = text;
+  return next;
+};
 
 export type Packs = {
   rows: PackRow[];
@@ -33,8 +42,12 @@ export type Packs = {
   busy: Record<string, string>;
   /** Per pack name: last failure of install or remove. */
   errors: Record<string, string>;
+  /** Per pack name: a neutral note, such as a cancelled download. */
+  notes: Record<string, string>;
   /** Result of the last "Import from file…". */
   importNote: { kind: "ok" | "error"; text: string } | null;
+  /** "Import from file…" is running (the dialog, then the copy). */
+  importing: boolean;
   install(row: PackRow): Promise<void>;
   /** Stops a download; what has arrived is kept and the next install continues from it. */
   cancel(name: string): Promise<void>;
@@ -64,7 +77,9 @@ export function usePacks(): Packs {
   const [localError, setLocalError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const [importNote, setImportNote] = useState<Packs["importNote"]>(null);
+  const [importing, setImporting] = useState(false);
   const [listed, setListed] = useState(false);
   const alive = useRef(true);
   useEffect(() => {
@@ -115,33 +130,21 @@ export function usePacks(): Packs {
     };
   }, [online, refreshLocal, refreshServer]);
 
-  const setState = (name: string, text: string | null) =>
-    alive.current &&
-    setBusy((current) => {
-      const next = { ...current };
-      if (text === null) delete next[name];
-      else next[name] = text;
-      return next;
-    });
-  const setError = (name: string, text: string | null) =>
-    alive.current &&
-    setErrors((current) => {
-      const next = { ...current };
-      if (text === null) delete next[name];
-      else next[name] = text;
-      return next;
-    });
+  const setState = (name: string, text: string | null) => alive.current && setBusy(entry(name, text));
+  const setError = (name: string, text: string | null) => alive.current && setErrors(entry(name, text));
+  const setNote = (name: string, text: string | null) => alive.current && setNotes(entry(name, text));
 
   const install = useCallback(
     async (row: PackRow) => {
       const remote = row.server;
       if (!client || !remote || recording) return;
       setError(row.name, null);
+      setNote(row.name, null);
       setImportNote(null);
       setState(row.name, "Downloading…");
       try {
-        await downloadPack(client, remote, (text) => setState(row.name, text));
-        await refreshLocal();
+        if (await downloadPack(client, remote, (text) => setState(row.name, text))) await refreshLocal();
+        else setNote(row.name, CANCELLED_NOTE);
       } catch (failure) {
         setError(row.name, describeError(failure));
       } finally {
@@ -154,6 +157,7 @@ export function usePacks(): Packs {
   const remove = useCallback(
     async (name: string) => {
       setError(name, null);
+      setNote(name, null);
       setImportNote(null);
       try {
         await packsRemove(name);
@@ -168,6 +172,7 @@ export function usePacks(): Packs {
   const importFile = useCallback(async () => {
     if (recording) return;
     setImportNote(null);
+    setImporting(true);
     try {
       const pack = await packsInstallFile();
       if (!pack) return; // the dialog was cancelled
@@ -175,6 +180,8 @@ export function usePacks(): Packs {
       if (alive.current) setImportNote({ kind: "ok", text: `Installed ${pack.name} version ${pack.version}.` });
     } catch (failure) {
       if (alive.current) setImportNote({ kind: "error", text: describeError(failure) });
+    } finally {
+      if (alive.current) setImporting(false);
     }
   }, [recording, refreshLocal]);
 
@@ -189,7 +196,9 @@ export function usePacks(): Packs {
     localError,
     busy,
     errors,
+    notes,
     importNote,
+    importing,
     install,
     cancel: packsDownloadCancel,
     remove,

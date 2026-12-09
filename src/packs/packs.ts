@@ -84,8 +84,8 @@ function progressText({ received, total }: DownloadProgress): string {
   return received >= total ? "Installing…" : `Downloading… ${Math.floor((100 * received) / total)} %`;
 }
 
-/** Downloads and installs `pack` from the server; the Rust side checks size and SHA-256 against the row. */
-export async function downloadPack(client: SupabaseClient, pack: ServerPack, onText: (text: string) => void): Promise<InstalledPack> {
+/** Downloads and installs `pack` from the server, `null` when cancelled; the Rust side checks size and SHA-256 against the row. */
+export async function downloadPack(client: SupabaseClient, pack: ServerPack, onText: (text: string) => void): Promise<InstalledPack | null> {
   const { data, error } = await client.storage.from(BUCKET).createSignedUrl(pack.storagePath, SIGNED_URL_S);
   if (error || !data) throw error ?? new Error("The server returned no download link.");
   const { name, version, sha256, sizeBytes } = pack;

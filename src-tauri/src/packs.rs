@@ -27,7 +27,6 @@ use time::format_description::well_known::Rfc3339;
 use crate::observe::{CommandError, ObserveState};
 
 const RECORDING_MESSAGE: &str = "A recording is running. Stop it before changing data packs.";
-const CANCELLED_MESSAGE: &str = "The download was cancelled; it continues where it stopped next time.";
 
 /// Install record of a pack, stored as `<name>.json` and returned by `packs_list`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -182,13 +181,20 @@ fn peek_header(path: &Path) -> Result<PackHeader, CommandError> {
     read_head(&mut file).map_err(read_error)?.map(|(_, header, _)| header).map_err(not_a_pack)
 }
 
+/// Header, SHA-256 and length of a pack file.
+type Scanned = (PackHeader, String, u64);
+
 /// Reads the pack file at `path` once: checks its header and length, hashes every byte and, with
-/// `copy_to`, copies the file there. Returns the header, the SHA-256 and the length.
-fn scan_pack(path: &Path, copy_to: Option<&Path>) -> Result<(PackHeader, String, u64), CommandError> {
+/// `copy_to`, copies the file there. The inner error says why the file is not a usable pack; the
+/// outer one is a read or write failure.
+fn scan_pack(path: &Path, copy_to: Option<&Path>) -> Result<Result<Scanned, PackError>, CommandError> {
     let read_error = |e| io_error("The data pack could not be read", e);
     let save = |e| io_error("The data pack could not be saved", e);
     let mut file = fs::File::open(path).map_err(read_error)?;
-    let (head, header, count) = read_head(&mut file).map_err(read_error)?.map_err(not_a_pack)?;
+    let (head, header, count) = match read_head(&mut file).map_err(read_error)? {
+        Ok(head) => head,
+        Err(e) => return Ok(Err(e)),
+    };
     let mut copy = copy_to.map(fs::File::create).transpose().map_err(save)?;
     let mut hasher = Sha256::new();
     let mut size = 0u64;
@@ -205,12 +211,12 @@ fn scan_pack(path: &Path, copy_to: Option<&Path>) -> Result<(PackHeader, String,
     }
     // The file changed while it was read.
     if size != head.len() as u64 + 2 * count as u64 {
-        return Err(not_a_pack(PackError::Truncated));
+        return Ok(Err(PackError::Truncated));
     }
     if let Some(copy) = copy {
         copy.sync_all().map_err(save)?;
     }
-    Ok((header, hex(&hasher.finalize()), size))
+    Ok(Ok((header, hex(&hasher.finalize()), size)))
 }
 
 /// Reads the installed pack `name` in `dir`, hashing every byte and checking it against its install
@@ -273,6 +279,18 @@ fn http_client() -> Result<reqwest::Client, CommandError> {
         .map_err(download_error)
 }
 
+/// Removes a download from [`PacksState`]'s list when it ends, also by an early return or a panic.
+struct Registered<'a> {
+    downloads: &'a Mutex<HashMap<String, bool>>,
+    name: &'a str,
+}
+
+impl Drop for Registered<'_> {
+    fn drop(&mut self) {
+        lock(self.downloads).remove(self.name);
+    }
+}
+
 impl PacksState {
     pub fn open(dir: impl Into<PathBuf>) -> std::io::Result<Self> {
         let dir = dir.into();
@@ -313,7 +331,7 @@ impl PacksState {
             return;
         }
         let restore = match (read_record(&self.dir, name), scan_pack(&bak, None)) {
-            (Ok(record), Ok((_, sha256, _))) => sha256 == record.sha256,
+            (Ok(record), Ok(Ok((_, sha256, _)))) => sha256 == record.sha256,
             _ => false,
         };
         let _ = if restore { fs::rename(&bak, self.dir.join(format!("{name}.rtpack"))) } else { fs::remove_file(&bak) };
@@ -350,16 +368,16 @@ impl PacksState {
         packs
     }
 
-    /// Downloads `request.url` into `<name>.rtpack.part` and installs it. A part left by an earlier
-    /// attempt is resumed with a range request. A cancelled or interrupted download keeps its part; a
-    /// part that is too long or fails the final check is deleted. `recording` is asked before the
-    /// transfer and again, under the write lock, before the install.
+    /// Downloads `request.url` into `<name>.rtpack.part` and installs it; `None` when cancelled. A
+    /// part left by an earlier attempt is resumed with a range request. A cancelled or interrupted
+    /// download keeps its part; a part that is too long or is not the expected pack is deleted.
+    /// `recording` is asked before the transfer and again, under the write lock, before the install.
     pub(crate) async fn download(
         &self,
         request: &DownloadRequest,
         on_progress: impl FnMut(DownloadProgress),
         recording: impl Fn() -> bool,
-    ) -> Result<InstalledPack, CommandError> {
+    ) -> Result<Option<InstalledPack>, CommandError> {
         check_name(&request.name)?;
         if recording() {
             return fail(RECORDING_MESSAGE);
@@ -368,10 +386,11 @@ impl PacksState {
             Entry::Occupied(_) => return fail("This data pack is being downloaded already."),
             Entry::Vacant(slot) => slot.insert(false),
         };
-        let result =
-            self.fetch(request, on_progress).await.and_then(|part| self.install_file(&part, Some(request), recording));
-        lock(&self.downloads).remove(&request.name);
-        result
+        let _registered = Registered { downloads: &self.downloads, name: &request.name };
+        match self.fetch(request, on_progress).await? {
+            Some(part) => self.install_file(&part, Some(request), recording).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// Asks the download of pack `name` to stop after its current chunk.
@@ -381,12 +400,12 @@ impl PacksState {
         }
     }
 
-    /// The transfer of [`Self::download`]; returns the complete part file.
+    /// The transfer of [`Self::download`]; returns the complete part file, or `None` when cancelled.
     async fn fetch(
         &self,
         request: &DownloadRequest,
         mut on_progress: impl FnMut(DownloadProgress),
-    ) -> Result<PathBuf, CommandError> {
+    ) -> Result<Option<PathBuf>, CommandError> {
         let part = self.dir.join(format!("{}.rtpack.part", request.name));
         let total = request.size_bytes;
         let save = |e| io_error("The download could not be saved", e);
@@ -409,16 +428,25 @@ impl PacksState {
                 let _ = fs::remove_file(&part);
             }
             let mut response = response.error_for_status().map_err(download_error)?;
-            let mut file = fs::OpenOptions::new().create(true).append(true).open(&part).map_err(save)?;
             // A server that ignores the range sends the whole file.
-            if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-                file.set_len(0).map_err(save)?;
+            let resume = response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+            if !resume {
                 received = 0;
             }
+            // Truncated by the open options, not `set_len`: Windows opens append handles without the
+            // write-data access `set_len` needs, and the tests run only on macOS and Linux.
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .append(resume)
+                .truncate(!resume)
+                .open(&part)
+                .map_err(save)?;
+            on_progress(DownloadProgress { received, total });
             let mut reported = received;
             while let Some(chunk) = response.chunk().await.map_err(download_error)? {
                 if lock(&self.downloads).get(&request.name) == Some(&true) {
-                    return fail(CANCELLED_MESSAGE);
+                    return Ok(None);
                 }
                 file.write_all(&chunk).map_err(save)?;
                 received += chunk.len() as u64;
@@ -437,13 +465,14 @@ impl PacksState {
             }
         }
         on_progress(DownloadProgress { received, total });
-        Ok(part)
+        Ok(Some(part))
     }
 
     /// Verifies the pack file `source` and installs it. With `expected` (the server's row) `source` is
-    /// a finished download: it must match the row, is moved into place and is deleted when the install
-    /// fails. Without it `source` is a file the user chose: name and version come from its header and
-    /// it is copied, never changed. `recording` is asked while the write lock is held, and recordings
+    /// a finished download: it must match the row, is moved into place and is deleted when it is not
+    /// that pack; after a read or write failure it stays for the next attempt. Without `expected`
+    /// `source` is a file the user chose: name and version come from its header and it is copied,
+    /// never changed. `recording` is asked while the write lock is held, and recordings
     /// cannot start while that lock is held.
     pub(crate) fn install_file(
         &self,
@@ -464,13 +493,9 @@ impl PacksState {
         let partial = self.dir.join(format!("{name}.rtpack.partial"));
         let temp = self.dir.join(format!("{name}.json.tmp"));
         let result = self.install_locked(source, expected, &name, &partial, &temp);
-        // Leftovers (also from an earlier crash) are never useful. A download that went in has been
-        // moved already; one that failed is fetched anew.
+        // Leftovers (also from an earlier crash) are never useful.
         let _ = fs::remove_file(&partial);
         let _ = fs::remove_file(&temp);
-        if expected.is_some() {
-            let _ = fs::remove_file(source);
-        }
         result
     }
 
@@ -483,15 +508,25 @@ impl PacksState {
         temp: &Path,
     ) -> Result<InstalledPack, CommandError> {
         let staged = if expected.is_some() { source } else { partial };
-        let (header, sha256, size_bytes) = scan_pack(source, expected.is_none().then_some(partial))?;
+        // A download that is not the expected pack would fail the same way again, so it goes.
+        let rejected = |message: String| -> Result<InstalledPack, CommandError> {
+            if expected.is_some() {
+                let _ = fs::remove_file(source);
+            }
+            fail(message)
+        };
+        let (header, sha256, size_bytes) = match scan_pack(source, expected.is_none().then_some(partial))? {
+            Ok(scanned) => scanned,
+            Err(e) => return rejected(format!("Not a valid data pack: {e}")),
+        };
         if let Some(request) = expected
             && (size_bytes != request.size_bytes || !sha256.eq_ignore_ascii_case(&request.sha256))
         {
-            return fail("The data pack is damaged or incomplete: its checksum does not match.");
+            return rejected("The data pack is damaged or incomplete: its checksum does not match.".into());
         }
         let version = expected.map_or(header.version, |request| request.version);
         if header.name != name || header.version != version {
-            return fail(format!(
+            return rejected(format!(
                 "The file is \"{}\" version {}, not \"{name}\" version {version}.",
                 header.name, header.version
             ));
@@ -518,7 +553,8 @@ impl PacksState {
             .and_then(|_| write_synced(temp, &json))
             .and_then(|_| fs::rename(temp, self.dir.join(format!("{name}.json"))));
         if let Err(error) = swapped {
-            let _ = fs::remove_file(&pack);
+            // The new file goes back where it came from: a download's part stays for the next attempt.
+            let _ = fs::rename(&pack, staged);
             if had_old {
                 let _ = fs::rename(&bak, &pack);
             }
@@ -601,15 +637,16 @@ pub fn packs_list(state: State<'_, PacksState>) -> Vec<InstalledPack> {
     state.list()
 }
 
-/// Downloads and installs a pack, resuming an interrupted download; see [`PacksState::download`].
-/// Progress goes to `on_progress` at least every MiB and at the end.
+/// Downloads and installs a pack, resuming an interrupted download; `None` when it was cancelled. See
+/// [`PacksState::download`]. Progress goes to `on_progress` once the server answers, at least every
+/// MiB and at the end.
 #[tauri::command]
 pub async fn packs_download(
     state: State<'_, PacksState>,
     observe: State<'_, ObserveState>,
     request: DownloadRequest,
     on_progress: Channel<DownloadProgress>,
-) -> Result<InstalledPack, CommandError> {
+) -> Result<Option<InstalledPack>, CommandError> {
     let report = |progress| {
         let _ = on_progress.send(progress);
     };
@@ -1057,7 +1094,7 @@ mod tests {
     }
 
     fn download(state: &PacksState, request: &DownloadRequest) -> Result<InstalledPack, CommandError> {
-        tauri::async_runtime::block_on(state.download(request, |_| {}, || false))
+        tauri::async_runtime::block_on(state.download(request, |_| {}, || false)).map(|p| p.expect("not cancelled"))
     }
 
     fn part(state: &PacksState) -> PathBuf {
@@ -1071,7 +1108,8 @@ mod tests {
         let (url, seen) = serve(bytes.clone(), true);
         let request = download_request(&bytes, "hi4pi-sky", 1, &url);
         let mut progress = Vec::new();
-        let record = tauri::async_runtime::block_on(state.download(&request, |p| progress.push(p), || false)).unwrap();
+        let record =
+            tauri::async_runtime::block_on(state.download(&request, |p| progress.push(p), || false)).unwrap().unwrap();
         assert_eq!((record.sha256.as_str(), record.size_bytes), (request.sha256.as_str(), request.size_bytes));
         assert_eq!(files(&state), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
         assert_eq!(fs::read(state.dir.join("hi4pi-sky.rtpack")).unwrap(), bytes);
@@ -1079,6 +1117,8 @@ mod tests {
         // At least every MiB and at the end.
         let total = bytes.len() as u64;
         assert!(progress.len() >= 2, "{progress:?}");
+        // Right after the response headers, so the page shows a percentage at once.
+        assert_eq!(progress[0], DownloadProgress { received: 0, total });
         assert!(progress.iter().all(|p| p.total == total && p.received <= total));
         assert_eq!(progress.last(), Some(&DownloadProgress { received: total, total }));
     }
@@ -1090,8 +1130,11 @@ mod tests {
         let half = bytes.len() / 2;
         fs::write(part(&state), &bytes[..half]).unwrap();
         let (url, seen) = serve(bytes.clone(), true);
-        download(&state, &download_request(&bytes, "hi4pi-sky", 1, &url)).unwrap();
+        let request = download_request(&bytes, "hi4pi-sky", 1, &url);
+        let mut progress = Vec::new();
+        tauri::async_runtime::block_on(state.download(&request, |p| progress.push(p), || false)).unwrap();
         assert_eq!(*lock(&seen), [Some(format!("bytes={half}-"))]);
+        assert_eq!(progress[0], DownloadProgress { received: half as u64, total: bytes.len() as u64 });
         assert_eq!(fs::read(state.dir.join("hi4pi-sky.rtpack")).unwrap(), bytes);
         assert_eq!(files(&state), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
     }
@@ -1137,9 +1180,13 @@ mod tests {
         let bytes = big_pack();
         let (url, seen) = serve(bytes.clone(), true);
         let request = download_request(&bytes, "hi4pi-sky", 1, &url);
-        let cancel = |_| state.cancel_download("hi4pi-sky");
-        let error = tauri::async_runtime::block_on(state.download(&request, cancel, || false)).unwrap_err();
-        assert!(message(error).contains("cancelled"));
+        // Cancelled once some bytes are on disk.
+        let cancel = |p: DownloadProgress| {
+            if p.received > 0 {
+                state.cancel_download("hi4pi-sky");
+            }
+        };
+        assert_eq!(tauri::async_runtime::block_on(state.download(&request, cancel, || false)).unwrap(), None);
         let kept = fs::metadata(part(&state)).unwrap().len();
         assert!(kept > 0 && kept < bytes.len() as u64, "{kept}");
         assert_eq!(files(&state), ["hi4pi-sky.rtpack.part"]);
@@ -1147,6 +1194,35 @@ mod tests {
         download(&state, &request).unwrap();
         assert_eq!(lock(&seen)[1], Some(format!("bytes={kept}-")));
         assert_eq!(fs::read(state.dir.join("hi4pi-sky.rtpack")).unwrap(), bytes);
+    }
+
+    #[test]
+    fn keeps_a_finished_part_when_the_install_fails_for_another_reason() {
+        let (_dir, state) = state();
+        let (bytes, _) = pack("hi4pi-sky", 1);
+        let (url, seen) = serve(bytes.clone(), true);
+        let request = download_request(&bytes, "hi4pi-sky", 1, &url);
+        // A directory in the way makes the record write fail after the file passed its checks.
+        fs::create_dir(state.dir.join("hi4pi-sky.json.tmp")).unwrap();
+        assert!(message(download(&state, &request).unwrap_err()).contains("could not be saved"));
+        fs::remove_dir(state.dir.join("hi4pi-sky.json.tmp")).unwrap();
+        assert_eq!(fs::read(part(&state)).unwrap(), bytes);
+        // The next attempt installs the part without fetching it again.
+        download(&state, &request).unwrap();
+        assert_eq!(lock(&seen).len(), 1);
+        assert_eq!(files(&state), ["hi4pi-sky.json", "hi4pi-sky.rtpack"]);
+    }
+
+    #[test]
+    fn a_download_that_panics_is_not_left_registered() {
+        let (_dir, state) = state();
+        let (bytes, _) = pack("hi4pi-sky", 1);
+        let (url, _) = serve(bytes.clone(), true);
+        let request = download_request(&bytes, "hi4pi-sky", 1, &url);
+        let run = || tauri::async_runtime::block_on(state.download(&request, |_| panic!("progress"), || false));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
+        assert!(lock(&state.downloads).is_empty());
+        download(&state, &request).unwrap();
     }
 
     #[test]

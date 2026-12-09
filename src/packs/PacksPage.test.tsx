@@ -43,6 +43,8 @@ function view(overrides: Partial<Packs>, diameterM: number | null = null) {
     busy: {},
     errors: {},
     importNote: null,
+    importing: false,
+    notes: {},
     install: async () => undefined,
     remove: async () => undefined,
     importFile: async () => undefined,
@@ -90,11 +92,22 @@ describe("PacksView", () => {
     expect(html).toContain("Downloading… 42 %");
     expect(html).toContain("Checksum mismatch.");
   });
-  it("offers Cancel only while a download runs", () => {
+  it("offers Cancel once a download reports its percentage", () => {
     const cancel = /<button[^>]*>Cancel<\/button>/;
     expect(view({ busy: { "hi4pi-sky": "Downloading… 42 %" } })).toMatch(cancel);
+    // Before the first percentage the app has not taken the download on yet.
+    expect(view({ busy: { "hi4pi-sky": "Downloading…" } })).not.toMatch(cancel);
     expect(view({ busy: { "hi4pi-sky": "Installing…" } })).not.toMatch(cancel);
     expect(view({})).not.toMatch(cancel);
+  });
+  it("shows a cancelled download as a note, not as an error", () => {
+    const html = view({ notes: { "hi4pi-sky": "Download cancelled." } });
+    expect(html).toContain('<p class="banner" role="status">Download cancelled.</p>');
+    expect(html).not.toContain('role="alert"');
+  });
+  it("disables the import while one runs", () => {
+    expect(view({ importing: true })).toMatch(/<button[^>]*disabled[^>]*>Importing…<\/button>/);
+    expect(view({})).toMatch(/<button type="button" class="btn">Import from file…<\/button>/);
   });
   it("disables actions outside the desktop app", () => {
     const html = view({ canInstall: false });

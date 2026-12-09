@@ -45,11 +45,12 @@ export function packsList(): Promise<InstalledPack[]> {
 
 /**
  * Downloads a pack into the packs folder, resuming an interrupted download, and installs it once its
- * size and SHA-256 match the request. Progress arrives at least every MiB and at the end. Rejects
- * with a message when cancelled, when the file does not match or while a recording runs.
+ * size and SHA-256 match the request; `null` when it was cancelled. Progress arrives once the server
+ * answers, at least every MiB and at the end. Rejects with a message when the file does not match or
+ * while a recording runs.
  */
-export function packsDownload(request: DownloadRequest, onProgress: (progress: DownloadProgress) => void): Promise<InstalledPack> {
-  return invoke<InstalledPack>("packs_download", { request, onProgress: new Channel<DownloadProgress>(onProgress) });
+export function packsDownload(request: DownloadRequest, onProgress: (progress: DownloadProgress) => void): Promise<InstalledPack | null> {
+  return invoke<InstalledPack | null>("packs_download", { request, onProgress: new Channel<DownloadProgress>(onProgress) });
 }
 
 /** Stops the download of `name`; what has arrived is kept for the next attempt. */

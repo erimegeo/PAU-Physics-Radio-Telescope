@@ -45,6 +45,7 @@ function PackCard({ row, packs, recommendedFor }: { row: PackRow; packs: Packs; 
   const attribution = installed?.header.source.attribution ?? server?.attribution ?? "";
   const working = packs.busy[row.name];
   const error = packs.errors[row.name];
+  const note = packs.notes[row.name];
   const kind = installed?.kind ?? server?.kind;
   const known = kind === "hi-cube";
   const idle = packs.canInstall && !packs.recording && working === undefined;
@@ -100,7 +101,8 @@ function PackCard({ row, packs, recommendedFor }: { row: PackRow; packs: Packs; 
           </button>
         )}
         {!canDownload && working && <span className="muted">{working}</span>}
-        {working?.startsWith("Downloading") && (
+        {/* Only once a percentage arrived: then the app has taken the download on and can stop it. */}
+        {working?.endsWith(" %") && (
           <button type="button" className="btn" onClick={() => void packs.cancel(row.name)}>
             Cancel
           </button>
@@ -129,6 +131,11 @@ function PackCard({ row, packs, recommendedFor }: { row: PackRow; packs: Packs; 
           </>
         )}
       </div>
+      {note && (
+        <p className="banner" role="status">
+          {note}
+        </p>
+      )}
       {error && (
         <p className="banner error" role="alert">
           {error}
@@ -182,8 +189,13 @@ export function PacksView({ packs, diameterM }: { packs: Packs; diameterM: numbe
       )}
 
       <div className="actions">
-        <button type="button" className="btn" disabled={!packs.canInstall || packs.recording} onClick={() => void packs.importFile()}>
-          Import from file…
+        <button
+          type="button"
+          className="btn"
+          disabled={!packs.canInstall || packs.recording || packs.importing}
+          onClick={() => void packs.importFile()}
+        >
+          {packs.importing ? "Importing…" : "Import from file…"}
         </button>
       </div>
       {packs.importNote && (

@@ -102,6 +102,11 @@ describe("downloadPack", () => {
     expect(texts).toEqual(["Downloading… 42 %", "Installing…"]);
   });
 
+  it("returns null for a cancelled download", async () => {
+    invoke.mockResolvedValue(null);
+    expect(await downloadPack(client, remote, () => undefined)).toBeNull();
+  });
+
   it("fails without a signed URL and downloads nothing", async () => {
     signing.mockResolvedValue({ data: null, error: new Error("Object not found") });
     await expect(downloadPack(client, remote, () => undefined)).rejects.toThrow("Object not found");
