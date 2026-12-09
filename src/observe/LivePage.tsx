@@ -306,7 +306,7 @@ export function LivePage() {
           starting={starting}
           stopping={stopping}
           components={synthetic.components.length}
-          sky={skyPack ? skyNote(skyPack, form.eta) : null}
+          sky={skyPack ? skyNote(skyPack, settings.hardware.mainBeamEfficiency) : null}
           skyName={skyPack?.name ?? null}
           onStart={start}
           onStop={stop}

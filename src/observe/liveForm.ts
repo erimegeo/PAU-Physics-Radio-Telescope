@@ -55,7 +55,6 @@ export type FormKey =
   | "burstWidth"
   | "burstK"
   | "sky"
-  | "eta"
   | "reference";
 
 export type LiveForm = Record<FormKey, string>;
@@ -159,8 +158,6 @@ export function initialForm(settings: Settings, defaults: SyntheticParams): Live
     burstWidth: "100",
     burstK: "10",
     sky: "",
-    // Assumed team value, not measured.
-    eta: "0.7",
     // "on" when the user marks it, "tracked" when set by tracking a suggested reference (see `withField`).
     reference: "off",
   };
@@ -188,9 +185,9 @@ export function chosenPack(form: LiveForm, packs: InstalledPack[]): InstalledPac
   return form.sky ? packs.find((pack) => pack.kind === "hi-cube" && skyChoice(pack) === form.sky) : undefined;
 }
 
-/** The source note's description of the line, e.g. "HI from the hi4pi-sky v1 data pack (HI4PI Collaboration 2016), η = 0.7". */
-export function skyNote(pack: InstalledPack, eta: string): string {
-  return `HI from the ${pack.name} v${pack.version} data pack (${pack.header.source.attribution.split(";")[0]}), η = ${eta.trim()}`;
+/** The source note's description of the line, e.g. "HI from the hi4pi-sky v1 data pack (HI4PI Collaboration 2016), η_mb = 0.7". */
+export function skyNote(pack: InstalledPack, eta: number): string {
+  return `HI from the ${pack.name} v${pack.version} data pack (${pack.header.source.attribution.split(";")[0]}), η_mb = ${formatInput(eta)}`;
 }
 
 /** The form set to track a suggested reference direction (galactic) and flagged as a reference recording. */
@@ -230,7 +227,8 @@ function randomSeed(): number {
 
 /**
  * Start request from the form. `hardware` is the saved settings' hardware: the dish comes from it (the Dish
- * page owns it), the feed, LNA, SDR and gain from the form. `tracking` is the target's azimuth and elevation
+ * page owns it), with the main-beam efficiency a pack's sky is simulated with; the feed, LNA, SDR and gain
+ * come from the form. `tracking` is the target's azimuth and elevation
  * now (from the pointing helper); a tracking recording stores it as its starting direction.
  */
 export function buildRequest(
@@ -287,11 +285,6 @@ export function buildRequest(
     };
   }
   const pack = sdr ? undefined : chosenPack(form, packs);
-  let eta = 0;
-  if (pack) {
-    eta = number("eta");
-    if (!errors.eta && !(eta > 0 && eta <= 1)) errors.eta = "Efficiency must be greater than 0 and at most 1.";
-  }
   const systemTemperatureK = sdr ? synthetic.systemTemperatureK : number("systemTemperature");
 
   if (Object.keys(errors).length > 0) return { request: null, errors };
@@ -324,7 +317,7 @@ export function buildRequest(
         systemTemperatureK,
         seed: randomSeed(),
         rfi,
-        ...(pack && { sky: { name: pack.name, version: pack.version, sha256: pack.sha256, eta } }),
+        ...(pack && { sky: { name: pack.name, version: pack.version, sha256: pack.sha256, eta: hardware.mainBeamEfficiency } }),
       },
       timeScale: sdr ? 1 : Number(form.timeScale),
       maxDurationS: minutes === null ? null : minutes * 60,

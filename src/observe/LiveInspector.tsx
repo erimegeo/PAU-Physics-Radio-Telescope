@@ -45,7 +45,6 @@ const MORE_KEYS: FormKey[] = [
   "deviceName",
   "systemTemperature",
   "sky",
-  "eta",
   "rfi",
   "carrierOffset",
   "carrierK",
@@ -256,7 +255,7 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
           rows={[
             [
               "Dish",
-              `${dish.dish ? `${dish.dish}, ` : ""}${formatInput(dish.dishDiameterM)} m, beam ${beamDeg === null ? "…" : degrees(beamDeg, 1)}`,
+              `${dish.dish ? `${dish.dish}, ` : ""}${formatInput(dish.dishDiameterM)} m, beam ${beamDeg === null ? "…" : degrees(beamDeg, 1)}, η_mb ${formatInput(dish.mainBeamEfficiency)}`,
             ],
           ]}
         />
@@ -273,19 +272,10 @@ export function LiveInspector({ form, set, errors, locked, reveal, shown, pointi
             <h3 className="inspector-subhead">Synthetic source</h3>
             <SelectField id="live-sky" label="Sky model" options={skyOptions} {...field("sky")} />
             {skyPack ? (
-              <>
-                <TextField
-                  id="live-eta"
-                  label="Main-beam efficiency η"
-                  kind="decimal"
-                  hint="T_A = η · T_B; 0 to 1"
-                  {...field("eta")}
-                />
-                <p className="field-hint">
-                  <span className="tag">U</span> The default 0.7 is an assumed team value, not a measurement. The built-in
-                  components are not used with a data pack.
-                </p>
-              </>
+              <p className="field-hint">
+                The line is T_A = η_mb · T_B, with the dish's main-beam efficiency from the Dish page. The built-in components are
+                not used with a data pack.
+              </p>
             ) : (
               hiCubes.length === 0 && (
                 <p className="field-hint">Install the HI4PI pack on the Data packs page to record the real HI sky.</p>

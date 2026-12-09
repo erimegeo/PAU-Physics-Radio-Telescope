@@ -86,7 +86,7 @@ describe("LiveInspector", () => {
     expect(html).toMatch(/aria-expanded="true"><span>More settings/);
     expect(html).not.toContain("Dish diameter");
     expect(html).not.toContain("live-dish");
-    expect(html).toContain("<dt>Dish</dt><dd>4 m, beam 3.7°</dd>");
+    expect(html).toContain("<dt>Dish</dt><dd>4 m, beam 3.7°, η_mb 0.7</dd>");
 
     const onOpenDish = vi.fn();
     const control = findElement(LiveInspector({ ...props(FORM, pointing), onOpenDish }), (element) => element.props.children === "Change on the Dish page");

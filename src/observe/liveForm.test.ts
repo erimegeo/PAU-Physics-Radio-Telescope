@@ -21,6 +21,7 @@ import {
   startLive,
   withField,
   withReference,
+  type LiveForm,
 } from "./liveForm";
 
 const SETTINGS: Settings = {
@@ -28,6 +29,8 @@ const SETTINGS: Settings = {
   hardware: { dish: "4 m", dishDiameterM: 3.5, fOverD: 0.4, surfaceRmsMm: 8, apertureEfficiency: 0.55, mainBeamEfficiency: 0.7, feed: "cantenna", lna: "SAWbird+ H1", sdr: "RTL-SDR Blog V4", gain: "40" },
   deviceName: "lab",
 };
+
+const PACK = { name: "hi4pi-sky", version: 2, kind: "hi-cube", sha256: "cd".repeat(32) } as unknown as InstalledPack;
 
 const DEFAULTS: SyntheticParams = {
   centerFrequencyHz: 1_420_405_000,
@@ -108,7 +111,6 @@ describe("buildRequest", () => {
 });
 
 describe("pack sky", () => {
-  const PACK = { name: "hi4pi-sky", version: 2, kind: "hi-cube", sha256: "cd".repeat(32) } as unknown as InstalledPack;
   const chosen = { ...initialForm(SETTINGS, DEFAULTS), sky: skyChoice(PACK) };
 
   it("sends the sky exactly when an installed pack is chosen", () => {
@@ -134,9 +136,14 @@ describe("pack sky", () => {
     expect(defaultSky([], 4)).toBe("");
   });
 
-  it("requires η above 0 and at most 1", () => {
-    for (const eta of ["0", "1.2", "abc"]) expect(buildRequest({ ...chosen, eta }, SETTINGS.hardware, DEFAULTS, null, [PACK]).request).toBeNull();
-    expect(buildRequest({ ...chosen, eta: "1" }, SETTINGS.hardware, DEFAULTS, null, [PACK]).request?.synthetic.sky?.eta).toBe(1);
+  it("simulates the sky with the main-beam efficiency of the saved dish", () => {
+    const dish = { ...SETTINGS.hardware, mainBeamEfficiency: 0.6 };
+    expect(initialForm(SETTINGS, DEFAULTS)).not.toHaveProperty("eta");
+    // A form remembered by an older version may still carry its own η; it is ignored.
+    const old = { ...chosen, eta: "0.9" } as LiveForm;
+    const { request, errors } = buildRequest(old, dish, DEFAULTS, null, [PACK]);
+    expect(errors).toEqual({});
+    expect(request?.synthetic.sky?.eta).toBe(0.6);
   });
 });
 
@@ -215,6 +222,12 @@ describe("startLive", () => {
     backend({ start: "A recording is already running. Stop it first." });
     await expect(startLive(FORM, DEFAULTS, null)).rejects.toBe("A recording is already running. Stop it first.");
     expect(names()).not.toContain("observe_settings_set");
+  });
+
+  it("simulates a pack's sky with the main-beam efficiency saved now", async () => {
+    backend();
+    await startLive({ ...FORM, sky: skyChoice(PACK) }, DEFAULTS, null, [PACK]);
+    expect(body("observe_start").request.synthetic.sky).toEqual({ name: "hi4pi-sky", version: 2, sha256: PACK.sha256, eta: 0.6 });
   });
 
   it("reports a failed save after the start as a warning, not an error", async () => {

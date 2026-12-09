@@ -99,7 +99,7 @@ const PACK = {
 } as unknown as InstalledPack;
 
 describe("sky model", () => {
-  it("offers the installed HI cubes and the efficiency once one is chosen", () => {
+  it("offers the installed HI cubes, with the dish's efficiency and no field of its own once one is chosen", () => {
     // An error on the field opens the collapsed "More settings" section.
     const open = { errors: { sky: "Check." } };
     const none = inspector(open);
@@ -109,13 +109,15 @@ describe("sky model", () => {
     const chosen = inspector({ ...open, packs: [PACK], form: { ...FORM, sky: choice } });
     expect(chosen).toContain("HI4PI sky (hi4pi-sky v1)");
     expect(chosen).toContain("Built-in components");
-    expect(chosen).toContain('id="live-eta"');
+    expect(chosen).not.toContain("live-eta");
+    expect(chosen).toContain("T_A = η_mb · T_B, with the dish&#x27;s main-beam efficiency from the Dish page");
+    expect(chosen).toContain("<dt>Dish</dt><dd>4 m, beam 3.7°, η_mb 0.7</dd>");
     expect(chosen).not.toContain("Install the HI4PI pack");
   });
 
   it("says in the source note that the line comes from the pack", () => {
-    expect(toolbar({ sky: skyNote(PACK, "0.7") })).toContain(
-      "HI from the hi4pi-sky v1 data pack (HI4PI Collaboration, Ben Bekhti, N., et al. 2016, A&amp;A 594, A116), η = 0.7",
+    expect(toolbar({ sky: skyNote(PACK, 0.6) })).toContain(
+      "HI from the hi4pi-sky v1 data pack (HI4PI Collaboration, Ben Bekhti, N., et al. 2016, A&amp;A 594, A116), η_mb = 0.6",
     );
     expect(toolbar()).toContain("2 Gaussian HI components");
   });
