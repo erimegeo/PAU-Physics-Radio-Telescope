@@ -1,0 +1,1230 @@
+% Radyo teleskop uygulamasındaki formüller: nerede, ne için, hangi kaynaktan.
+% Derleme: tectonic formuller.tex   (ya da: xelatex formuller.tex, iki kez)
+% Kod sürümü: 0.5.0 (a64d5ce). Kodda bir formül değişirse bu belge de güncellenmelidir.
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\usepackage[shorthands=off,turkish]{babel}
+\usepackage[a4paper,margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{siunitx}
+\sisetup{
+  output-decimal-marker={,},
+  group-separator={\,},
+  group-minimum-digits=5,
+  group-digits=integer,
+  per-mode=power,
+}
+\DeclareSIUnit\kpc{kpc}
+\DeclareSIUnit\dBi{dBi}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{url}
+\DeclareUrlCommand\kod{\urlstyle{tt}}
+\usepackage[hidelinks]{hyperref}
+
+\makeatletter
+\renewcommand*\l@subsection{\@dottedtocline{2}{1.5em}{2.8em}}
+\makeatother
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\setlength{\emergencystretch}{2em}
+\setlist{itemsep=1pt,topsep=2pt}
+
+% Gösterim
+\newcommand{\kms}{\unit{\km\per\s}}
+\newcommand{\Tsys}{T_{\mathrm{sys}}}
+\newcommand{\Trx}{T_{\mathrm{rx}}}
+\newcommand{\TA}{T_{\mathrm{A}}}
+\newcommand{\TB}{T_{\mathrm{B}}}
+\newcommand{\vlsr}{v_{\mathrm{LSR}}}
+\newcommand{\vtopo}{v_{\mathrm{topo}}}
+\newcommand{\dvlsr}{\Delta v_{\mathrm{LSR}}}
+\newcommand{\etamb}{\eta_{\mathrm{mb}}}
+\newcommand{\etaA}{\eta_{\mathrm{A}}}
+\newcommand{\med}{\operatorname{med}}
+\newcommand{\MAD}{\operatorname{MAD}}
+\newcommand{\erfc}{\operatorname{erfc}}
+\newcommand{\atantwo}{\operatorname{atan2}}
+
+% Her formül bloğunun parçaları
+\newcommand{\nerede}[1]{\par\smallskip{\small\raggedright\noindent\textsf{Kod:}~#1\par}\nopagebreak}
+\newcommand{\neden}{\par\smallskip\noindent\textbf{Neden.}~}
+\newcommand{\kaynak}{\par\smallskip\noindent\textbf{Kaynak.}~}
+\newenvironment{semboller}
+  {\par\noindent Burada:\begin{description}[style=sameline,leftmargin=5.2em,labelwidth=4.8em,labelsep=0.4em,itemsep=0pt,topsep=1pt,parsep=1pt,font=\normalfont]}
+  {\end{description}}
+
+\title{Radyo Teleskop Uygulamasındaki Formüller\\[2pt]
+  \large Her işlem için: kodda nerede, formül, semboller ve neden}
+\author{PAU radyo teleskop ekibi}
+\date{Uygulama sürümü 0.5.0, 9 Aralık 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Bu belge, uygulamanın alıcıdan gelen ham örneklerden Samanyolu dönme eğrisine kadar yaptığı her hesabın
+formülünü veri akışı sırasıyla toplar. Her formül için kodda nerede olduğu, formülün kendisi, sembollerin
+anlamı ve neden bu formülün seçildiği yazılıdır. Formüller koddan birebir alınmıştır; sabitler koddaki
+değerleridir. Kaynaklar sondadır ve metinde köşeli parantezle gösterilir.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Belgenin kullanımı}
+
+\paragraph{Veri akışı.} Uygulamadaki hesaplar şu sırayla birbirini besler:
+\begin{enumerate}
+  \item Alıcı (RTL-SDR) 8 bitlik IQ örnekleri verir. Bunlar FFT ile güç spektrumuna çevrilir ve bloklar
+        ortalanır (Bölüm~\ref{sec:spektrum}).
+  \item Canlı ekran gürültünün beklenen düzeyini ve girişimi izler (Bölüm~\ref{sec:radyometre} ve~\ref{sec:rfi}).
+  \item Her spektrumun gökteki yönü, zamanı ve LSR hız düzeltmesi hesaplanır (Bölüm~\ref{sec:koordinat}
+        ve~\ref{sec:doppler}).
+  \item HI veri paketi (HI4PI) çanağın hüzmesine yumuşatılır; bu, beklenen profili ve referans yönü önerisini
+        verir (Bölüm~\ref{sec:paket} ve~\ref{sec:referans}).
+  \item İşleme hattı: işaretleme, oran, LSR ızgarası, taban çizgisi, kalibrasyon, parlaklık sıcaklığı,
+        gürültü, terminal hız ve teğet noktası (Bölüm~\ref{sec:isleme}).
+  \item Dönme eğrisi ekranı (Bölüm~\ref{sec:egri}).
+\end{enumerate}
+Çanak tasarım aracı (Bölüm~\ref{sec:canak}) ve sentetik kaynak (Bölüm~\ref{sec:sentetik}) bu akışın yan
+araçlarıdır.
+
+\paragraph{Etiketler.} Kodda ve arayüzde her değerin yanında bir etiket bulunur: \textbf{S} kaynaklı
+(numaralı kaynak), \textbf{C} bu projede hesaplanmış ya da türetilmiş, \textbf{T} ekip kararı,
+\textbf{U} doğrulanmamış. Bu belgede de aynı etiketler kullanılır.
+
+\paragraph{Hangi dosyada ne var.}
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{7.4cm}X}
+\toprule
+Dosya & İçerik (bölüm) \\
+\midrule
+\kod{crates/rt-core/src/fft.rs} & FFT, kanal gücü, spektral basıklık (\ref{sec:spektrum}) \\
+\kod{crates/rt-core/src/spectrum.rs} & kanal frekansı, radyometre denklemi (\ref{sec:spektrum}, \ref{sec:radyometre}) \\
+\kod{crates/rt-observe/src/rtl_sdr.rs} & blok sayısı, gerçek entegrasyon süresi (\ref{sec:spektrum}) \\
+\kod{crates/rt-observe/src/rfi.rs} & girişim izleyici (\ref{sec:rfi}) \\
+\kod{crates/rt-core/src/astro.rs} & zaman, koordinatlar, Güneş, LSR düzeltmesi (\ref{sec:koordinat}, \ref{sec:doppler}) \\
+\kod{crates/rt-core/src/dish.rs} & çanak geometrisi, kazanç, Ruze (\ref{sec:canak}) \\
+\kod{crates/rt-core/src/sky.rs}, \kod{sphere.rs} & hüzme genişliği, küre üzerinde yumuşatma (\ref{sec:paket}) \\
+\kod{crates/rt-core/examples/hi4pi_pack.rs} & veri paketinin üretimi (\ref{sec:paket}) \\
+\kod{src/packs/suitability.ts} & paketin hangi çanağa uyduğu (\ref{sec:paket}) \\
+\kod{crates/rt-core/src/synthetic.rs} & sentetik kaynak (\ref{sec:sentetik}) \\
+\kod{crates/rt-core/src/reference.rs} & referans önerisi, kolon yoğunluğu (\ref{sec:referans}) \\
+\kod{src-tauri/src/processing_cmd.rs} & hedef seçimi, ortalama yön, beklenen profil (\ref{sec:doppler}, \ref{sec:paket}, \ref{sec:referans}) \\
+\kod{crates/rt-core/src/processing.rs} & işleme hattının tamamı (\ref{sec:isleme}) \\
+\kod{src/processing/curve.ts} & dönme eğrisi modelleri (\ref{sec:egri}) \\
+\kod{src/lib/velocity.ts} & arayüzdeki Doppler hızı (\ref{sec:doppler}) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+%======================================================================
+\section{Sabitler ve gösterim}\label{sec:sabitler}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X l}
+\toprule
+Sembol & Değer & Kullanıldığı yer & Kaynak \\
+\midrule
+$c$ & \qty{299792458}{\m\per\s} & Doppler hızı, dalga boyu & SI tanımı (tam) \\
+$\nu_0$ & \qty{1420405751.768}{\Hz} & HI çizgisinin dinlenme frekansı, hız ekseni & S32~\cite{hellwig1970} \\
+$\nu_0$ (yuvarlak) & \qty{1420.405}{\MHz} & varsayılan gözlem frekansı, çanak aracı & S8~\cite{phelps2024} \\
+$k$ & \num{70} & hüzme genişliği $\theta_b = k\lambda/D$ (derece) & C, \cite{kraus1986} \\
+$\etamb$ & \num{0.7} & $\TB = \TA/\etamb$ & T, ölçülmedi \\
+$\etaA$ & \num{0.55} & çanak kazancı & varsayılan \\
+$\varepsilon$ & \qty{8}{\mm} & Ruze yüzey verimi & varsayılan \\
+$D$, $f/D$ & \qty{4}{\m}, \num{0.40} & hüzme, paket seçimi, çanak geometrisi & T \\
+$R_0$, $V_0$ & \qty{8.5}{\kpc}, \qty{220}{\km\per\s} & teğet noktası (IAU) & \cite{kerr1986} \\
+$R_0$, $V_0$ & \qty{8.15}{\kpc}, \qty{236}{\km\per\s} & teğet noktası (seçenek) & \cite{reid2019} \\
+$C_{\mathrm{HI}}$ & \qty{1.823e18}{\per\cm\squared} & kolon yoğunluğu, $(\unit{\K\km\per\s})^{-1}$ başına & \cite{dickey1990} \\
+$1/\Phi^{-1}(3/4)$ & \num{1.4826} & MAD'den standart sapmaya & \cite{rousseeuw1993} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Gösterim.} Açılar aksi yazılmadıkça derecedir. Azimut $A$ kuzeyden doğuya doğru ölçülür,
+yükseklik $E$ ufuktan yukarı doğrudur. Ekvatoral koordinatlar $(\alpha,\delta)$ J2000 (ICRS), galaktik
+koordinatlar $(l,b)$'dir. Gözlem yerinin enlemi $\phi$ (kuzey artı), boylamı $\Lambda$ (doğu artı) ile
+gösterilir. Hızlar \kms, sıcaklıklar kelvin (K) birimindedir. $\nu$ frekans, $\lambda = c/\nu$ dalga boyudur.
+
+%======================================================================
+\section{Alıcıdan spektruma}\label{sec:spektrum}
+
+\subsection{Örneklerin ölçeklenmesi}
+\nerede{\kod{crates/rt-core/src/fft.rs}, \kod{Spectrometer::add_block}}
+\begin{equation}
+  x_n = \frac{I_n - 127{,}5}{127{,}5} + i\,\frac{Q_n - 127{,}5}{127{,}5}
+\end{equation}
+\begin{semboller}
+  \item[$I_n, Q_n$] alıcının verdiği işaretsiz 8 bitlik örnek çifti (0 ile 255 arası)
+  \item[$x_n$] karmaşık örnek, yaklaşık $[-1,1]$ aralığında
+\end{semboller}
+\neden RTL-SDR örnekleri işaretsiz baytlardır; sıfır sinyal 127,5'e karşılık gelir. Ölçek yalnızca sayıları
+uygun aralığa getirir; spektrumun birimi zaten keyfidir (ham güç), kalibrasyon sonra yapılır.
+
+\subsection{Ayrık Fourier dönüşümü}
+\nerede{\kod{crates/rt-core/src/fft.rs}, \kod{Fft::transform} (yinelemeli radix-2 FFT)}
+\begin{equation}\label{eq:dft}
+  X_k = \sum_{n=0}^{N-1} x_n\, e^{-2\pi i\, k n / N}, \qquad k = 0, 1, \dots, N-1
+\end{equation}
+\begin{semboller}
+  \item[$N$] kanal sayısı (FFT uzunluğu), 2'nin kuvveti
+  \item[$X_k$] $k$. frekans kutusunun karmaşık genliği
+\end{semboller}
+\neden Zaman serisini frekans kanallarına ayırır. Bloklara pencere uygulanmaz (dikdörtgen pencere), böylece
+kanal genişliği tam $f_s/N$ kalır. Bedeli, dar bir taşıyıcının komşu birkaç kanala sızmasıdır; girişim
+izleyici bu yüzden en az 3 kanal uzaktaki omuzlara bakar (Bölüm~\ref{sec:rfi}).
+
+\subsection{Blok sayısı ve gerçek entegrasyon süresi}
+\nerede{\kod{crates/rt-observe/src/rtl_sdr.rs}, \kod{blocks_per_spectrum}, \kod{format}}
+\begin{equation}
+  M = \max\!\left(1,\ \operatorname{round}\frac{t\, f_s}{N}\right), \qquad t_{\mathrm{gerçek}} = \frac{M N}{f_s}
+\end{equation}
+\begin{semboller}
+  \item[$t$] kullanıcının istediği entegrasyon süresi (s)
+  \item[$f_s$] karmaşık örnekleme hızı (Hz)
+  \item[$M$] bir spektrumda ortalanan $N$ örneklik blok sayısı
+\end{semboller}
+\neden Bir spektrum ancak tam bloklardan oluşabilir. Kayda yazılan entegrasyon süresi istenen değil, gerçekten
+ortalanan blokların süresidir; gürültü hesabı (denklem~\ref{eq:radyometre}) bu süreyi kullanır.
+
+\subsection{Kanal gücü, sıralama ve en büyük değer}
+\nerede{\kod{crates/rt-core/src/fft.rs}, \kod{Spectrometer::take}}
+\begin{equation}\label{eq:guc}
+  P_k = \frac{1}{M N^2} \sum_{m=1}^{M} \bigl|X_k^{(m)}\bigr|^2, \qquad
+  P_k^{\max} = \frac{1}{N^2}\max_{m}\bigl|X_k^{(m)}\bigr|^2
+\end{equation}
+FFT çıktısında $k=0$ ayarlanan merkez frekanstır. Spektrum $k' = (k + N/2) \bmod N$ ile yeniden sıralanır;
+böylece kanallar artan frekans sırasında olur ve kanal $N/2$ merkez frekansa düşer.
+\begin{semboller}
+  \item[$X_k^{(m)}$] $m$. bloğun $k$. kanalı
+  \item[$P_k$] ortalama kanal gücü (ham birim)
+  \item[$P_k^{\max}$] entegrasyon içindeki en büyük blok gücü (``max hold'')
+\end{semboller}
+\neden Ortalama, gürültüyü $\sqrt{M}$ oranında azaltır. En büyük değer ise ortalamada kaybolan kısa süreli
+girişimi görünür kılar; canlı ekranda ayrı bir eğri olarak çizilir.
+
+\subsection{Kanal frekansı}\label{sec:kanal}
+\nerede{\kod{crates/rt-core/src/spectrum.rs}, \kod{channel_width_hz}, \kod{channel_frequency_hz}}
+\begin{equation}\label{eq:kanal}
+  \Delta\nu = \frac{f_s}{N}, \qquad \nu_k = \nu_c + \left(k - \frac{N}{2}\right)\Delta\nu
+\end{equation}
+\begin{semboller}
+  \item[$\nu_c$] bant merkezi (ayarlanan frekans)
+  \item[$\Delta\nu$] kanal genişliği
+\end{semboller}
+\neden Karmaşık (IQ) örneklemede bant genişliği örnekleme hızına eşittir ve $\nu_c - f_s/2$ ile
+$\nu_c + f_s/2$ arasını kapsar.
+
+\subsection{Spektral basıklık ile girişim işaretleme}\label{sec:sk}
+\nerede{\kod{crates/rt-core/src/fft.rs}, \kod{spectral_kurtosis}, \kod{sk_thresholds}, \kod{sk_null_sample}}
+
+Her kanal için $M$ bloğun güçleri $p_m = |X_k^{(m)}|^2$ toplanır:
+\begin{equation}\label{eq:sk}
+  S_1 = \sum_{m=1}^{M} p_m, \qquad S_2 = \sum_{m=1}^{M} p_m^2, \qquad
+  \mathrm{SK} = \frac{M+1}{M-1}\left(\frac{M S_2}{S_1^2} - 1\right)
+\end{equation}
+Gauss gürültüsünde SK'nin ortalaması 1'dir; ikinci ve üçüncü merkezî momentleri şunlardır:
+\begin{equation}
+  \mu_2 = \frac{4M^2}{(M-1)(M+2)(M+3)}, \qquad
+  \mu_3 = \frac{16 M^3 (5M-7)}{(M-1)^2 (M+2)(M+3)(M+4)(M+5)}
+\end{equation}
+Bir kanal, SK alt eşikten küçük ya da üst eşikten büyükse işaretlenir:
+\begin{equation}
+  \mathrm{SK} < q(0{,}0013499) \quad\text{veya}\quad \mathrm{SK} > q(0{,}9986501)
+\end{equation}
+Bu iki olasılık, Gauss dağılımında $\pm3\sigma$ dışında kalan kuyrukların olasılıklarıdır. $q(u)$, temiz
+gürültüde SK'nin dağılımının $u$ olasılığındaki değeridir (ters birikimli dağılım) ve iki yolla hesaplanır:
+\begin{itemize}
+  \item $M \le 4096$: benzetim. Her denemede $M$ tane güç $p = -\ln U$ ($U$ düzgün dağılımlı) çekilir, SK
+        hesaplanır. Deneme sayısı $2^{25}/M$ olup $[2^{13}, 2^{18}]$ aralığına kırpılır, tohum sabittir.
+        SK değerleri sıralanır ve $q(u)$ sıralı tablodan doğrusal ara değerlemeyle okunur.
+  \item $M > 4096$: birinci mertebe Cornish--Fisher açılımı~\cite{cornish1938}:
+  \begin{equation}
+    q(u) = 1 + \sigma\left(z + \frac{(z^2-1)\,\gamma}{6}\right), \qquad
+    z = \Phi^{-1}(u),\quad \sigma = \sqrt{\mu_2},\quad \gamma = \frac{\mu_3}{\mu_2^{3/2}}
+  \end{equation}
+  Standart normalin tersi $\Phi^{-1}$, Acklam'ın rasyonel yaklaşımıyla hesaplanır (göreli hata yaklaşık
+  $10^{-9}$)~\cite{acklam}.
+\end{itemize}
+\begin{semboller}
+  \item[$p_m$] bir kanalın $m$. bloktaki gücü
+  \item[$M$] blok sayısı
+  \item[$\Phi^{-1}$] standart normal dağılımın ters birikimli dağılım fonksiyonu
+\end{semboller}
+\neden Gökyüzünden gelen sinyal Gauss gürültüsüdür; karmaşık Gauss bir değişkenin karesi (güç) üstel dağılır
+ve bu durumda SK yaklaşık 1 çıkar. Darbeli girişim gücü birkaç blokta yükselttiği için SK'yi büyütür; sabit
+genlikli bir taşıyıcı ise gücün dalgalanmasını azalttığı için SK'yi küçültür. Böylece girişim, çizginin
+parlaklığına bakılmadan, gücün istatistiğinden yakalanır. SK'nin dağılımı çarpık olduğundan simetrik bir
+$3\sigma$ kuralı temiz kanalları gereğinden çok işaretler. Makaledeki Pearson III yaklaşımı da $M = 117$'de
+dar bulunmuştur (0,653 ve 1,758; benzetim 0,603 ve 1,812). Bu yüzden eşikler gerçek dağılımdan alınır.
+\kaynak Nita ve Gary 2010~\cite{nita2010} (SK tahmincisi ve momentler, $N = d = 1$ için).
+
+%======================================================================
+\section{Radyometre denklemi ve canlı ekran}\label{sec:radyometre}
+
+\subsection{Beklenen göreli gürültü}
+\nerede{\kod{crates/rt-core/src/spectrum.rs}, \kod{relative_noise}; canlı ekranda \kod{crates/rt-observe/src/session.rs}}
+\begin{equation}\label{eq:radyometre}
+  \frac{\sigma_T}{T} = \frac{1}{\sqrt{\Delta\nu\, t\, n}}
+\end{equation}
+\begin{semboller}
+  \item[$\sigma_T$] bir kanaldaki sıcaklığın gürültüsü (standart sapma)
+  \item[$T$] o kanaldaki toplam sistem sıcaklığı
+  \item[$\Delta\nu$] kanal genişliği (Hz)
+  \item[$t$] bir spektrumun entegrasyon süresi (s)
+  \item[$n$] ortalanan spektrum sayısı; canlı ekranda $t\,n$ biriken toplam süredir
+\end{semboller}
+\neden $\Delta\nu$ genişliğinde bir kanalda $t$ sürede yaklaşık $\Delta\nu\, t$ bağımsız ölçüm vardır;
+ortalamanın göreli gürültüsü bunun kareköküyle azalır. Örneğin $\Delta\nu = \qty{2}{\kHz}$ ve $t = \qty{1}{\s}$
+için $\sigma_T/T \approx \%2{,}2$ olur. Formül $\Delta\nu\, t \gg 1$ varsayar; sentetik kaynak bu yüzden
+$\Delta\nu\, t \ge 100$ ister. Canlı ekrandaki ``beklenen göreli gürültü'' bu değerdir.
+\kaynak Radyometre denklemi, S21~\cite{ucdavis}; ayrıca Kraus~\cite{kraus1986}.
+
+\subsection{Önizleme spektrumu ve şelale renk aralığı}
+\nerede{\kod{crates/rt-core/src/spectrum.rs}, \kod{preview}; \kod{src/lib/waterfall.ts}, \kod{percentileRange}}
+Önizleme spektrumu, $N$ kanalın $\lceil N/256\rceil$'lik ardışık gruplarının ortalamasıdır (en çok 256 nokta).
+Şelale (waterfall) grafiğinin renk ölçeği, görünen değerlerin \%2 ve \%98 yüzdelikleri arasına yayılır.
+\neden Önizleme kayıtla birlikte saklanır ve listede hızlı çizilir. Yüzdelik aralık, tek bir aykırı değerin
+(örneğin bir girişim anının) tüm resmi soldurmasını önler. Bu iki işlem yalnızca gösterimi etkiler, veriyi
+değiştirmez.
+
+%======================================================================
+\section{Girişim izleyici}\label{sec:rfi}
+\nerede{\kod{crates/rt-observe/src/rfi.rs}, \kod{RfiTracker::push}, \kod{scan_lines}}
+
+Tüm pencereler kaydın kendi saatiyle ölçülür (duvar saatiyle değil), böylece hızlandırılmış sentetik kayıtlar
+da gerçek zamanlı kayıt gibi davranır.
+
+\subsection{Patlama (burst)}
+Her spektrumun bant gücü $B = \frac{1}{N}\sum_k P_k$'dır. Bir spektrum şu iki koşuldan biri sağlanırsa
+patlamadır:
+\begin{align}
+  &\text{(a)}\quad \frac{\text{işaretli kanal sayısı}}{N} > 0{,}10 \\
+  &\text{(b)}\quad \bigl|B - \med(B_w)\bigr| > 5 \cdot 1{,}4826 \cdot \MAD(B_w), \qquad
+   \MAD(B_w) = \med\bigl|B_w - \med(B_w)\bigr|
+\end{align}
+\begin{semboller}
+  \item[$B_w$] son \qty{60}{\s} içindeki önceki spektrumların bant güçleri (en az 30 spektrum gerekir)
+  \item[$\med$] ortanca (medyan)
+\end{semboller}
+MAD'e ortancanın $10^{-6}$ katı kadar bir taban konur; gürültüsüz bir geçmiş yuvarlama farklarını patlama
+saymasın diye. Ardışık patlama spektrumları tek patlama sayılır.
+\neden Ortanca ve MAD, aykırı değerlerden etkilenmeyen (dayanıklı) konum ve yayılım ölçüleridir. Gauss
+verisinde $1{,}4826 \cdot \MAD$ standart sapmaya eşittir~\cite{rousseeuw1993}; ham $5\,\MAD$ yalnızca yaklaşık
+$3{,}37\sigma$ olurdu ve \qty{0.1}{\s} entegrasyonda yaklaşık iki dakikada bir yanlış patlama verirdi.
+Koşul (a) geçmiş gerektirmez, ilk spektrumdan itibaren geçerlidir.
+
+\subsection{Sabit çizgi (taşıyıcı)}
+Son \qty{60}{\s}'lik pencerede (en az 10 spektrum) her kanal için ortalama $\bar P_k$, kanallar boyunca 33
+kanallık kayan ortanca $m_k$ ve yükseklik $h_k = \bar P_k - m_k$ hesaplanır. Bir kanal şu durumlarda sabit
+çizgidir: pencerenin en az yarısında SK ile işaretlenmişse, ya da şu üç koşulun hepsi sağlanıyorsa:
+\begin{align}
+  h_k &> 5\,\sigma_k \\
+  \bar P_k - \tfrac{1}{2}\bigl(\bar P_{k-d} + \bar P_{k+d}\bigr) &> 5\,\sigma_k\sqrt{1{,}5} \\
+  \max\bigl(\bar P_{k-d}, \bar P_{k+d}\bigr) - m_k &< 0{,}25\, h_k
+\end{align}
+\begin{equation}
+  \sigma_k = \max\!\left(\frac{|m_k|}{\sqrt{\Delta\nu\, t\, n}},\ \frac{s_k}{\sqrt{n}}\right), \qquad
+  d = \max\!\left(\left\lceil \frac{\qty{2000}{\Hz}}{\Delta\nu} \right\rceil,\ 3\right)
+\end{equation}
+\begin{semboller}
+  \item[$n$] penceredeki spektrum sayısı
+  \item[$s_k$] kanalın pencere içindeki standart sapması
+  \item[$d$] omuz uzaklığı (kanal)
+\end{semboller}
+\neden Yalnızca yüksekliğe bakmak HI çizgisinin kendisini de girişim sayardı, çünkü kayan ortanca geniş bir
+çizgiyi izleyemez. Bu yüzden çizginin dar olması da istenir: HI çizgisi 5 ile \qty{150}{\kHz} genişliğindedir,
+bir taşıyıcı ise bir iki kanaldır. $\sqrt{1{,}5}$ çarpanı, bir kanal ile iki omzun ortalaması arasındaki
+farkın gürültüsünden gelir: $\sigma^2 + \sigma^2/2 = 1{,}5\,\sigma^2$. $\sigma_k$'deki ilk terim radyometre
+denklemidir (denklem~\ref{eq:radyometre}); ikinci terim, patlamaların kanalın dalgalanmasını büyüttüğü durumda
+gürültü tepelerinin dar çizgi sanılmasını önler.
+
+%======================================================================
+\section{Zaman ve gök koordinatları}\label{sec:koordinat}
+\nerede{\kod{crates/rt-core/src/astro.rs}}
+
+Bu bölümdeki konumların doğruluğu astropy'ye göre yaklaşık \ang{0.01}'dir. Kırılma, nütasyon, aberasyon ve
+kutup hareketi ihmal edilir; UT1 = UTC alınır.
+
+\subsection{Jülyen günü ve yüzyıl}
+\nerede{\kod{julian_date}, \kod{centuries}}
+\begin{equation}
+  \mathrm{JD} = \frac{t_{\mathrm{Unix}}}{86400} + 2440587{,}5, \qquad
+  T = \frac{\mathrm{JD} - 2451545{,}0}{36525}
+\end{equation}
+\begin{semboller}
+  \item[$t_{\mathrm{Unix}}$] 1 Ocak 1970 00:00 UTC'den beri geçen saniye
+  \item[$T$] J2000.0'dan beri geçen Jülyen yüzyılı
+\end{semboller}
+\neden Astronomik formüller zamanı sürekli bir gün sayısı olarak ister.
+
+\subsection{Yerel yıldız zamanı}
+\nerede{\kod{lst_deg}}
+\begin{align}
+  \theta_0 &= 280{,}46061837 + 360{,}98564736629\,(\mathrm{JD} - 2451545{,}0)
+             + 0{,}000387933\,T^2 - \frac{T^3}{38710000} \nonumber\\
+  \theta_{\mathrm{LST}} &= (\theta_0 + \Lambda) \bmod 360^\circ \label{eq:lst}
+\end{align}
+\begin{semboller}
+  \item[$\theta_0$] Greenwich ortalama yıldız zamanı (derece)
+  \item[$\Lambda$] gözlem yerinin boylamı, doğu artı
+\end{semboller}
+\neden Gökyüzü yıldız gününde bir tur döner. Bir yönün saat açısı $H = \theta_{\mathrm{LST}} - \alpha$
+buradan bulunur; sabit çanakta göğün hüzmeden kayması da bununla izlenir.
+\kaynak Meeus, denklem 12.4~\cite{meeus1998}.
+
+\subsection{Presesyon (J2000'den tarihe)}
+\nerede{\kod{precession}}
+\begin{align}
+  \zeta &= 2306{,}2181''\,T + 0{,}30188''\,T^2 + 0{,}017998''\,T^3 \nonumber\\
+  z     &= 2306{,}2181''\,T + 1{,}09468''\,T^2 + 0{,}018203''\,T^3 \\
+  \vartheta &= 2004{,}3109''\,T - 0{,}42665''\,T^2 - 0{,}041833''\,T^3 \nonumber
+\end{align}
+\begin{equation}
+  \mathbf{P} =
+  \begin{pmatrix}
+    c_\zeta c_\vartheta c_z - s_\zeta s_z & -s_\zeta c_\vartheta c_z - c_\zeta s_z & -s_\vartheta c_z\\
+    c_\zeta c_\vartheta s_z + s_\zeta c_z & -s_\zeta c_\vartheta s_z + c_\zeta c_z & -s_\vartheta s_z\\
+    c_\zeta s_\vartheta & -s_\zeta s_\vartheta & c_\vartheta
+  \end{pmatrix},
+  \qquad \mathbf{u}_{\mathrm{tarih}} = \mathbf{P}\,\mathbf{u}_{\mathrm{J2000}}
+\end{equation}
+Burada $c_x = \cos x$, $s_x = \sin x$ kısaltmalarıdır.
+Birim vektör $\mathbf{u} = (\cos\delta\cos\alpha,\ \cos\delta\sin\alpha,\ \sin\delta)$'dır. Ters dönüşüm
+$\mathbf{P}^{\mathsf T}$ ile yapılır.
+\begin{semboller}
+  \item[$\zeta, z, \vartheta$] IAU 1976 presesyon açıları (yay saniyesi)
+\end{semboller}
+\neden Uygulamadaki koordinatlar J2000'dir, ama yerel yıldız zamanı tarihin ekinoksuna göredir. Dünya ekseninin
+yalpalaması ekinoksu yılda yaklaşık $50''$ kaydırır; 2026'da bu yaklaşık \ang{0.36} eder ve \ang{3.7}'lik
+hüzmede bile ihmal edilmez.
+\kaynak Meeus, bölüm 21~\cite{meeus1998}.
+
+\subsection{Ekvatoraldan ufuk koordinatlarına ve geri}
+\nerede{\kod{to_horizontal}, \kod{to_equatorial}}
+\begin{align}
+  \sin E &= \sin\phi\sin\delta + \cos\phi\cos\delta\cos H \\
+  A &= \atantwo\bigl(-\cos\delta\sin H,\ \sin\delta\cos\phi - \cos\delta\cos H\sin\phi\bigr)
+\end{align}
+Tersi:
+\begin{align}
+  \sin\delta &= \sin\phi\sin E + \cos\phi\cos E\cos A \\
+  H &= \atantwo\bigl(-\sin A\cos E,\ \sin E\cos\phi - \cos E\cos A\sin\phi\bigr) \\
+  \alpha &= \theta_{\mathrm{LST}} - H
+\end{align}
+\begin{semboller}
+  \item[$H$] saat açısı, $H = \theta_{\mathrm{LST}} - \alpha$ ($\alpha,\delta$ tarihin koordinatları)
+  \item[$A, E$] azimut (kuzeyden doğuya) ve yükseklik
+  \item[$\phi$] gözlem yerinin enlemi
+\end{semboller}
+\neden Çanak azimut ve yükseklikle yönlendirilir; sabit (sürüklenme) kayıtta her spektrumun gökteki yönü bu
+dönüşümle bulunur. $\atantwo(y,x)$, açıyı doğru çeyrekte veren iki argümanlı ters tanjanttır.
+
+\subsection{Galaktik koordinatlar}
+\nerede{\kod{to_galactic}, \kod{galactic_to_equatorial}}
+\begin{equation}
+  \mathbf{u}_{\mathrm{gal}} = \mathbf{G}\,\mathbf{u}_{\mathrm{J2000}}, \qquad
+  l = \atantwo(u_y, u_x), \qquad b = \atantwo\Bigl(u_z, \sqrt{u_x^2 + u_y^2}\Bigr)
+\end{equation}
+{\small
+\begin{equation}
+  \mathbf{G} =
+  \begin{pmatrix}
+    -0{,}0548755604162154 & -0{,}873437090234885 & -0{,}4838350155487132\\
+    \phantom{-}0{,}4941094278755837 & -0{,}4448296299600112 & \phantom{-}0{,}746982244497219\\
+    -0{,}8676661490190047 & -0{,}1980763734312015 & \phantom{-}0{,}4559837761750669
+  \end{pmatrix}
+\end{equation}}
+\neden HI çizgisinin hızı ve teğet noktası galaktik boylama bağlıdır; veri paketleri de galaktik ızgaradadır.
+Ters dönüşüm $\mathbf{G}^{\mathsf T}$ ile yapılır (dönme matrisinin tersi devriğidir).
+\kaynak Hipparcos, ESA SP-1200, cilt 1, denklem 1.5.11~\cite{hipparcos1997}.
+
+\subsection{İki yön arasındaki açı}
+\nerede{\kod{separation_deg}}
+\begin{equation}\label{eq:aci}
+  d = \atantwo\bigl(\lvert\mathbf{u}_1 \times \mathbf{u}_2\rvert,\ \mathbf{u}_1\cdot\mathbf{u}_2\bigr)
+\end{equation}
+\neden Hem çok küçük hem büyük açılarda sayısal olarak kararlıdır ($\arccos$ küçük açılarda hassasiyet kaybeder).
+Hedefin Güneş'e uzaklığı, hedef seçimi ve profilin yeniden hesaplanması bu açıyı kullanır.
+
+\subsection{Güneş'in konumu}
+\nerede{\kod{sun_orbit}, \kod{sun}}
+\begin{align}
+  L_0 &= 280{,}46646 + 36000{,}76983\,T + 0{,}0003032\,T^2 \nonumber\\
+  M_\odot &= 357{,}52911 + 35999{,}05029\,T - 0{,}0001537\,T^2 \nonumber\\
+  e &= 0{,}016708634 - 0{,}000042037\,T \nonumber\\
+  C &= (1{,}914602 - 0{,}004817\,T)\sin M_\odot + (0{,}019993 - 0{,}000101\,T)\sin 2M_\odot \nonumber\\
+    &\quad + 0{,}000289\sin 3M_\odot \\
+  \lambda_\odot &= L_0 + C, \qquad \nu_\odot = M_\odot + C \nonumber\\
+  \Omega &= 125{,}04 - 1934{,}136\,T, \qquad
+  \lambda_{\mathrm{app}} = \lambda_\odot - 0{,}00569 - 0{,}00478\sin\Omega \nonumber\\
+  \varepsilon_0 &= 23{,}439291 - 0{,}0130042\,T, \qquad \varepsilon = \varepsilon_0 + 0{,}00256\cos\Omega \nonumber
+\end{align}
+Tarihin ekvatoral birim vektörü $(\cos\lambda_{\mathrm{app}},\ \cos\varepsilon\sin\lambda_{\mathrm{app}},\
+\sin\varepsilon\sin\lambda_{\mathrm{app}})$'dır ve $\mathbf{P}^{\mathsf T}$ ile J2000'e çevrilir.
+\begin{semboller}
+  \item[$L_0, M_\odot$] Güneş'in ortalama boylamı ve ortalama anomalisi
+  \item[$e$] Dünya yörüngesinin dış merkezliği
+  \item[$C$] merkez denklemi; $\lambda_\odot$ gerçek boylam, $\nu_\odot$ gerçek anomali
+  \item[$\varepsilon_0$] ekliptiğin ortalama eğikliği
+\end{semboller}
+\neden Güneş çok güçlü bir radyo kaynağıdır; yönlendirme yardımcısı hedefin Güneş'e açısal uzaklığını gösterir.
+Aynı yörünge öğeleri LSR düzeltmesinde Dünya'nın yörünge hızı için de kullanılır.
+\kaynak Meeus, bölüm 25 (düşük hassasiyet)~\cite{meeus1998}.
+
+\subsection{Bir sonraki meridyen geçişi}
+\nerede{\kod{next_transit}}
+\begin{equation}
+  \mathrm{JD}_{\mathrm{geçiş}} = \mathrm{JD}_0 + \frac{(\alpha_{\mathrm{tarih}} - \theta_{\mathrm{LST}}(\mathrm{JD}_0)) \bmod 360^\circ}{360{,}98564736629}
+\end{equation}
+İki kez yinelenir (tarihin $\alpha$'sı her adımda yeniden hesaplanır). Geçişteki yükseklik
+denklem~\eqref{eq:lst} ve ufuk dönüşümüyle bulunur.
+\neden Kaynak meridyende en yüksek noktasına ulaşır; sabit çanakla gözlemi planlamak için geçiş zamanı gerekir.
+Yıldız zamanı günde $360{,}9856^\circ$ ilerler.
+
+%======================================================================
+\section{Doppler hızı ve yerel durgunluk standardı (LSR)}\label{sec:doppler}
+
+\subsection{Radyo kuralıyla Doppler hızı}
+\nerede{\kod{crates/rt-core/src/processing.rs}, \kod{Recording::velocity}, \kod{channel}; \kod{src/lib/velocity.ts}}
+\begin{equation}\label{eq:doppler}
+  v = c\,\frac{\nu_0 - \nu}{\nu_0}, \qquad \nu = \nu_0\left(1 - \frac{v}{c}\right)
+\end{equation}
+\begin{semboller}
+  \item[$v$] hız, bizden uzaklaşırken artı (düşük frekans)
+  \item[$\nu_0$] HI dinlenme frekansı
+\end{semboller}
+\neden Radyo kuralında hız frekansla doğrusal ilişkilidir; eşit aralıklı kanallar eşit aralıklı hızlara
+karşılık gelir ($\Delta v = c\,\Delta\nu/\nu_0$). HI4PI küpü de bu kuralı kullanır (FITS başlığında
+\texttt{CTYPE3 = VRAD}), bu yüzden gözlem ve model aynı eksende karşılaştırılabilir. Optik kuralla fark
+\qty{200}{\km\per\s}'de yaklaşık \qty{0.13}{\km\per\s} olurdu; kuralların karıştırılmaması önemlidir.
+
+\subsection{Spektrumun zamanı ve hüzmenin yönü}
+\nerede{\kod{crates/rt-core/src/observation.rs}, \kod{spectrum_time_unix_s}; \kod{src-tauri/src/processing_cmd.rs}}
+\begin{equation}
+  t_i = t_{\mathrm{başlangıç}} + \left(i + \tfrac12\right) t
+\end{equation}
+Sabit çanakta $i$. spektrumun yönü, girilen $(A, E)$'nin $t_i$ anındaki ekvatoral karşılığıdır; izleme
+kipinde hedefin kendisidir.
+\neden Bir spektrum $t$ süresince toplanır; onu en iyi temsil eden an entegrasyonun ortasıdır. Sentetik kaynak
+ve işleme hattı aynı kuralı kullanır, böylece benzetim ile işleme birbirini tutar.
+
+\subsection{LSR düzeltmesi}\label{sec:lsr}
+\nerede{\kod{crates/rt-core/src/astro.rs}, \kod{lsr_correction_kms}}
+\begin{equation}\label{eq:lsr}
+  \vlsr = \vtopo + \dvlsr, \qquad
+  \dvlsr = \hat{\mathbf n}\cdot\mathbf{P}^{\mathsf T}\bigl(\mathbf v_{\mathrm{yörünge}} + \mathbf v_{\mathrm{dönme}}\bigr)
+           + \hat{\mathbf n}\cdot\mathbf v_{\odot}
+\end{equation}
+Dünya'nın Güneş'e göre hızı, tarihin ekliptiğinde radyal ve teğetsel bileşenlerden kurulur:
+\begin{align}
+  K &= \frac{k_\oplus}{\sqrt{1-e^2}}, \qquad v_r = K e \sin\nu_\odot, \qquad v_t = K(1 + e\cos\nu_\odot),
+  \qquad \Theta = \lambda_\odot + 180^\circ \nonumber\\
+  x &= v_r\cos\Theta - v_t\sin\Theta, \qquad y = v_r\sin\Theta + v_t\cos\Theta \\
+  \mathbf v_{\mathrm{yörünge}} &= \bigl(x,\ y\cos\varepsilon_0,\ y\sin\varepsilon_0\bigr) \nonumber
+\end{align}
+Dünya'nın dönmesi ve Güneş'in LSRK'ye göre hareketi:
+\begin{align}
+  \mathbf v_{\mathrm{dönme}} &= v_{\mathrm{ek}}\cos\phi\,\bigl(-\sin\theta_{\mathrm{LST}},\ \cos\theta_{\mathrm{LST}},\ 0\bigr) \\
+  \mathbf v_{\odot} &= (0{,}28999706,\ -17{,}31726977,\ 10{,}00141199)\ \kms
+\end{align}
+\begin{semboller}
+  \item[$\hat{\mathbf n}$] kaynağa doğru J2000 birim vektörü
+  \item[$k_\oplus$] Dünya'nın ortalama yörünge hızı $n a = \qty{29.7847}{\km\per\s}$
+  \item[$v_{\mathrm{ek}}$] Dünya'nın ekvatordaki dönme hızı, \qty{0.465101}{\km\per\s}
+  \item[$\Theta$] Dünya'nın güneş merkezli boylamı (Güneş'in boylamının karşısı)
+  \item[$\mathbf v_\odot$] Güneş'in LSRK'ye göre hızı: \qty{20}{\km\per\s}, B1900'de $\alpha = \ang{270}$,
+        $\delta = +\ang{30}$ yönüne; büyüklüğü \qty{20.000}{\km\per\s}
+\end{semboller}
+$\dvlsr$, gözlemci kaynağa doğru hareket ederken artıdır. Güneş'in barisentre etrafındaki küçük salınımı
+(yaklaşık \qty{0.01}{\km\per\s}) ihmal edilir; astropy'ye göre doğruluk yaklaşık \qty{0.05}{\km\per\s}'dir.
+\neden Ölçülen frekans, kaynağın hızına ek olarak gözlemcinin hızıyla da kayar: Dünya'nın yörünge hızı yaklaşık
+\qty{30}{\km\per\s}, dönmesi en çok \qty{0.47}{\km\per\s}, Güneş'in yerel yıldızlara göre hızı
+\qty{20}{\km\per\s}. Teğet hızı \kms\ düzeyinde istendiği için bunlar çıkarılmalıdır. LSR (yerel durgunluk
+standardı) Güneş civarındaki yıldızların ortalama hareketine bağlı çerçevedir; Galaksi'nin dönmesi bu
+çerçevede ifade edilir ve HI4PI hızları da LSRK'dedir. Yörünge hızının radyal ve teğetsel bileşenleri Kepler
+yörüngesinin hız ifadeleridir.
+\kaynak Meeus bölüm 25~\cite{meeus1998}; LSRK tanımı astropy'deki gibi~\cite{astropy}.
+
+\subsection{Hedef seçimi ve ortalama yön}
+\nerede{\kod{src-tauri/src/processing_cmd.rs}, \kod{Loaded::near}, \kod{mean_direction}}
+Sürüklenme kaydında, hüzme merkezinin hedefe açısal uzaklığı (denklem~\ref{eq:aci}) yarım hüzme genişliğinden
+küçük olan spektrumlar tutulur:
+\begin{equation}
+  d(\hat{\mathbf n}_i, \hat{\mathbf n}_{\mathrm{hedef}}) < \frac{\theta_b}{2}
+\end{equation}
+Seçilen spektrumların ortalama yönü:
+\begin{equation}\label{eq:ortalama-l}
+  \bar l = \atantwo\Bigl(\sum_i \sin l_i,\ \sum_i \cos l_i\Bigr), \qquad \bar b = \frac{1}{n}\sum_i b_i
+\end{equation}
+\neden Hedef hüzmenin yarı güç dairesindeyken gelen sinyal en güçlüdür. Boylam döngüsel bir açıdır: \ang{359}
+ile \ang{1}'in ortalaması \ang{0} olmalıdır, düz ortalama \ang{180} verirdi. Teğet noktası bu $\bar l$ ile
+hesaplanır.
+
+%======================================================================
+\section{Çanak tasarım aracı}\label{sec:canak}
+\nerede{\kod{crates/rt-core/src/dish.rs}, \kod{compute}, \kod{profile_z}, \kod{arc_length}}
+
+\begin{align}
+  \lambda &= \frac{c}{\nu}, \qquad f = (f/D)\,D, \qquad R = \frac{D}{2} \\
+  z(r) &= \frac{r^2}{4f}, \qquad h = z(R) = \frac{R^2}{4f} \label{eq:parabol}\\
+  \alpha(r) &= \arctan\frac{r}{2f} \\
+  s(r) &= \frac{r}{2}\sqrt{1+u^2} + f\,\operatorname{arsinh} u, \qquad u = \frac{r}{2f} \label{eq:yay}\\
+  L &= s(R) - s(r_0) \\
+  \psi_0 &= 2\arctan\frac{D}{4f} \\
+  c_N &= 2R\sin\frac{\pi}{N}, \qquad \delta_N = \frac{R^2 \sin^2(\pi/N)}{4f} \label{eq:dilim}\\
+  S &= \frac{\pi R}{6h^2}\Bigl[(R^2 + 4h^2)^{3/2} - R^3\Bigr] \\
+  \theta_b &= 70\,\frac{\lambda}{D}\ \text{(derece)} \label{eq:hpbw}\\
+  G &= \etaA\left(\frac{\pi D}{\lambda}\right)^2, \qquad G_{\mathrm{dBi}} = 10\log_{10} G \label{eq:kazanc}\\
+  \eta_s &= \exp\!\left[-\left(\frac{4\pi\varepsilon}{\lambda}\right)^2\right] \label{eq:ruze}
+\end{align}
+\begin{semboller}
+  \item[$D, R$] açıklık çapı ve yarıçapı
+  \item[$f$] odak uzaklığı
+  \item[$z(r)$] tepeden ölçülen derinlik; $h$ toplam derinlik
+  \item[$\alpha(r)$] kaburganın eğim açısı
+  \item[$s(r)$] tepeden $r$'ye kadar kaburga boyunca yay uzunluğu; $L$ göbekten ($r_0$) kenara kaburga boyu
+  \item[$\psi_0$] odaktan çanak kenarına görülen yarı açı
+  \item[$N$] kaburga sayısı; $c_N$ kenarda iki kaburga ucu arasındaki kiriş
+  \item[$\delta_N$] düz bir dilimin (iki kaburga arasındaki düz tel panelin) kenarda paraboloitten en büyük eksenel sapması
+  \item[$S$] paraboloit yüzey alanı
+  \item[$\theta_b$] yarı güç hüzme genişliği (HPBW)
+  \item[$\etaA$] açıklık verimi; $G$ kazanç
+  \item[$\varepsilon$] yüzeyin RMS hatası; $\eta_s$ yüzey verimi
+\end{semboller}
+\neden
+\begin{itemize}
+  \item \textbf{Parabol} \eqref{eq:parabol}: Odaktan çıkan bütün ışınları eksene paralel yansıtan tek yüzeydir.
+        Kaburga kesim tablosu $r$ adımlarında $z$, eğim ve yay uzunluğunu verir.
+  \item \textbf{Yay uzunluğu} \eqref{eq:yay}: $\int_0^r \sqrt{1 + (\mathrm{d}z/\mathrm{d}r)^2}\,\mathrm{d}r$
+        integralinin kapalı çözümüdür; kaburga malzemesini kesmek için gerekir.
+  \item \textbf{Dilim sapması} \eqref{eq:dilim}: Kenardaki iki kaburga ucu aynı derinliktedir ($R^2/4f$).
+        Aradaki düz kirişin orta noktası ise $R\cos(\pi/N)$ yarıçapındadır; paraboloit orada
+        $R^2\cos^2(\pi/N)/4f$ derinliktedir. Fark $\delta_N$'dir. Kaburga sayısı bu sapmayı ve dolayısıyla Ruze
+        bütçesini belirler.
+  \item \textbf{Hüzme} \eqref{eq:hpbw}: Kırınım sınırı $\lambda/D$ ölçeğindedir. Düzgün aydınlatılmış dairesel
+        açıklıkta katsayı yaklaşık 58, kenara doğru zayıflayan tipik beslemede yaklaşık 70'tir~\cite{kraus1986}.
+        Uygulama her yerde (paket seçimi, beklenen profil, hedef seçimi) aynı $k = 70$'i kullanır.
+  \item \textbf{Kazanç} \eqref{eq:kazanc}: İdeal açıklığın kazancı $4\pi A/\lambda^2 = (\pi D/\lambda)^2$'dir;
+        $\etaA$ aydınlatma, taşma ve diğer kayıpları toplar.
+  \item \textbf{Ruze} \eqref{eq:ruze}: $\varepsilon$ kadar sapan bir yüzey yansıyan dalganın yolunu $2\varepsilon$
+        değiştirir; faz hatası $2\pi\cdot 2\varepsilon/\lambda = 4\pi\varepsilon/\lambda$ olur. Rastgele
+        (Gauss) faz hatası kazancı $e^{-\delta^2}$ oranında düşürür~\cite{ruze1966}.
+\end{itemize}
+
+\paragraph{Örnek: varsayılan 4 m çanak.} $D = \qty{4}{\m}$, $f/D = 0{,}40$, $N = 24$,
+$r_0 = \qty{0.15}{\m}$, $\nu = \qty{1420.405}{\MHz}$, $\varepsilon = \qty{8}{\mm}$ ve $\etaA = 0{,}55$ için
+sonuçlar şöyledir:
+\begin{center}
+\small
+\begin{tabular}{l r @{\qquad} l r}
+\toprule
+$\lambda$ & \qty{211.06}{\mm} & $c_N$ & \qty{0.522}{\m} \\
+$f$ & \qty{1.600}{\m} & $\delta_N$ & \qty{10.65}{\mm} \\
+$h$ & \qty{625.0}{\mm} & $S$ & \qty{13.72}{\m\squared} \\
+$\psi_0$ & \ang{64.01} & $\theta_b$ & \ang{3.69} \\
+kenarda eğim & \ang{32.01} & $G$ & \qty{32.9}{\dBi} \\
+$L$ & \qty{1.973}{\m} & $\eta_s$ & \num{0.797} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%======================================================================
+\section{HI veri paketi ve gökyüzü modeli}\label{sec:paket}
+
+\subsection{Gauss genişlikleri ve karesel toplama}
+\nerede{\kod{crates/rt-core/src/sky.rs}, \kod{smoothing_kernel_deg}}
+\begin{equation}\label{eq:sigma}
+  \sigma = \frac{\theta}{2\sqrt{2\ln 2}} \approx \frac{\theta}{2{,}3548}, \qquad
+  \theta_k = \sqrt{\theta_b^2 - \theta_p^2}
+\end{equation}
+\begin{semboller}
+  \item[$\theta$] bir Gauss'un yarı yükseklikteki tam genişliği (FWHM); $\sigma$ standart sapması
+  \item[$\theta_b$] çanağın hüzmesi (denklem~\ref{eq:hpbw}), \qty{4}{\m} için \ang{3.69}
+  \item[$\theta_p$] paketin çözünürlüğü
+  \item[$\theta_k$] paketi hüzmeye getirmek için gereken çekirdeğin genişliği
+\end{semboller}
+\neden Hüzme dairesel bir Gauss kabul edilir. İki Gauss'un evrişimi yine Gauss'tur ve varyansları toplanır:
+$\sigma_b^2 = \sigma_p^2 + \sigma_k^2$. Paket gökyüzünü zaten $\theta_p$ çözünürlüğünde tuttuğu için,
+çanağın göreceği gökyüzünü elde etmek üzere yalnızca aradaki fark kadar yumuşatmak yeter.
+
+\subsection{Küre üzerinde Gauss yumuşatma}
+\nerede{\kod{crates/rt-core/src/sphere.rs}, \kod{weights}, \kod{smooth_point}}
+\begin{equation}
+  T(l,b;v) = \sum_j w_j\, T_j(v), \qquad
+  w_j = \frac{e^{-d_j^2/2\sigma^2}\,\Delta\Omega_j}{\sum_{j'} e^{-d_{j'}^2/2\sigma^2}\,\Delta\Omega_{j'}}, \qquad d_j \le 4\sigma
+\end{equation}
+\begin{equation}
+  d_j = 2\arcsin\sqrt{\sin^2\frac{b_j - b}{2} + \cos b\cos b_j \sin^2\frac{l_j - l}{2}}, \qquad
+  \Delta\Omega_j \propto \sin\Bigl(b_j + \frac{\Delta b}{2}\Bigr) - \sin\Bigl(b_j - \frac{\Delta b}{2}\Bigr)
+\end{equation}
+($b_j \pm \Delta b/2$ değerleri $\pm\ang{90}$'a kırpılır.) Hesabı hızlandırmak için yalnızca $|b_j - b| \le 4\sigma$
+satırları ve her satırda $\cos 4\sigma = \sin b\sin b_j + \cos b\cos b_j\cos\Delta l$ ile bulunan boylam aralığı
+taranır.
+\begin{semboller}
+  \item[$T_j(v)$] $j$. ızgara pikselinin spektrumu
+  \item[$d_j$] piksel ile hedef yön arasındaki büyük çember uzaklığı (haversine formülü)
+  \item[$\Delta\Omega_j$] pikselin katı açısı (eşit açılı CAR ızgarada)
+\end{semboller}
+\neden Galaktik ızgaranın pikselleri kutuplara doğru daralır (katı açı $\cos b$ ile küçülür); katı açıyla
+ağırlıklandırmak, yüksek enlemdeki küçük piksellerin fazla sayılmasını önler. Haversine, küçük açılarda
+$\arccos$'tan daha kararlıdır. $4\sigma$'nın dışındaki ağırlıklar $e^{-8} \approx 3\times10^{-4}$'ten küçüktür.
+Paket üretimi ve gökyüzü modeli aynı fonksiyonu kullanır.
+
+\subsection{Paketin hüzmeye getirilmesi}
+\nerede{\kod{crates/rt-core/src/sky.rs}, \kod{beam_profile}, \kod{bilinear}}
+İki durum vardır, karar çekirdeğin $\sigma_k$'si ile ızgara adımı $h = \max(|\Delta l|, |\Delta b|)$
+karşılaştırılarak verilir:
+\begin{itemize}
+  \item $\sigma_k \ge h$: paket $\theta_k$ ile küre üzerinde yumuşatılır; sonuç hüzmenin çözünürlüğündedir.
+  \item Aksi halde (paket hüzmeden kaba ya da çekirdek ızgaraya göre çok dar): çevredeki dört ızgara noktası
+        arasında çift doğrusal ara değerleme yapılır ve sonuç paketin kendi çözünürlüğü $\theta_p$'de kalır:
+  \begin{equation}
+    T = (1-f_l)(1-f_b)\,T_{00} + f_l(1-f_b)\,T_{10} + (1-f_l)f_b\,T_{01} + f_l f_b\,T_{11}
+  \end{equation}
+  Burada $f_l, f_b$ noktanın hücre içindeki kesirli konumudur; boylam \ang{360}'ta sarılır, enlem en dış
+  satırlara kırpılır.
+\end{itemize}
+\neden Izgara adımından dar bir çekirdekle ayrık toplam anlamlı bir yumuşatma vermez. Bu durumda en dürüst
+sonuç, paketin kendi çözünürlüğünü açıkça bildirmektir; işleme ekranı ``etkin çözünürlük'' olarak bunu gösterir.
+
+\subsection{Bir paket hangi çanağa uyar}
+\nerede{\kod{src/packs/suitability.ts}, \kod{maxDishDiameterM}, \kod{packServesDish}, \kod{recommendPack}}
+$\sigma_k \ge h$ koşulu, denklem~\eqref{eq:hpbw} ve~\eqref{eq:sigma} ile çanak çapına çevrilir:
+\begin{equation}
+  D \le D_{\max} = \frac{k\,\lambda_0}{\sqrt{\bigl(2\sqrt{2\ln2}\,h\bigr)^2 + \theta_p^2}}, \qquad
+  k\lambda_0 = 70 \cdot \frac{c}{\nu_0} \approx 14{,}774\ \text{(derece} \cdot \text{metre)}
+\end{equation}
+\begin{center}
+\small
+\begin{tabular}{l c c c}
+\toprule
+Paket & $\theta_p$ & $h$ & $D_{\max}$ \\
+\midrule
+\texttt{hi4pi-sky} & \ang{2.5} & \ang{1} & \qty{4.3}{\m} \\
+\texttt{hi4pi-sky-fine} & \ang{0.5} & \ang{0.25} & \qty{19.1}{\m} \\
+\texttt{hi4pi-sky-full} & $16{,}2'$ & \ang{0.125} & \qty{36.9}{\m} \\
+\bottomrule
+\end{tabular}
+\end{center}
+Önerilen paket, çanağa uyan paketler arasında dosyası en küçük olandır (hepsi aynı gökyüzünü verir).
+\neden Kullanıcının büyük bir paketi gereksiz yere indirmemesi ve küçük paketin büyük çanakta sessizce kaba bir
+model vermemesi için.
+
+\subsection{Paketin üretimi}
+\nerede{\kod{crates/rt-core/examples/hi4pi_pack.rs}, \kod{smooth_cube}}
+\begin{align}
+  \theta_{k} &= \sqrt{\theta_{\mathrm{paket}}^2 - (\ang{1.5})^2}, \qquad \Delta v' = n_{\mathrm{bin}}\,\Delta v \\
+  v_0' &= v_1 + \frac{n_{\mathrm{bin}} - 1}{2}\,\Delta v, \qquad v_1 = (1 - \mathrm{CRPIX3})\,\Delta v
+\end{align}
+\begin{semboller}
+  \item[$\Delta v$] HI4PI kanal aralığı, \texttt{CDELT3} = \qty{1288.21496912415}{\m\per\s}
+  \item[$n_{\mathrm{bin}}$] ortalanan ardışık kanal sayısı (artan kanallar atılır)
+  \item[$v_0'$] yeni eksenin ilk kanalının merkezi
+\end{semboller}
+\neden HI4PI küpü \ang{1.5} çözünürlüktedir~\cite{hi4pi2016}. \ang{2.5}'lik paket için çekirdek
+$\sqrt{2{,}5^2 - 1{,}5^2} = \ang{2}$'dir. Kanalların ortalanması dosyayı küçültür; yeni kanalın merkezi, ortalanan
+kanalların ortasıdır. Hız ekseni LSRK çerçevesinde ve radyo kuralındadır.
+
+\subsection{Anten sıcaklığı ve beklenen profil}
+\nerede{\kod{src-tauri/src/processing_cmd.rs}, \kod{Loaded::expected_profile}; \kod{crates/rt-core/src/synthetic.rs}}
+\begin{equation}\label{eq:model}
+  \TA(v) = \etamb\,\TB(v), \qquad
+  M(v) = \etamb\,\frac{1}{n}\sum_{i=1}^{n} \TB(l_i, b_i; v)
+\end{equation}
+Profil, hüzme son hesaplandığı yerden \ang{0.1}'ten fazla kaydığında yeniden hesaplanır; hedef ufkun altındayken
+alınan spektrum çizgiye 0 ekler (paydada yine sayılır).
+\begin{semboller}
+  \item[$\TB$] parlaklık sıcaklığı (gökyüzünün kendisi)
+  \item[$\TA$] anten sıcaklığı (alıcının gördüğü)
+  \item[$\etamb$] ana hüzme verimi (ekip varsayılanı 0,7; ölçülmedi)
+  \item[$M(v)$] seçilen ON spektrumları boyunca beklenen ortalama anten sıcaklığı profili
+\end{semboller}
+\neden Çanağın topladığı gücün yalnızca $\etamb$ kadarı ana hüzmeden gelir; gerisi yan loblardan gelir ve
+modellenmez. Sürüklenme kaydında hüzme gökte kaydığı için beklenen profil, her spektrumun yönündeki profillerin
+ortalamasıdır. \ang{0.1}, \ang{3.7}'lik hüzmenin çok altında bir adımdır ve hesabı hızlandırır.
+
+%======================================================================
+\section{Sentetik kaynak}\label{sec:sentetik}
+\nerede{\kod{crates/rt-core/src/synthetic.rs}}
+
+\subsection{Spektrum modeli}
+\begin{equation}
+  P_k = G(x_k)\bigl[\Tsys + T_{\mathrm{çizgi}}(\nu_k)\bigr]\left(1 + \frac{n_k}{\sqrt{\Delta\nu\, t}}\right),
+  \qquad x_k = \frac{k - N/2}{N/2}
+\end{equation}
+\begin{equation}
+  G(x) = \frac{1 + 0{,}06\,x + 0{,}03\cos(3\pi x)}{1 + (|x|/0{,}9)^{12}}
+\end{equation}
+Çizgi ya Gauss bileşenlerinden ya da veri paketinden gelir:
+\begin{align}
+  T_{\mathrm{çizgi}}(\nu) &= \sum_i A_i \exp\!\left[-4\ln 2\,\frac{(\nu - \nu_0 - \delta_i)^2}{\mathrm{FWHM}_i^2}\right]
+  && \text{(Gauss bileşenleri)} \\
+  T_{\mathrm{çizgi}}(\nu) &= \etamb\,\TB\bigl(\vtopo(\nu) + \dvlsr\bigr) && \text{(veri paketi)}
+\end{align}
+\begin{semboller}
+  \item[$G(x)$] model alıcı bant geçişi: hafif eğim, kosinüs dalgalanması ve $|x| = 0{,}9$'da yarı güce inen dik kenarlar
+  \item[$n_k$] standart normal sayı
+  \item[$A_i, \delta_i, \mathrm{FWHM}_i$] bileşenin tepe sıcaklığı, frekans kayması (artı: yaklaşan gaz) ve genişliği
+\end{semboller}
+\neden Gerçek bir alıcının sorunlarını (bant geçişi, radyometre gürültüsü, girişim) bilinen bir gökyüzüyle
+üretir; işleme hattı böylece cevabı bilinen veriyle sınanır. Gürültü terimi radyometre denklemidir
+(denklem~\ref{eq:radyometre}). Pakete dayalı modelde hız ekseni ve LSR düzeltmesi gerçek kayıttakiyle aynıdır.
+Üretilen spektrumlar temsilîdir, ölçüm değildir.
+
+\subsection{Rastgele sayılar}
+Düzgün sayı: $u = (\lfloor x/2^{11}\rfloor + 0{,}5)/2^{53}$; $x$, xoshiro256++ üretecinin 64 bitlik
+çıktısıdır~\cite{blackman2021}. $u$ hiçbir zaman 0 olmaz, böylece $\ln u$ sonludur. Normal sayı Box--Muller
+yöntemiyle~\cite{box1958}:
+\begin{equation}
+  z_1 = \sqrt{-2\ln u_1}\cos(2\pi u_2), \qquad z_2 = \sqrt{-2\ln u_1}\sin(2\pi u_2)
+\end{equation}
+
+\subsection{En büyük değer, SK ve girişim}
+Temiz bir kanalda $M$ bloğun gücü ortalaması $P$ olan üstel dağılımdır; en büyüğünün birikimli dağılımı
+$(1 - e^{-x/P})^M$ olduğundan
+\begin{equation}
+  P^{\max} = -P\ln\bigl(1 - u^{1/M}\bigr)
+\end{equation}
+ile tek adımda çekilir. Temiz kanalın SK değeri, dedektörün kullandığı aynı dağılımdan $q(u)$ ile çekilir
+(Bölüm~\ref{sec:sk}). Girişimli kanallarda her blok ayrı benzetilir: $p_m = |a + z_m|^2$, burada $z_m$
+karmaşık Gauss gürültüsüdür ve $E|z_m|^2$ patlama içinde $P(1 + k_b)$, dışında $P$'dir; taşıyıcının genliği
+$a = \sqrt{k_c P}$'dir. Patlamalar Poisson sürecidir; aralarındaki süre
+\begin{equation}
+  \Delta t = -\frac{60}{r}\ln u \quad \text{(s)}
+\end{equation}
+\begin{semboller}
+  \item[$k_b, k_c$] patlama ve taşıyıcı gücünün kanal gürültü gücüne oranı
+  \item[$r$] dakikadaki ortalama patlama sayısı
+\end{semboller}
+\neden Dedektör ve benzetici aynı SK dağılımını paylaştığı için, temiz kanalların yanlış işaretlenme oranı
+gerçek alıcıdakiyle aynı olur. Poisson süreci, birbirinden bağımsız ve rastgele zamanlarda gelen olayların
+standart modelidir.
+
+%======================================================================
+\section{Referans yönü önerisi ve kolon yoğunluğu}\label{sec:referans}
+
+\subsection{Hız integrali ve kolon yoğunluğu}
+\nerede{\kod{crates/rt-core/src/reference.rs}, \kod{velocity_integral}, \kod{column_density_cm2}}
+\begin{equation}\label{eq:w}
+  W = \int \TB\,\mathrm{d}v \approx |\Delta v|\left(\sum_{j=0}^{n-1} T_j - \frac{T_0 + T_{n-1}}{2}\right), \qquad
+  N_{\mathrm{HI}} = 1{,}823\times10^{18}\,\frac{W}{\unit{\K\km\per\s}}\ \unit{\per\cm\squared}
+\end{equation}
+\begin{semboller}
+  \item[$W$] profilin altındaki alan (\unit{\K\km\per\s}), yamuk kuralıyla
+  \item[$N_{\mathrm{HI}}$] görüş doğrultusundaki nötr hidrojen kolon yoğunluğu
+\end{semboller}
+\neden Çizgi optik olarak inceyse (kendi soğurması yoksa) $\TB$'nin hız integrali doğrudan kolon yoğunluğuyla
+orantılıdır~\cite{dickey1990}. Referans önerisi, hidrojeni en zayıf yönü $W$ ile seçer.
+
+\subsection{Gökte referans yönü}
+\nerede{\kod{crates/rt-core/src/reference.rs}, \kod{suggest_reference}}
+Adaylar: azimut $A = \ang{0}, \ang{5}, \dots, \ang{355}$; yükseklik $\max(E_{\mathrm{hedef}} - \ang{10}, \ang{10})$
+ile $\min(E_{\mathrm{hedef}} + \ang{10}, \ang{85})$ arasında \ang{2} adımla. Aday, 15 dakika sonra hâlâ en az
+\ang{10} yüksekte olmalıdır. Seçilen yön,
+\begin{equation}
+  \min_{(A,E)} W\bigl(l(A,E), b(A,E)\bigr)
+\end{equation}
+olandır; $W$, hüzmeye getirilmiş paket profilinden (Bölüm~\ref{sec:paket}) hesaplanır.
+\neden Referans spektrumu bant geçişini ölçmek için alınır (Bölüm~\ref{sec:oran}). Referansta HI varsa ve
+çıkarılmazsa, sonuçta çukur olarak görünür; hidrojeni en zayıf yön bu etkiyi en aza indirir. Hedefe yakın
+yükseklik, atmosfer ve yer ışımasının benzer olmasını sağlar; \ang{10} alt sınırı yeri ve en kalın atmosferi
+dışarıda tutar.
+
+\subsection{Aynı kayıttan referans (sürüklenme)}
+\nerede{\kod{src-tauri/src/processing_cmd.rs}, \kod{Loaded::weakest_outside}}
+ON aralıklarının dışında, $n = \qty{600}{\s}/t$ ardışık spektrumluk pencerelerden hüzme profillerinin $W$
+toplamı en küçük olanı seçilir. Toplamlar önek toplamlarıyla hızlı bulunur:
+\begin{equation}
+  S_m = \sum_{i<m} W_i, \qquad \sum_{i=s}^{s+n-1} W_i = S_{s+n} - S_s
+\end{equation}
+\neden Sabit çanakta gök kayarken hidrojeni zayıf bir bölge de hüzmeden geçer; ayrı bir referans kaydı almadan
+bant geçişi bu bölgeden ölçülebilir.
+
+%======================================================================
+\section{Veri işleme hattı}\label{sec:isleme}
+\nerede{\kod{crates/rt-core/src/processing.rs}, \kod{process}}
+
+Hattın adımları: işaretleme, oran, LSR ızgarası, çizgi penceresi, taban çizgisi, kalibrasyon, $\TB$, gürültü,
+terminal hız ve teğet noktası. Varsayılan parametreler: işaretleme eşiği $k = 5$, pencere $W = 61$ spektrum,
+taban çizgisi derecesi 1, $\etamb = 0{,}7$, yumuşatma \qty{2.5}{\km\per\s}, $R_0 = \qty{8.5}{\kpc}$,
+$V_0 = \qty{220}{\km\per\s}$.
+
+\subsection{İşaretleme (zaman içinde aykırı değerler)}
+\nerede{\kod{running_median_scale}, \kod{running_mad_mask}, \kod{select}}
+Her kanalın zaman serisi $x_s$ için, $s$ merkezli $W$ spektrumluk pencerede (kayıt uçlarında kısalır):
+\begin{gather}
+  m_s = \med(x), \qquad \hat\sigma_s = \max\bigl(1{,}4826\,\MAD(x),\ 10^{-6}|m_s|\bigr) \nonumber\\
+  \text{işaretli} \iff |x_s - m_s| > k\,\hat\sigma_s
+\end{gather}
+Kayıtta SK ile işaretlenmiş ya da sonlu olmayan örnekler de işaretlidir. Ardından her spektrumun bant gücü,
+işaretli örneklerin yerine ortanca konarak toplanır:
+\begin{equation}
+  B_s = \sum_k \tilde x_{s,k}, \qquad
+  \tilde x_{s,k} = \begin{cases} m_{s,k} & \text{örnek işaretliyse} \\ x_{s,k} & \text{değilse} \end{cases}
+\end{equation}
+$B_s$ aynı kuralla aykırıysa spektrumun tamamı işaretlenir. Her seçim aralığı ayrı işaretlenir.
+\neden Kayan ortanca yavaş değişimleri (bant geçişinin kayması, gökyüzünün değişmesi) izler, kısa girişimi
+ise aykırı olarak ayırır. MAD aykırı değerlerden etkilenmez; $1{,}4826$ onu Gauss standart sapmasına
+çevirir~\cite{rousseeuw1993}. Aralıkların ayrı işaretlenmesi, iki aralık arasındaki geçişin (örneğin
+referanstan ON'a) girişim sanılmasını önler.
+
+\subsection{Oran ve referansın beklenen çizgisi}\label{sec:oran}
+\nerede{\kod{channel_mean}, \kod{process}}
+\begin{equation}
+  \bar P_{\mathrm{ref}}(\nu_k) = \frac{1}{n_k}\sum_{i\ \text{işaretsiz}} P_{\mathrm{ref},i}(\nu_k), \qquad
+  r_s(\nu_k) = \frac{P_{\mathrm{on},s}(\nu_k)}{\bar P_{\mathrm{ref}}(\nu_k)}
+\end{equation}
+\begin{equation}
+  \bar T_{\mathrm{ref}}(\nu_k) = \frac{1}{n_k}\sum_{i\ \text{işaretsiz}} L\bigl(\vtopo(\nu_k) + \Delta v_{\mathrm{LSR},i}\bigr)
+\end{equation}
+\begin{semboller}
+  \item[$P_{\mathrm{on}}, P_{\mathrm{ref}}$] ON ve referans spektrumlarının kanal güçleri
+  \item[$n_k$] $k$. kanalda işaretsiz referans örneği sayısı
+  \item[$L(v)$] referans yönünde beklenen çizgi $\etamb\TB$ (paketten); yük referansında $L = 0$
+\end{semboller}
+\neden Her kanalın gücü $P(\nu) = G(\nu)\,[\Tsys + T(\nu)]$ biçimindedir; $G(\nu)$ alıcının bilinmeyen
+bant geçişidir. Oran $G(\nu)$'yü yok eder (konum anahtarlama). Referanstaki çizgi, referans spektrumlarının her
+birinin kendi LSR düzeltmesiyle frekansa taşınır ve $\bar P_{\mathrm{ref}}$ ile aynı örnekler üzerinden
+ortalanır; böylece $\bar P_{\mathrm{ref}} = G\,(\Tsys + \bar T_{\mathrm{ref}})$ tutarlı kalır.
+\kaynak Konum anahtarlama: NRAO GBT kalibrasyon notları (Morgan 2019, kodda anılan kaynak).
+
+\subsection{LSR hız ızgarası ve yeniden örnekleme}
+\nerede{\kod{regrid}, \kod{process}}
+Izgaranın adımı ve konumu:
+\begin{equation}
+  \Delta v = \frac{c\,\Delta\nu}{\nu_0}, \qquad
+  v_j = v_0 + j\,\Delta v, \quad j = 0, \dots, n-1
+\end{equation}
+\begin{align}
+  v_0 &= v_{\mathrm{alt}} + \Delta v_{\mathrm{LSR},1} + \left\lceil \frac{\max_i \Delta v_{\mathrm{LSR},i} - \Delta v_{\mathrm{LSR},1}}{\Delta v} \right\rceil \Delta v \nonumber\\
+  n &= \left\lfloor \frac{v_{\mathrm{üst}} + \min_i \Delta v_{\mathrm{LSR},i} - v_0}{\Delta v} \right\rfloor + 1
+\end{align}
+Her ON spektrumu, $v_j$ noktasında $\vtopo = v_j - \Delta v_{\mathrm{LSR},i}$'ye karşılık gelen kesirli kanalda
+iki komşu kanal arasında doğrusal ara değerlemeyle okunur. Sonra ızgara üzerinde ortalanır:
+\begin{equation}
+  a_j = \frac{1}{w_j}\sum_s r_s(v_j), \qquad b_j = \frac{1}{w_j}\sum_s r_s(v_j)\,\bar T_{\mathrm{ref}}(v_j)
+\end{equation}
+\begin{semboller}
+  \item[$v_{\mathrm{alt}}, v_{\mathrm{üst}}$] bandın en düşük ve en yüksek topomerkezli hızı (son ve ilk kanal)
+  \item[$\Delta v_{\mathrm{LSR},1}$] ilk ON spektrumunun düzeltmesi; ızgara onun kanallarına hizalanır
+  \item[$w_j$] $v_j$ noktasına veri katan ON spektrumu sayısı (kapsama)
+\end{semboller}
+\neden Kayıt boyunca LSR düzeltmesi değişir (Dünya döner), bu yüzden spektrumlar topomerkezli eksende değil,
+ortak LSR ekseninde toplanmalıdır. Izgara, bütün spektrumların ortak olarak kapsadığı hız aralığıdır; adımı bir
+kanal genişliğine eşittir.
+
+\subsection{Çizgi penceresi}
+\nerede{\kod{line_window}}
+Kullanıcı girmezse pencere, beklenen profilin (yoksa referans çizgisinin) $\TB$ ölçeğinde \qty{0.5}{\K}'i
+aştığı hızlardan \qty{10}{\km\per\s} genişletilerek bulunur:
+\begin{equation}
+  [v_{\mathrm{min}} - 10,\ v_{\mathrm{max}} + 10]\ \kms, \qquad \frac{M(v)}{\etamb} > \qty{0.5}{\K}
+\end{equation}
+\neden Taban çizgisi yalnızca çizginin olmadığı yerden uydurulmalıdır; aksi halde çizginin bir kısmı taban
+çizgisiyle birlikte çıkarılır.
+
+\subsection{Taban çizgisi uydurma}
+\nerede{\kod{polyfit}, \kod{solve}, \kod{polyval}}
+Hız $[-1, 1]$'e ölçeklenir ve çizgi penceresi dışındaki noktalara ağırlıklı en küçük kareler polinomu uydurulur:
+\begin{equation}
+  x_j = 2\,\frac{v_j - v_0}{v_{n-1} - v_0} - 1, \qquad
+  \min_{\mathbf c} \sum_j w'_j\bigl(y_j - p(x_j)\bigr)^2, \qquad p(x) = \sum_{q=0}^{d} c_q x^q
+\end{equation}
+\begin{equation}
+  (\mathbf V^{\mathsf T}\mathbf W\mathbf V)\,\mathbf c = \mathbf V^{\mathsf T}\mathbf W\,\mathbf y
+\end{equation}
+Normal denklemler kısmi pivotlamalı Gauss eliminasyonuyla çözülür.
+\begin{semboller}
+  \item[$w'_j$] pencere dışında kapsama $w_j$, pencere içinde 0
+  \item[$d$] polinom derecesi (0 ile 3 arası, varsayılan 1)
+  \item[$\mathbf V$] Vandermonde matrisi, $V_{jq} = x_j^q$
+\end{semboller}
+Uydurma hem $a$'ya hem $b$'ye ayrı ayrı yapılır: $p_a$ ve $p_b$.
+\neden Oran, bant geçişini tam yok etmez: referans ile ON arasındaki küçük kazanç ve sistem sıcaklığı
+farkları banda yayılan hafif bir eğim ya da eğrilik bırakır. Düşük dereceli bir polinom bunu alır. $x$'in $[-1,1]$'e ölçeklenmesi
+normal denklemlerin sayısal koşulunu iyileştirir. Kapsamayla ağırlıklandırmak daha çok spektrumun katkı
+yaptığı noktalara daha çok güvenir.
+
+\subsection{Sıcaklık ölçeğinin türetilmesi}\label{sec:turetme}
+\nerede{\kod{process}}
+Kanal güçleri $P_{\mathrm{on}} = G(\Tsys + T_{\mathrm{on}})$ ve $P_{\mathrm{ref}} = G(\Tsys + T_{\mathrm{ref}})$ ise
+\begin{equation}
+  r = \frac{\Tsys + T_{\mathrm{on}}}{\Tsys + T_{\mathrm{ref}}}
+  \quad\Longrightarrow\quad
+  T_{\mathrm{on}} = r\,(\Tsys + T_{\mathrm{ref}}) - \Tsys = r\,\Tsys + r\,T_{\mathrm{ref}} - \Tsys
+\end{equation}
+olur. $\mathcal P$, pencere dışına uydurulan polinomu çıkaran işlem olsun ($\mathcal P(y) = y - p_y$). $\mathcal P$
+doğrusaldır ve sabit $-\Tsys$ terimini yok eder; bu yüzden
+\begin{equation}\label{eq:ta}
+  \TA(v_j) = \Tsys\,\bigl(a_j - p_a(x_j)\bigr) + \bigl(b_j - p_b(x_j)\bigr), \qquad
+  B_j = \Tsys\,p_a(x_j) + p_b(x_j)
+\end{equation}
+\begin{semboller}
+  \item[$\Tsys$] referans konumundaki sistem sıcaklığı (çizgisiz)
+  \item[$B_j$] kelvin cinsinden çıkarılan taban çizgisi; $\TA = a\Tsys + b - B$
+\end{semboller}
+Referansta çizgi yoksa ($T_{\mathrm{ref}} = 0$) bu, bilinen konum anahtarlama formülüne indirgenir:
+\begin{equation}
+  \TA = \Tsys\,\frac{P_{\mathrm{on}} - P_{\mathrm{ref}}}{P_{\mathrm{ref}}}
+\end{equation}
+\neden $a$ ve $b$ ayrı ayrı uydurulup $\Tsys$ bilindikten sonra birleştirilir; çünkü $\Tsys$ bazı kalibrasyon
+yollarında (aşağıda ``modele uydurma'') ancak uydurulmuş $a$ ve $b$ ile bulunabilir. $\mathcal P$ doğrusal
+olduğundan sıra fark etmez.
+
+\subsection{Kalibrasyon: \texorpdfstring{$\Tsys$}{Tsys} nasıl bulunur}
+\nerede{\kod{Calibration}, \kod{y_factor}, \kod{process}}
+
+\paragraph{Elle.} Kullanıcı $\Tsys$'i girer.
+
+\paragraph{Yük referansı.} Referans gökyüzü değil bir yükse ($T_{\mathrm{ref}} = 0$), oranın ölçeği yükteki
+sistem sıcaklığıdır. Kullanıcı ON konumundaki $\Tsys$'i girdiyse yükteki sistem sıcaklığı şöyle bulunur:
+\begin{equation}
+  T_{\mathrm{sys,yük}} = \frac{\Tsys}{\bar a}, \qquad \bar a = \frac{\sum_j w'_j a_j}{\sum_j w'_j}
+\end{equation}
+Çünkü çizgi dışında $r \approx T_{\mathrm{sys,on}}/T_{\mathrm{sys,yük}}$'tür.
+
+\paragraph{Y faktörü.} Sıcak yük (ör. mikrodalga soğurucu) ve soğuk gökyüzü kayıtlarından:
+\begin{equation}\label{eq:y}
+  Y = \frac{\sum_k \bar P_{\mathrm{sıcak}}(\nu_k)}{\sum_k \bar P_{\mathrm{soğuk}}(\nu_k)}, \qquad
+  \Trx = \frac{T_{\mathrm{sıcak}} - Y\,T_{\mathrm{soğuk}}}{Y - 1}, \qquad
+  \Tsys = \Trx + T_{\mathrm{soğuk}}
+\end{equation}
+Toplamlar, iki kayıtta da işaretsiz ve çizgi penceresi dışında kalan kanallar üzerindendir. $Y > 1$ ve
+$\Trx > 0$ olmalıdır.
+\begin{semboller}
+  \item[$T_{\mathrm{sıcak}}, T_{\mathrm{soğuk}}$] sıcak yükün ve soğuk gökyüzünün sıcaklığı
+  \item[$\Trx$] alıcının gürültü sıcaklığı
+\end{semboller}
+\emph{Türetme:} Rayleigh--Jeans bölgesinde güç sıcaklıkla orantılıdır:
+$P_{\mathrm{sıcak}} = G(T_{\mathrm{sıcak}} + \Trx)$, $P_{\mathrm{soğuk}} = G(T_{\mathrm{soğuk}} + \Trx)$.
+Oranları $Y$'dir; $G$ yok olur ve $\Trx$ için çözülünce denklem~\eqref{eq:y} çıkar.
+\kaynak Pozar, \emph{Microwave Engineering}~\cite{pozar}; kodda ayrıca arXiv:0903.0562 anılır.
+
+\paragraph{Modele uydurma.} Yük ya da girilen $\Tsys$ yoksa, ölçek paketin beklenen profiline en küçük kareler
+uydurmasıyla bulunur (çizgi penceresi içinde, kapsanan noktalarda):
+\begin{equation}
+  \min_{\Tsys}\sum_j \Bigl[M(v_j) - \Tsys\,A_j - B'_j\Bigr]^2
+  \quad\Longrightarrow\quad
+  \Tsys = \frac{\sum_j A_j\,\bigl(M(v_j) - B'_j\bigr)}{\sum_j A_j^2}
+\end{equation}
+Burada $A_j = a_j - p_a(x_j)$ ve $B'_j = b_j - p_b(x_j)$, taban çizgisi çıkarılmış $a$ ve $b$'dir.
+\neden Kalibrasyon yükü olmadığında HI4PI, gökyüzünün bilinen parlaklığı olarak ölçek verir. Bu yolla bulunan
+ölçek $\etamb$'ye ve hüzme modeline bağlıdır; sonuç bu varsayımlar kadar doğrudur.
+
+\subsection{Parlaklık sıcaklığı}
+\begin{equation}
+  \TB = \frac{\TA}{\etamb}
+\end{equation}
+\neden Anten sıcaklığı ana hüzmenin dışından gelen katkıyı da içerir; ana hüzme verimine bölmek, gökyüzünün
+hüzmedeki parlaklığını verir. Varsayılan $\etamb = 0{,}7$ bir ekip kararıdır (T), ölçülmemiştir.
+
+\subsection{Gürültü: ölçülen ve beklenen}
+\nerede{\kod{process}}
+\begin{equation}
+  \mathrm{rms} = \sqrt{\frac{1}{|O|}\sum_{j\in O}\TB(v_j)^2}, \qquad
+  \sigma_{\TB} = \frac{\bar T}{\etamb}\sqrt{\frac{1}{\Delta\nu\,t_{\mathrm{on}}} + \frac{1}{\Delta\nu\,t_{\mathrm{ref}}}}
+\end{equation}
+\begin{equation}
+  \bar T = \frac{\sum_{j\in O} w'_j\,(a_j\Tsys + b_j)}{\sum_{j\in O} w'_j}
+\end{equation}
+\begin{semboller}
+  \item[$O$] çizgi penceresi dışındaki kapsanan noktalar
+  \item[$\bar T$] ON konumundaki sistem sıcaklığı (pencere dışında ortalama)
+  \item[$t_{\mathrm{on}}, t_{\mathrm{ref}}$] en az bir işaretsiz kanalı olan ON ve referans spektrumu sayısı çarpı entegrasyon süresi
+\end{semboller}
+\neden Ölçülen rms ile radyometre denkleminin beklediği değer karşılaştırılır; ölçülen değer belirgin biçimde
+büyükse girişim, kötü bir taban çizgisi ya da kararsız kazanç olabilir. ON ve referansın gürültüleri bağımsız
+olduğu için varyansları toplanır. Ekran, çıkarılan taban çizgisini de $(B_j - \bar T)/\etamb$ olarak $\TB$
+ölçeğinde gösterir.
+
+\subsection{Modelden sapma}
+\nerede{\kod{model_residual}}
+\begin{equation}
+  \mathrm{rms}_{\mathrm{model}} = \sqrt{\frac{1}{n_W}\sum_{j\in W}\left(\TB(v_j) - \frac{M(v_j)}{\etamb}\right)^2}
+\end{equation}
+Toplam çizgi penceresi içindeki, veri ve model bulunan noktalar üzerindendir.
+\neden Ölçülen profilin paketin öngördüğünden ne kadar ayrıldığını tek sayıyla verir.
+
+\subsection{Terminal hız}\label{sec:terminal}
+\nerede{\kod{boxcar}, \kod{tangent_velocity}, \kod{edge_fit}, \kod{nonnegative_least_squares}, \kod{terminal_velocity}}
+
+\paragraph{1. Yumuşatma.} $\TB$, $w = \qty{2.5}{\km\per\s}$ genişliğinde kutu ortalamasından geçirilir. Yarım
+genişlik $h_b = \lfloor w/(2\Delta v)\rfloor$ nokta, gerçek genişlik $(2h_b + 1)\,\Delta v$'dir; boşluklar
+ortalamaya katılmaz. Yumuşatılmış profil yalnızca eşik kesişimini bulmak için kullanılır.
+
+\paragraph{2. Eşik ve kesişim.}
+\begin{equation}
+  T_{\mathrm{eşik}} = \max\bigl(3\,\sigma_s,\ \qty{1}{\K}\bigr), \qquad
+  v_{\mathrm{eşik}} = v_j + \frac{T_j - T_{\mathrm{eşik}}}{T_j - T_{j+1}}\,(v_{j+1} - v_j)
+\end{equation}
+Burada $\sigma_s$ yumuşatılmış $\TB$'nin pencere dışındaki rms'i, $j$ ise çizgi penceresi içinde yumuşatılmış
+$\TB$'nin eşiği aştığı en büyük hızın indisidir; bir sonraki nokta da hem veride hem pencerede olmalıdır, yoksa kesişim yok sayılır.
+
+\paragraph{3. Kenar uydurması.} $[v_{\mathrm{eşik}} - 40,\ v_{\mathrm{eşik}} + 30]\ \kms$ penceresinde,
+yumuşatılmamış $\TB$'ye
+\begin{equation}\label{eq:kenar}
+  T(v) = \sum_{i=1}^{3} a_i\,\erfc\!\left(\frac{v - v_t}{\Delta v_i}\right), \qquad a_i \ge 0, \qquad
+  \Delta v_i = 6{,}3;\ 12{,}3;\ 25{,}9\ \kms
+\end{equation}
+uydurulur. $v_t$ pencerenin altından üstüne \qty{0.05}{\km\per\s} adımla taranır; her $v_t$ için genlikler
+negatif olmayan en küçük kareler çözümüdür ve artığı en küçük olan $v_t$ seçilir. Uydurma şu durumlarda
+reddedilir: pencerede 10'dan az nokta varsa, bütün genlikler 0 çıkarsa ya da $v_t$ pencere ucuna
+\qty{1}{\km\per\s}'den yakınsa. Uydurmanın rms'i $\sqrt{\mathrm{RSS}/n}$'dir.
+
+\paragraph{Negatif olmayan en küçük kareler.} $e_i(v) = \erfc((v - v_t)/\Delta v_i)$ sütunları için
+\begin{equation}
+  \mathcal G_{ii'} = \sum_n e_i(v_n)\,e_{i'}(v_n), \qquad g_i = \sum_n e_i(v_n)\,T_n, \qquad
+  \mathrm{RSS}(\mathbf a) = \mathbf T^{\mathsf T}\mathbf T - 2\,\mathbf a^{\mathsf T}\mathbf g + \mathbf a^{\mathsf T}\mathcal G\,\mathbf a
+\end{equation}
+Üç sütunun boş olmayan 7 alt kümesinin her biri için normal denklemler çözülür; bütün bileşenleri negatif
+olmayan çözümler arasında (ve $\mathbf a = 0$ dahil) RSS'i en küçük olan alınır. Üç sütunda bu tam aramadır.
+
+\paragraph{erfc'nin hesabı.} Abramowitz ve Stegun 7.1.26~\cite{abramowitz1964}, $x \ge 0$ için:
+\begin{equation}
+  \erfc(x) \approx \tau\bigl(a_1 + \tau(a_2 + \tau(a_3 + \tau(a_4 + \tau a_5)))\bigr)e^{-x^2}, \qquad
+  \tau = \frac{1}{1 + p x}, \qquad \erfc(-x) = 2 - \erfc(x)
+\end{equation}
+$p = 0{,}3275911$, $a_1 = 0{,}254829592$, $a_2 = -0{,}284496736$, $a_3 = 1{,}421413741$, $a_4 = -1{,}453152027$,
+$a_5 = 1{,}061405429$; mutlak hata en çok $1{,}5\times10^{-7}$.
+
+\begin{semboller}
+  \item[$v_t$] terminal hız (teğet noktasındaki gazın hızı)
+  \item[$a_i$] bileşenlerin genlikleri (K)
+  \item[$\Delta v_i$] kenar genişlikleri; $\Delta v_i = \sqrt2\,\sigma_{v,i}$, $\sigma_v$ hız dağılımı
+\end{semboller}
+\neden Teğet noktasındaki gazın rastgele hareketleri (hız dağılımı) profilin kenarını keskin olmaktan çıkarır.
+$\tfrac12\erfc\bigl(x/(\sqrt2\sigma)\bigr)$, Gauss dağılımının birikimli fonksiyonunun tümleyenidir; yani kenar,
+$v_t$ etrafında $\sigma$ genişliğinde bulanıklaşmış bir basamaktır. $v_t$ bu basamağın orta noktasıdır. Eşik
+yöntemi ise kenarın kanadında, gürültüye ve eşiğe bağlı bir nokta seçer ve terminal hızı olduğundan büyük
+bulur; McClure-Griffiths ve Dickey bu yüzden kenar uydurmasını önerir~\cite{mcclure2007,mcclure2016}. Eşik
+kesişimi uydurma penceresini yerleştirmek ve karşılaştırma için tutulur. Genişlikler makalenin özetindeki soğuk,
+ılık ve hızlı bileşenlerdir; sabit tutuldukları için model genliklerde doğrusaldır. Makalenin denklem~4'ü dördüncü
+çeyrek (negatif hızlar) için $\erfc(-(v - v_0)/\Delta v_i)$ biçimindedir; birinci çeyrekte kenar artı hızda
+olduğundan burada aynası kullanılır. Pencere sınırları ($-40$, $+30$ \kms) bu projenin seçimidir.
+
+\subsection{Teğet noktası}
+\nerede{\kod{process}; dönme eğrisi için \kod{src-tauri/src/processing_cmd.rs}}
+\begin{equation}\label{eq:teget}
+  R = R_0\sin\bar l, \qquad V = v_t + V_0\sin\bar l, \qquad 0^\circ < \bar l < 90^\circ
+\end{equation}
+\emph{Türetme:} Dairesel dönen bir diskte, $b = 0$'da $l$ boylamına bakarken $R$ yarıçapındaki gazın LSR hızı şöyledir~\cite{binney1998}:
+\begin{equation}
+  \vlsr = \left[\frac{R_0}{R}\,V(R) - V_0\right]\sin l
+\end{equation}
+Birinci çeyrekte görüş doğrultusu boyunca $R$ en küçük değerini teğet noktasında,
+$R = R_0\sin l$'de alır. $V(R)/R$ dışa doğru azaldığından hız orada en büyüktür: $v_t = V(R) - V_0\sin l$.
+Buradan denklem~\eqref{eq:teget} çıkar.
+\begin{semboller}
+  \item[$\bar l$] ON spektrumlarının ortalama boylamı (denklem~\ref{eq:ortalama-l})
+  \item[$R_0, V_0$] Güneş'in Galaksi merkezine uzaklığı ve dönme hızı: IAU \qty{8.5}{\kpc},
+        \qty{220}{\km\per\s}~\cite{kerr1986} ya da \qty{8.15}{\kpc}, \qty{236}{\km\per\s}~\cite{reid2019}
+\end{semboller}
+\neden Her boylam, dönme eğrisinin bir noktasını ($R$, $V$) verir. Yöntem yalnızca iç Galaksi'de
+($0^\circ < l < 90^\circ$ için $R < R_0$) geçerlidir; teğet noktası yalnızca orada vardır.
+
+%======================================================================
+\section{Dönme eğrisi ekranı}\label{sec:egri}
+\nerede{\kod{src/processing/curve.ts}, \kod{src/processing/RotationCurve.tsx}}
+Her gözlemin kayıtlı $v_t$ ve $\bar l$ değerinden denklem~\eqref{eq:teget} seçilen sabitlerle yeniden hesaplanır.
+İki model çizilir:
+\begin{equation}
+  V(R) = V_0 \quad\text{(düz eğri)}, \qquad
+  \frac{\Theta(R)}{\Theta_0} = 0{,}171\,\frac{R}{R_0} + 0{,}889 \quad (\qty{3}{\kpc} \le R \le \qty{8}{\kpc})
+\end{equation}
+\neden Düz eğri en basit karşılaştırmadır. İkinci doğru, McClure-Griffiths ve Dickey'nin birinci ve dördüncü
+çeyreğin birlikte uydurulmasından bulduğu HI dönme eğrisidir (bölüm 5.1)~\cite{mcclure2016}; IAU sabitleriyle
+($R_0 = \qty{8.5}{\kpc}$, $\Theta_0 = \qty{220}{\km\per\s}$) türetildiği için yalnızca o sabitler seçiliyken
+çizilir. Tüm noktalar aynı sabitlerle hesaplandığından birbiriyle karşılaştırılabilir.
+
+%======================================================================
+\begin{thebibliography}{99}
+\small
+
+\bibitem{abramowitz1964}
+Abramowitz, M., Stegun, I. A. 1964, \emph{Handbook of Mathematical Functions}, National Bureau of Standards,
+denklem 7.1.26.
+
+\bibitem{acklam}
+Acklam, P. J., normal dağılımın ters birikimli dağılım fonksiyonu için rasyonel yaklaşım (çevrimiçi not).
+
+\bibitem{astropy}
+Astropy, \texttt{astropy.coordinates.LSRK} çerçevesinin tanımı: Güneş'in hızı \qty{20}{\km\per\s},
+B1900'de $\alpha = \ang{270}$, $\delta = +\ang{30}$ yönünde.
+
+\bibitem{binney1998}
+Binney, J., Merrifield, M. 1998, \emph{Galactic Astronomy}, Princeton University Press.
+
+\bibitem{blackman2021}
+Blackman, D., Vigna, S. 2021, Scrambled linear pseudorandom number generators, \emph{ACM Transactions on
+Mathematical Software} 47(4); \url{https://prng.di.unimi.it/}.
+
+\bibitem{box1958}
+Box, G. E. P., Muller, M. E. 1958, A note on the generation of random normal deviates, \emph{Annals of
+Mathematical Statistics} 29, 610.
+
+\bibitem{cornish1938}
+Cornish, E. A., Fisher, R. A. 1938, Moments and cumulants in the specification of distributions,
+\emph{Revue de l'Institut International de Statistique} 5, 307.
+
+\bibitem{dickey1990}
+Dickey, J. M., Lockman, F. J. 1990, \emph{Annual Review of Astronomy and Astrophysics} 28, 215.
+
+\bibitem{hellwig1970}
+Hellwig, H., et al. 1970, \emph{IEEE Transactions on Instrumentation and Measurement} IM-19, 200. [S32]
+
+\bibitem{hi4pi2016}
+HI4PI Collaboration, Ben Bekhti, N., et al. 2016, \emph{Astronomy and Astrophysics} 594, A116; veri: Zenodo,
+doi:10.5281/zenodo.5500447 (CC BY 4.0).
+
+\bibitem{hipparcos1997}
+ESA 1997, \emph{The Hipparcos and Tycho Catalogues}, ESA SP-1200, cilt 1, bölüm 1.5.
+
+\bibitem{kerr1986}
+Kerr, F. J., Lynden-Bell, D. 1986, \emph{Monthly Notices of the Royal Astronomical Society} 221, 1023.
+
+\bibitem{kraus1986}
+Kraus, J. D. 1986, \emph{Radio Astronomy}, 2. baskı, Cygnus-Quasar Books.
+
+\bibitem{mcclure2007}
+McClure-Griffiths, N. M., Dickey, J. M. 2007, \emph{The Astrophysical Journal} 671, 427 (arXiv:0708.0870).
+
+\bibitem{mcclure2016}
+McClure-Griffiths, N. M., Dickey, J. M. 2016, \emph{The Astrophysical Journal} 831, 124 (arXiv:1608.03683).
+
+\bibitem{meeus1998}
+Meeus, J. 1998, \emph{Astronomical Algorithms}, 2. baskı, Willmann-Bell.
+
+\bibitem{nita2010}
+Nita, G. M., Gary, D. E. 2010, \emph{Monthly Notices of the Royal Astronomical Society} 406, L60.
+
+\bibitem{phelps2024}
+Phelps 2024, 1 m çanaklı ev radyo teleskobu, arXiv:2411.00057; CHART projesi, arXiv:2307.11173. [S8]
+
+\bibitem{pozar}
+Pozar, D. M., \emph{Microwave Engineering}, Wiley (gürültü sıcaklığı ve Y faktörü yöntemi).
+
+\bibitem{reid2019}
+Reid, M. J., et al. 2019, \emph{The Astrophysical Journal} 885, 131.
+
+\bibitem{rousseeuw1993}
+Rousseeuw, P. J., Croux, C. 1993, Alternatives to the median absolute deviation, \emph{Journal of the
+American Statistical Association} 88, 1273.
+
+\bibitem{ruze1966}
+Ruze, J. 1966, Antenna tolerance theory: a review, \emph{Proceedings of the IEEE} 54(4), 633. [S28]
+
+\bibitem{ucdavis}
+Radyometre denklemi, ders notları, UC Davis Physics 122,
+\url{https://122.physics.ucdavis.edu/course/cosmology/sites/default/files/files/CMB/Radiometers.pdf}. [S21]
+
+\end{thebibliography}
+
+\end{document}
