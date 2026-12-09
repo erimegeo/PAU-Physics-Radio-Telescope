@@ -317,7 +317,9 @@ fn synthetic_source(
     Ok(Box::new(SyntheticSource::with_sky(params, context).map_err(CommandError::Fields)?))
 }
 
-#[tauri::command]
+/// Runs off the main thread (`async`): loading a pack of several gigabytes must not freeze the window.
+/// Nothing here needs the main thread: the RTL-SDR is a child process and the session its own thread.
+#[tauri::command(async)]
 pub fn observe_start<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, ObserveState>,
