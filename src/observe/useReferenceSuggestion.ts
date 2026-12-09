@@ -113,6 +113,8 @@ export function useReferenceSuggestion(
 
   useEffect(() => {
     if (!wanted) return setState({ kind: "off" });
+    // The pack is chosen by the dish, which is not read yet.
+    if (dishDiameterM === null) return setState({ kind: "loading" });
     if (!pack) return setState({ kind: "noPack" });
     if (!insideTauri()) return setState({ kind: "message", text: "Suggested reference directions need the desktop app." });
     if (elevation === null) {
