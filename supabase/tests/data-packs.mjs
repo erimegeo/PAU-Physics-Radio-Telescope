@@ -7,8 +7,13 @@
 // Requires the same variables as supabase/tests/rls.mjs.
 
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
+import { promisify } from "node:util";
 import test, { after, before } from "node:test";
 import { createClient } from "@supabase/supabase-js";
 import { credentialsFor } from "../../shared/access-code.mjs";
@@ -191,4 +196,31 @@ test("11. concurrent activations of two versions of one name leave exactly one a
   for (const r of results) assert.equal(r.error, null);
   const active = await service.from("data_packs").select("id").eq("name", NAME).eq("active", true);
   assert.equal(active.data.length, 1);
+});
+
+test("12. the upload script sends a pack in resumable chunks and registers it", async () => {
+  // A valid ~13 MiB pack: magic, header length, JSON padded to a multiple of 8, random body.
+  const json = JSON.stringify({ name: NAME, version: 71, kind: "hi-cube", source: { license: "CC BY 4.0", attribution: "Test" } });
+  const padded = Buffer.from(json.padEnd(Math.ceil((json.length + 12) / 8) * 8 - 12, " "));
+  const head = Buffer.alloc(12);
+  head.write("RTPACK1\n");
+  head.writeUInt32LE(padded.length, 8);
+  const pack = Buffer.concat([head, padded, randomBytes(13 * 1024 * 1024 + 12345)]);
+  const sha = createHash("sha256").update(pack).digest("hex");
+  const dir = await mkdtemp(join(tmpdir(), "rtpack-"));
+  const file = join(dir, "test.rtpack");
+  const storagePath = `${NAME}/v71-${sha.slice(0, 8)}.rtpack`;
+  paths.push(storagePath);
+  try {
+    await writeFile(file, pack);
+    const run = await promisify(execFile)(process.execPath, ["supabase/scripts/upload-data-pack.mjs", file, "--resumable"], { env: process.env });
+    assert.match(run.stdout, /resumable upload: 3 chunks/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  const row = await service.from("data_packs").select("sha256, size_bytes, storage_path, active").eq("name", NAME).eq("version", 71).single();
+  assert.deepEqual(row.data, { sha256: sha, size_bytes: pack.length, storage_path: storagePath, active: true });
+  const download = await service.storage.from(BUCKET).download(storagePath);
+  assert.equal(download.error, null);
+  assert.equal(createHash("sha256").update(Buffer.from(await download.data.arrayBuffer())).digest("hex"), sha);
 });
