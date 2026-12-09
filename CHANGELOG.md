@@ -21,8 +21,7 @@ its release notes and shown to users in the update dialog.
   θ_b = 70 λ/D is the dish's beam and θ_p the pack's resolution. The limits are 4.3 m for
   `hi4pi-sky` (2.5°), 19.1 m for `hi4pi-sky-fine` (0.5°) and 36.9 m for `hi4pi-sky-full` (16.2′, the
   full resolution of HI4PI; HI4PI Collaboration 2016, A&A 594, A116).
-- Data packs can be imported from a file with a file dialog, and a download can be cancelled.
-  Cancelling is shown as a note, not as an error.
+- A data pack download can be cancelled. Cancelling is shown as a note, not as an error.
 
 ### Changed
 
@@ -39,6 +38,8 @@ its release notes and shown to users in the update dialog.
   this run)".
 - Data pack downloads run in the background and show "Downloading… 42 %" with Cancel. The file
   streams to disk from a signed link and resumes after an interruption instead of starting again.
+- Importing a pack from a file opens a file dialog and copies the file in pieces instead of loading
+  it into memory.
 - Packs are read in pieces of at most 8 MiB, with one copy in memory and one SHA-256 check, so
   packs of several gigabytes can be installed.
 - The data packs storage bucket accepts files up to 4 GiB, and the upload script sends packs above
